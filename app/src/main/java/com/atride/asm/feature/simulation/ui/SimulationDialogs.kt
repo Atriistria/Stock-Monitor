@@ -273,10 +273,10 @@ fun PortfolioSettingsDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val single = ((maxSinglePct.toDoubleOrNull() ?: 20.0) / 100.0).coerceIn(0.05, 1.0)
-                    val total = ((maxTotalPct.toDoubleOrNull() ?: 90.0) / 100.0).coerceIn(0.10, 1.0)
-                    val reserve = ((minCashPct.toDoubleOrNull() ?: 10.0) / 100.0).coerceIn(0.0, 0.80)
-                    val holdings = (maxHoldings.toIntOrNull() ?: 5).coerceIn(1, 20)
+                    val single = ((maxSinglePct.toDoubleOrNull() ?: 100.0) / 100.0).coerceIn(0.05, 1.0)
+                    val total = ((maxTotalPct.toDoubleOrNull() ?: 100.0) / 100.0).coerceIn(0.10, 1.0)
+                    val reserve = ((minCashPct.toDoubleOrNull() ?: 0.0) / 100.0).coerceIn(0.0, 0.80)
+                    val holdings = (maxHoldings.toIntOrNull() ?: 50).coerceIn(1, 50)
                     val slip = ((slippageBps.toDoubleOrNull() ?: 10.0) / 10000.0).coerceIn(0.0, 0.02)
                     val comm = ((commissionWan.toDoubleOrNull() ?: 2.5) / 10000.0).coerceIn(0.0, 0.01)
                     val minC = (minComm.toDoubleOrNull() ?: 5.0).coerceIn(0.0, 50.0)

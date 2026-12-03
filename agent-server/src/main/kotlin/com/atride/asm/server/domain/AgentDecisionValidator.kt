@@ -290,7 +290,7 @@ object AgentDecisionValidator {
             invalidationConditions = invalidations,
             riskFactors = risks,
             suggestedMaxPositionRatio = if (action == DecisionAction.BUY) {
-                (parsed.riskPlan?.suggestedMaxPositionRatio ?: 0.15).coerceIn(0.0, 0.25)
+                (parsed.riskPlan?.suggestedMaxPositionRatio ?: 0.20).coerceIn(0.0, 1.0)
             } else {
                 0.0
             },

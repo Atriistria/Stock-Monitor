@@ -909,17 +909,22 @@ object StockResearchToolFactory {
     data class PortfolioSummaryPayload(
         val portfolioId: String = "",
         val mode: String = "AUTO_SIMULATION",
-        val initialCash: Double = 10_000.0,
-        val cashBalance: Double = 10_000.0,
+        val initialCash: Double = 50_000.0,
+        val cashBalance: Double = 50_000.0,
         val frozenCash: Double = 0.0,
         val positionMarketValue: Double = 0.0,
-        val totalAsset: Double = 10_000.0,
+        val totalAsset: Double = 50_000.0,
         val openPositionCount: Int = 0,
-        val maxHoldingCount: Int = 5,
-        val maxSingleStockRatio: Double = 0.20,
-        val maxTotalPositionRatio: Double = 0.90,
-        val minCashReserveRatio: Double = 0.10,
-        val note: String = "模拟账户只读摘要（1x虚拟现金账户，严禁杠杆）。"
+        val maxHoldingCount: Int = 50,
+        val maxSingleStockRatio: Double = 1.0,
+        val maxTotalPositionRatio: Double = 1.0,
+        val minCashReserveRatio: Double = 0.0,
+        val targetSymbol: String = "",
+        val targetMinLotShares: Int = 100,
+        val targetMinLotCostCny: Double? = null,
+        val targetMinLotRatioPct: Double? = null,
+        val maxCashAffordableShares: Int? = null,
+        val note: String = "1x 虚拟现金账户（严禁杠杆与透支）；仓位大小与股数完全由你自主决定，只需满足可用现金与最小申报手数。"
     )
 
     class GetPortfolioSummaryTool(
@@ -928,15 +933,41 @@ object StockResearchToolFactory {
     ) : SimpleTool<EmptyArgs>(
         argsType = typeToken<EmptyArgs>(),
         name = "get_portfolio_summary",
-        description = "只读查询当前模拟账户的可用现金、冻结资金、持仓市值、总资产、持仓只数及风控仓位上限。"
+        description = "只读查询当前模拟账户的可用现金、冻结资金、持仓市值、总资产、目标股票最小1手所需金额及最大可买股数。"
     ) {
         override suspend fun execute(args: EmptyArgs): String {
             return ctx.executeTraced("get_portfolio_summary", "{}") {
                 val pf = resolvePortfolio(portfolioReadPort, ctx.targetPortfolioId)
                 ctx.recordSourceUsed("paper-portfolio-readonly")
+                val board = AShareTradingRules.classifyBoard(ctx.targetSymbol)
+                val obsPrice = ctx.observedMarketSnapshot?.let { it.liveIntradayPrice ?: it.close }?.takeIf { it > 0.0 }
                 val payload = if (pf == null || portfolioReadPort == null) {
-                    PortfolioSummaryPayload(note = "尚未初始化模拟账户（默认虚拟本金 50,000 CNY）")
+                    PortfolioSummaryPayload(
+                        targetSymbol = ctx.targetSymbol,
+                        targetMinLotShares = board.minBuyUnit,
+                        note = "尚未初始化模拟账户（默认虚拟本金 50,000 CNY）"
+                    )
                 } else {
+                    val estPrice = obsPrice?.let { AShareTradingRules.round2(it * (1.0 + pf.feeConfig.slippageRate)) }
+                    val minLotCost = estPrice?.let { px ->
+                        val gross = AShareTradingRules.round2(board.minBuyUnit * px)
+                        val fee = AShareTradingRules.calculateFees(com.atride.asm.server.domain.OrderSide.BUY, gross, pf.feeConfig).totalFees
+                        AShareTradingRules.round2(gross + fee)
+                    }
+                    val minLotRatioPct = if (minLotCost != null && pf.totalAsset > 0.0) {
+                        AShareTradingRules.round2(minLotCost / pf.totalAsset * 100.0)
+                    } else null
+                    val maxAffordable = estPrice?.let { px ->
+                        val cashBudget = (pf.cashBalance - pf.totalAsset * pf.riskConfig.minCashReserveRatio).coerceAtLeast(0.0)
+                        val singleCap = pf.totalAsset * pf.riskConfig.maxSingleStockRatio
+                        val effectiveBudget = minOf(cashBudget, singleCap, pf.totalAsset * pf.riskConfig.maxSingleOrderRatio)
+                        AShareTradingRules.computeMaxAffordableBuyShares(effectiveBudget, px, ctx.targetSymbol, pf.feeConfig)
+                    }
+                    val dynamicNote = if (minLotCost != null && minLotRatioPct != null) {
+                        "标的 ${ctx.targetSymbol} 最小买 1 手（${board.minBuyUnit} 股）约需 ¥${AShareTradingRules.formatPrice(minLotCost)}（占总资产 ${minLotRatioPct}%），按当前可用现金最多可买 ${maxAffordable ?: 0} 股；请自主决定合理股数（requestedShares）或仓位比例（suggestedMaxPositionRatio >= ${AShareTradingRules.round2(minLotRatioPct / 100.0)}）。"
+                    } else {
+                        "1x 虚拟现金账户（严禁杠杆与透支）；仓位大小与股数完全由你自主决定。"
+                    }
                     PortfolioSummaryPayload(
                         portfolioId = pf.id,
                         mode = pf.mode.name,
@@ -949,7 +980,13 @@ object StockResearchToolFactory {
                         maxHoldingCount = pf.riskConfig.maxHoldingCount,
                         maxSingleStockRatio = pf.riskConfig.maxSingleStockRatio,
                         maxTotalPositionRatio = pf.riskConfig.maxTotalPositionRatio,
-                        minCashReserveRatio = pf.riskConfig.minCashReserveRatio
+                        minCashReserveRatio = pf.riskConfig.minCashReserveRatio,
+                        targetSymbol = ctx.targetSymbol,
+                        targetMinLotShares = board.minBuyUnit,
+                        targetMinLotCostCny = minLotCost,
+                        targetMinLotRatioPct = minLotRatioPct,
+                        maxCashAffordableShares = maxAffordable,
+                        note = dynamicNote
                     )
                 }
                 ToolExecutionContext.ToolOutcome(

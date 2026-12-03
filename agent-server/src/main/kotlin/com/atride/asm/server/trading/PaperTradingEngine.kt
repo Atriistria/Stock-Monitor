@@ -52,7 +52,9 @@ class PaperTradingEngine(
             mode = req.mode ?: existing.mode,
             promptProfileId = req.promptProfileId ?: existing.promptProfileId,
             customStrategyDirective = req.customStrategyDirective?.trim() ?: existing.customStrategyDirective,
-            riskConfig = req.riskConfig ?: existing.riskConfig,
+            riskConfig = req.riskConfig?.let {
+                if (it.configVersion == "RISK_V1_2026_12") it.copy(configVersion = "RISK_CUSTOM") else it
+            } ?: existing.riskConfig,
             feeConfig = req.feeConfig ?: existing.feeConfig,
             updatedAt = now
         )
@@ -648,7 +650,7 @@ class PaperTradingEngine(
                 AShareTradingRules.evaluateLimitOrderExecution(
                     symbol = currentOrder.symbol,
                     side = currentOrder.side,
-                    limitPrice = currentOrder.limitPrice!!,
+                    limitPrice = currentOrder.limitPrice,
                     remainingQuantity = currentOrder.remainingQuantity,
                     bar = bar,
                     previousClose = prevClose,

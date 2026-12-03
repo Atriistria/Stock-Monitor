@@ -37,14 +37,14 @@ enum class PromptProfileId(val uiLabel: String, val shortDesc: String) {
 
 @Serializable
 data class PaperRiskConfig(
-    val maxSingleStockRatio: Double = 0.20,
-    val maxTotalPositionRatio: Double = 0.90,
-    val minCashReserveRatio: Double = 0.10,
-    val maxHoldingCount: Int = 5,
-    val maxSingleOrderRatio: Double = 0.20,
+    val maxSingleStockRatio: Double = 1.0,
+    val maxTotalPositionRatio: Double = 1.0,
+    val minCashReserveRatio: Double = 0.0,
+    val maxHoldingCount: Int = 50,
+    val maxSingleOrderRatio: Double = 1.0,
     val reduceSellRatio: Double = 0.50,
     val orderValidTradingDays: Int = 3,
-    val configVersion: String = "RISK_V1_2026_12"
+    val configVersion: String = "RISK_V2_CASH_BOUNDARY_2026_12"
 )
 
 @Serializable

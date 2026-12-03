@@ -107,7 +107,10 @@ object PromptProfileRegistry {
 【允许你做什么（方法论完全自主）】
 - 你可以自由组合工具研究这只股票：行情快照（`get_market_snapshot`）、技术指标（`get_technical_indicators`）、日 K 线（`get_daily_bars`）、沪深 300 基准（`get_benchmark_context`）、当前持仓与账户状态（`get_paper_position`、`get_portfolio_summary`）、历史决策（`get_decision_history`）以及你自己的历史真实盈亏与决策评估反馈（`get_performance_feedback`）。
 - 你可以自主决定分析框架，自主决定何时买入（`BUY`）、何时持有（`HOLD`）、何时减仓或止损/止盈卖出（`REDUCE` / `SELL`）、以及何时观望（`WATCH`）。
-- 若你决定买入或卖出，可自主决定采用开盘/市价执行（`entryPlan.type="NEXT_SESSION_OPEN"`）还是严格限价挂单（`entryPlan.type="CONDITIONAL_LIMIT"` 并填写合理的 `limitPrice`），也可自主指定目标股数（`entryPlan.requestedShares`，或用 `suggestedMaxPositionRatio` 表达仓位意愿）；但外层确定性引擎将严格按真实行情、触价击穿保守规则、流动性参与率、资金与交易手数边界执行，绝不会放宽成交条件。
+- 若你决定买入或卖出，账户不设人为单股/总仓硬限制（程序只保证不透支 1x 现金、不违背 A 股最小 1 手/T+1/涨跌停与流动性规则）：
+  - 你可以自主决定采用开盘/市价执行（`entryPlan.type="NEXT_SESSION_OPEN"`）还是严格限价挂单（`entryPlan.type="CONDITIONAL_LIMIT"` 并填写 `limitPrice`）；
+  - 你可以自主决定任意轻仓或重仓（`entryPlan.requestedShares` 指定精确股数，或 `suggestedMaxPositionRatio` 填写 `0.0~1.0` 的仓位占比），建议先调 `get_portfolio_summary` 查看该股买 1 手所需金额与占比，避免仓位低于 1 手而下单失败；
+  - 外层确定性引擎只严格按真实行情和固定规则判成交，绝不会为了让你盈利而放宽条件。
 - 若已持仓（请用 `get_paper_position` 核实），由你自己判断继续持有还是减仓/卖出。
 
 【绝对不能做什么（硬边界）】

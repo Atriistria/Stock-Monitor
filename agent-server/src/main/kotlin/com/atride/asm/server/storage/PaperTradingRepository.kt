@@ -322,6 +322,37 @@ class PaperTradingRepository(
             )
             st.execute("CREATE INDEX IF NOT EXISTS idx_hypotheses_pf_time ON strategy_hypotheses (portfolio_id, created_at);")
         }
+
+        // 幂等升级：将老版默认 20%/90%/10%/5只 人为仓位限制的活跃账户平滑放宽为「纯资金与交易规则边界」
+        baseRepo.withTransaction { conn ->
+            val oldPortfolios = mutableListOf<Pair<String, PaperRiskConfig>>()
+            conn.prepareStatement("SELECT id, risk_config_json FROM paper_portfolios WHERE status = 'ACTIVE'").use { ps ->
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) {
+                        val id = rs.getString("id")
+                        val raw = rs.getString("risk_config_json")
+                        val cfg = runCatching { json.decodeFromString<PaperRiskConfig>(raw) }.getOrNull() ?: continue
+                        if (cfg.configVersion == "RISK_V1_2026_12" &&
+                            cfg.maxSingleStockRatio == 0.20 &&
+                            cfg.maxTotalPositionRatio == 0.90 &&
+                            cfg.minCashReserveRatio == 0.10 &&
+                            cfg.maxHoldingCount == 5
+                        ) {
+                            oldPortfolios += id to PaperRiskConfig()
+                        }
+                    }
+                }
+            }
+            if (oldPortfolios.isNotEmpty()) {
+                conn.prepareStatement("UPDATE paper_portfolios SET risk_config_json = ? WHERE id = ?").use { ps ->
+                    for ((id, newCfg) in oldPortfolios) {
+                        ps.setString(1, json.encodeToString(newCfg))
+                        ps.setString(2, id)
+                        ps.executeUpdate()
+                    }
+                }
+            }
+        }
     }
 
     // -------------------------------------------------------------------------

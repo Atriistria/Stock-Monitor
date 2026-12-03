@@ -244,7 +244,12 @@ object PaperRiskManager {
             )
         }
 
-        val effectiveSingleRatio = if (decision.suggestedMaxPositionRatio > 0.0) {
+        val aiRequestedShares = decision.entryPlan.requestedShares?.takeIf { it > 0 }
+        // 若 AI 显式指定了买入股数 requestedShares，则以账户硬边界与可用现金为上限（不被 suggestedMaxPositionRatio 反向压小）；
+        // 若未指定股数，则按 AI 自主提出的 suggestedMaxPositionRatio 与账户单股上限取较小值
+        val effectiveSingleRatio = if (aiRequestedShares != null) {
+            risk.maxSingleStockRatio
+        } else if (decision.suggestedMaxPositionRatio > 0.0) {
             min(risk.maxSingleStockRatio, decision.suggestedMaxPositionRatio)
         } else {
             risk.maxSingleStockRatio
@@ -269,7 +274,7 @@ object PaperRiskManager {
 
         if (allowedAmount <= 0.0) {
             return reject(
-                "触及仓位风控上限（单股剩余 ¥${AShareTradingRules.formatPrice(singleStockRemaining)}，总仓剩余 ¥${AShareTradingRules.formatPrice(totalPositionRemaining)}）"
+                "触及资金/仓位边界上限（可用现金余量 ¥${AShareTradingRules.formatPrice(cashAfterReserve)}，单股剩余 ¥${AShareTradingRules.formatPrice(singleStockRemaining)}，总仓剩余 ¥${AShareTradingRules.formatPrice(totalPositionRemaining)}）"
             )
         }
 
@@ -288,15 +293,23 @@ object PaperRiskManager {
                     feeCfg
                 ).totalFees
             )
+            val capSourceHint = if (aiRequestedShares == null &&
+                decision.suggestedMaxPositionRatio > 0.0 &&
+                decision.suggestedMaxPositionRatio < risk.maxSingleStockRatio &&
+                singleStockRemaining <= cashAfterReserve
+            ) {
+                "AI 自主设定的仓位占比 ${AShareTradingRules.formatPrice(decision.suggestedMaxPositionRatio * 100)}%（约 ¥${AShareTradingRules.formatPrice(allowedAmount)}）"
+            } else {
+                "当前可用资金/边界允许金额 ¥${AShareTradingRules.formatPrice(allowedAmount)}"
+            }
             return reject(
-                "按风控允许金额 ¥${AShareTradingRules.formatPrice(allowedAmount)} 不足买入 1 个交易单位" +
+                "$capSourceHint 不足买入 1 个交易单位" +
                     "（${board.label} 最小 ${board.minBuyUnit} 股约需 ¥${AShareTradingRules.formatPrice(minLotCost)}），严禁绕过风控"
             )
         }
 
-        // 支持 AI 自主申报买入股数（requestedShares），但严格受风控可负担上限与 A 股交易单位硬边界约束
-        val aiRequestedShares = decision.entryPlan.requestedShares
-        val buyShares = if (aiRequestedShares != null && aiRequestedShares > 0) {
+        // 支持 AI 自主申报买入股数（requestedShares），但严格受真实资金/风控上限与 A 股交易单位硬边界约束
+        val buyShares = if (aiRequestedShares != null) {
             val alignedAi = AShareTradingRules.alignBuyQuantity(aiRequestedShares, decision.symbol)
             if (alignedAi <= 0) {
                 val board = AShareTradingRules.classifyBoard(decision.symbol)

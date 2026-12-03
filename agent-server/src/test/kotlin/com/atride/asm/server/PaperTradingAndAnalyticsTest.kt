@@ -729,19 +729,45 @@ class PaperTradingAndAnalyticsTest {
         val (agentRepo, paperRepo) = newRepos()
         val fixedClock = { ZonedDateTime.of(2026, 12, 1, 16, 0, 0, 0, AShareTradingCalendar.ZONE_SHANGHAI) }
         val engine = PaperTradingEngine(paperRepo, FakeMarketGateway(), clockProvider = fixedClock)
-        val pf = engine.getOrCreateActivePortfolio() // 50,000 元，单股上限 20% = 10,000 元
+        val pf = engine.getOrCreateActivePortfolio() // 50,000 元，默认纯资金边界（单股 100%，总仓 100%，0 强留现金）
 
-        // 1. AI 激进申报 5000 股（¥50,000）-> 严守单股 20% 风控截断至 900 股（900 * 10.01 + 5.09 <= 10,000）
-        val overDec = sampleDecision("dec_over", "000001", "平安银行", "2026-12-01", DecisionAction.BUY, 10.00).copy(
-            suggestedMaxPositionRatio = 0.20,
+        // 1. 默认纯资金边界下，AI 自主重仓申报 3000 股（¥30,000 = 60%）-> 尊重 AI 自主决定，不被人为 20% 截断！
+        val heavyDec = sampleDecision("dec_heavy", "000001", "平安银行", "2026-12-01", DecisionAction.BUY, 10.00).copy(
+            suggestedMaxPositionRatio = 0.60,
+            entryPlan = DecisionEntryPlan(type = EntryPlanType.NEXT_SESSION_OPEN, requestedShares = 3000)
+        )
+        agentRepo.saveDecisionAsLatestForDate(heavyDec)
+        val heavyOrder = engine.onDecisionGenerated(heavyDec, pf.id)!!
+        assertEquals(PaperOrderStatus.PENDING, heavyOrder.status)
+        assertEquals(3000, heavyOrder.requestedQuantity)
+        engine.cancelOrder(pf.id, heavyOrder.id, "释放资金测试超现金边界")
+
+        // 2. AI 申报 6000 股（¥60,000 > 50,000 真实可用现金）-> 严守 1x 现金边界截断至 4900 股（绝不透支/加杠杆！）
+        val overCashDec = sampleDecision("dec_over_cash", "000001", "平安银行", "2026-12-01", DecisionAction.BUY, 10.00).copy(
+            entryPlan = DecisionEntryPlan(type = EntryPlanType.NEXT_SESSION_OPEN, requestedShares = 6000)
+        )
+        agentRepo.saveDecisionAsLatestForDate(overCashDec)
+        val cashClamped = engine.onDecisionGenerated(overCashDec, pf.id)!!
+        assertEquals(PaperOrderStatus.PENDING, cashClamped.status)
+        assertEquals(4900, cashClamped.requestedQuantity)
+        engine.cancelOrder(pf.id, cashClamped.id, "释放资金测试自定义风控")
+
+        // 3. 若用户主动开启自定义单股 20% 风控，AI 申报 5000 股则严格截断至 900 股
+        engine.updatePortfolioConfig(
+            pf.id,
+            UpdatePortfolioConfigRequest(
+                riskConfig = pf.riskConfig.copy(maxSingleStockRatio = 0.20, maxSingleOrderRatio = 0.20)
+            )
+        )
+        val overCustomDec = sampleDecision("dec_over_custom", "000001", "平安银行", "2026-12-01", DecisionAction.BUY, 10.00).copy(
             entryPlan = DecisionEntryPlan(type = EntryPlanType.NEXT_SESSION_OPEN, requestedShares = 5000)
         )
-        agentRepo.saveDecisionAsLatestForDate(overDec)
-        val clampedOrder = engine.onDecisionGenerated(overDec, pf.id)!!
-        assertEquals(PaperOrderStatus.PENDING, clampedOrder.status)
-        assertEquals(900, clampedOrder.requestedQuantity)
+        agentRepo.saveDecisionAsLatestForDate(overCustomDec)
+        val customClamped = engine.onDecisionGenerated(overCustomDec, pf.id)!!
+        assertEquals(PaperOrderStatus.PENDING, customClamped.status)
+        assertEquals(900, customClamped.requestedQuantity)
 
-        // 2. AI 申报不足 1 手（50 股）-> 严守 A 股最小申报单位拒绝，绝不凑整放宽
+        // 4. AI 申报不足 1 手（50 股）-> 严守 A 股最小申报单位拒绝，绝不凑整放宽
         val oddDec = sampleDecision("dec_odd", "600036", "招商银行", "2026-12-01", DecisionAction.BUY, 30.00).copy(
             entryPlan = DecisionEntryPlan(type = EntryPlanType.NEXT_SESSION_OPEN, requestedShares = 50)
         )
