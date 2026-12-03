@@ -1,0 +1,601 @@
+package com.atride.asm.server
+
+import com.atride.asm.server.agent.ClosedFillFeedbackItem
+import com.atride.asm.server.agent.EvaluatedDecisionFeedbackItem
+import com.atride.asm.server.agent.HypothesisFeedbackItem
+import com.atride.asm.server.agent.LlmRuntimeOverride
+import com.atride.asm.server.agent.MarketDiscoveryAgent
+import com.atride.asm.server.agent.PaperPortfolioReadPort
+import com.atride.asm.server.agent.PerformanceFeedbackSnapshot
+import com.atride.asm.server.agent.PromptProfileRegistry
+import com.atride.asm.server.agent.StockResearchAgentRunner
+import com.atride.asm.server.agent.StockResearchToolFactory
+import com.atride.asm.server.analytics.PortfolioAnalyticsService
+import com.atride.asm.server.config.ServerConfig
+import com.atride.asm.server.domain.AShareTradingCalendar
+import com.atride.asm.server.domain.ArenaPortfolioComparisonItem
+import com.atride.asm.server.domain.ArenaRunAllRequest
+import com.atride.asm.server.domain.CreateAnalysisRunRequest
+import com.atride.asm.server.domain.CreateAutonomousCycleRequest
+import com.atride.asm.server.domain.CreateBatchAnalysisRequest
+import com.atride.asm.server.domain.CreatePortfolioRequest
+import com.atride.asm.server.domain.DecisionEvaluationStatus
+import com.atride.asm.server.domain.HealthResponse
+import com.atride.asm.server.domain.HistoricalReplayRequest
+import com.atride.asm.server.domain.LatestDecisionsResponse
+import com.atride.asm.server.domain.OrderDetailResponse
+import com.atride.asm.server.domain.OrderSide
+import com.atride.asm.server.domain.PaperOrderStatus
+import com.atride.asm.server.domain.PaperPortfolioRecord
+import com.atride.asm.server.domain.PaperPositionRecord
+import com.atride.asm.server.domain.PortfolioDashboardResponse
+import com.atride.asm.server.domain.ResetPortfolioRequest
+import com.atride.asm.server.domain.SymbolDecisionsResponse
+import com.atride.asm.server.domain.SyncWatchlistRequest
+import com.atride.asm.server.domain.UpdatePortfolioConfigRequest
+import com.atride.asm.server.domain.WatchlistResponse
+import com.atride.asm.server.market.EastmoneyMarketGateway
+import com.atride.asm.server.scheduler.AutonomousTradingCoordinator
+import com.atride.asm.server.scheduler.DailyMarketScheduler
+import com.atride.asm.server.storage.PaperTradingRepository
+import com.atride.asm.server.storage.SqliteAgentRepository
+import com.atride.asm.server.trading.AShareTradingRules
+import com.atride.asm.server.trading.PaperTradingEngine
+import io.ktor.http.HttpStatusCode
+import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.Application
+import io.ktor.server.application.install
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.plugins.calllogging.CallLogging
+import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.request.header
+import io.ktor.server.request.receive
+import io.ktor.server.response.respond
+import io.ktor.server.routing.get
+import io.ktor.server.routing.patch
+import io.ktor.server.routing.post
+import io.ktor.server.routing.put
+import io.ktor.server.routing.routing
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+@Serializable
+data class ApiErrorResponse(
+    val error: String,
+    val message: String
+)
+
+fun main() {
+    val config = ServerConfig.load()
+    val repository = SqliteAgentRepository(config.dbPath)
+    val paperRepo = PaperTradingRepository(repository)
+    val marketGateway = EastmoneyMarketGateway()
+    val paperTradingEngine = PaperTradingEngine(
+        paperRepo = paperRepo,
+        marketGateway = marketGateway
+    )
+    // 确保至少存在一个默认 5 万元活跃模拟账户
+    val activePortfolio = paperTradingEngine.getOrCreateActivePortfolio()
+
+    val analyticsService = PortfolioAnalyticsService(
+        agentRepo = repository,
+        paperRepo = paperRepo,
+        marketGateway = marketGateway
+    )
+
+    val portfolioReadPort = object : PaperPortfolioReadPort {
+        override fun getActivePortfolio(): PaperPortfolioRecord = paperTradingEngine.getOrCreateActivePortfolio()
+        override fun getPortfolioById(portfolioId: String): PaperPortfolioRecord? =
+            paperRepo.getPortfolio(portfolioId) ?: paperTradingEngine.getOrCreateActivePortfolio()
+        override fun getPositionForSymbol(portfolioId: String, symbol: String): PaperPositionRecord? =
+            paperRepo.getPosition(portfolioId, symbol)
+        override fun countActivePositions(portfolioId: String): Int =
+            paperRepo.listPositions(portfolioId, includeZero = false).size
+        override fun getPerformanceFeedback(portfolioId: String): PerformanceFeedbackSnapshot? {
+            val pf = paperRepo.getPortfolio(portfolioId) ?: return null
+            val positions = paperRepo.listPositions(pf.id, includeZero = false)
+            val fills = paperRepo.listFills(pf.id, limit = 100)
+            val snaps = paperRepo.listDailySnapshots(pf.id)
+            val decisions = repository.listRecentDecisions(limit = 120).filter { it.portfolioId == pf.id || it.portfolioId == null }
+            val evals = paperRepo.listDecisionEvaluations(limit = 120)
+            val review = analyticsService.buildPerformanceReview(pf, positions, fills, snaps, decisions, evals)
+            val closedFills = fills.filter { it.side == OrderSide.SELL }.take(8).map { f ->
+                ClosedFillFeedbackItem(
+                    symbol = f.symbol,
+                    stockName = f.stockName,
+                    tradeDate = f.tradeDate,
+                    realizedPnlDelta = f.realizedPnlDelta,
+                    holdingTradingDays = f.holdingTradingDays
+                )
+            }
+            val resolvedProfile = PromptProfileRegistry.resolve(pf.promptProfileId, pf.customStrategyDirective)
+            val relevantEvals = evals.filter {
+                it.evaluationStatus == DecisionEvaluationStatus.EVALUATED &&
+                    it.returnRatePct != null &&
+                    (it.promptVersion == resolvedProfile.promptVersion || it.horizonTradingDays == 5)
+            }.take(8).map { ev ->
+                EvaluatedDecisionFeedbackItem(
+                    symbol = ev.symbol,
+                    decisionDate = ev.decisionDate,
+                    action = ev.decisionAction.name,
+                    horizonTradingDays = ev.horizonTradingDays,
+                    returnRatePct = ev.returnRatePct ?: 0.0,
+                    mfePct = ev.maxFavorableExcursionPct,
+                    maePct = ev.maxAdverseExcursionPct
+                )
+            }
+            val hypotheses = paperRepo.listStrategyHypotheses(pf.id, limit = 5).map { h ->
+                HypothesisFeedbackItem(
+                    tradeDate = h.tradeDate,
+                    observation = h.observation,
+                    hypothesis = h.hypothesis,
+                    expectedValidationSignal = h.expectedValidationSignal
+                )
+            }
+            return PerformanceFeedbackSnapshot(
+                portfolioId = pf.id,
+                promptProfileId = pf.promptProfileId.name,
+                cumulativeReturnPct = review.cumulativeReturnPct,
+                maxDrawdownPct = review.maxDrawdownPct,
+                realizedPnlCny = review.realizedPnlCny,
+                unrealizedPnlCny = review.unrealizedPnlCny,
+                completedTradeCount = review.completedTradeCount,
+                winRatePct = review.winRatePct,
+                recentClosedFills = closedFills,
+                recentEvaluations = relevantEvals,
+                activeHypotheses = hypotheses
+            )
+        }
+    }
+
+    val runner = StockResearchAgentRunner(
+        config = config,
+        marketGateway = marketGateway,
+        repository = repository,
+        portfolioReadPort = portfolioReadPort,
+        onValidatedDecision = { decision, pfId ->
+            paperTradingEngine.onDecisionGeneratedAndAutoExecute(decision, pfId)
+        }
+    )
+
+    val discoveryAgent = MarketDiscoveryAgent(
+        config = config,
+        marketGateway = marketGateway,
+        portfolioReadPort = portfolioReadPort
+    )
+    val autonomousCoordinator = AutonomousTradingCoordinator(
+        config = config,
+        agentRepo = repository,
+        paperRepo = paperRepo,
+        discoveryAgent = discoveryAgent,
+        researchRunner = runner,
+        paperTradingEngine = paperTradingEngine
+    )
+
+    val scheduler = DailyMarketScheduler(
+        config = config,
+        agentRepo = repository,
+        paperRepo = paperRepo,
+        runner = runner,
+        paperTradingEngine = paperTradingEngine,
+        analyticsService = analyticsService,
+        autonomousCoordinator = autonomousCoordinator
+    )
+    scheduler.start(enabled = config.schedulerEnabled)
+
+    println("============================================================")
+    println("StockMonitor Agent & Arena Server (Koog 1.4.0) -> http://${config.host}:${config.port}")
+    println("DB (SSOT): ${config.dbPath} | Model: ${config.deepSeekModel} | Tools: ${StockResearchToolFactory.REGISTERED_TOOL_NAMES.size}")
+    println("Default Portfolio: ${activePortfolio.id} (${activePortfolio.promptProfileId}, ¥${activePortfolio.totalAsset}) | Scheduler: ${config.schedulerEnabled}")
+    println("============================================================")
+
+    embeddedServer(CIO, host = config.host, port = config.port) {
+        configureAgentServer(
+            config = config,
+            repository = repository,
+            paperRepo = paperRepo,
+            runner = runner,
+            paperTradingEngine = paperTradingEngine,
+            analyticsService = analyticsService,
+            scheduler = scheduler,
+            autonomousCoordinator = autonomousCoordinator
+        )
+    }.start(wait = true)
+}
+
+fun Application.configureAgentServer(
+    config: ServerConfig,
+    repository: SqliteAgentRepository,
+    paperRepo: PaperTradingRepository,
+    runner: StockResearchAgentRunner,
+    paperTradingEngine: PaperTradingEngine,
+    analyticsService: PortfolioAnalyticsService,
+    scheduler: DailyMarketScheduler,
+    autonomousCoordinator: AutonomousTradingCoordinator
+) {
+    val isoFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ssXXX")
+
+    install(CallLogging)
+    install(ContentNegotiation) {
+        json(Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+            prettyPrint = false
+        })
+    }
+    install(StatusPages) {
+        exception<IllegalArgumentException> { call, cause ->
+            call.respond(
+                HttpStatusCode.BadRequest,
+                ApiErrorResponse("BAD_REQUEST", cause.message ?: "请求参数非法")
+            )
+        }
+        exception<IllegalStateException> { call, cause ->
+            call.respond(
+                HttpStatusCode.Conflict,
+                ApiErrorResponse("CONFLICT", cause.message ?: "状态冲突")
+            )
+        }
+        exception<Throwable> { call, cause ->
+            call.respond(
+                HttpStatusCode.InternalServerError,
+                ApiErrorResponse(
+                    error = cause::class.simpleName ?: "INTERNAL_ERROR",
+                    message = cause.message ?: "服务内部异常"
+                )
+            )
+        }
+    }
+
+    fun extractLlmOverride(call: io.ktor.server.application.ApplicationCall): LlmRuntimeOverride =
+        LlmRuntimeOverride(
+            apiKey = call.request.header("X-DeepSeek-Api-Key"),
+            baseUrl = call.request.header("X-DeepSeek-Base-Url"),
+            modelId = call.request.header("X-DeepSeek-Model"),
+            enableThinking = call.request.header("X-DeepSeek-Thinking")?.let { it.equals("true", ignoreCase = true) }
+        )
+
+    fun buildArenaComparison(
+        allPortfolios: List<PaperPortfolioRecord>,
+        allDecisions: List<com.atride.asm.server.domain.StockDecisionRecord>,
+        allEvaluations: List<com.atride.asm.server.domain.DecisionEvaluationRecord>
+    ): List<ArenaPortfolioComparisonItem> = allPortfolios.map { pf ->
+        val pos = paperRepo.listPositions(pf.id, includeZero = false)
+        val ords = paperRepo.listOrders(pf.id, limit = 150)
+        val fills = paperRepo.listFills(pf.id, limit = 200)
+        val snaps = paperRepo.listDailySnapshots(pf.id)
+        val hyps = paperRepo.listStrategyHypotheses(pf.id, limit = 50)
+        val review = analyticsService.buildPerformanceReview(pf, pos, fills, snaps, allDecisions, allEvaluations)
+        val resolved = PromptProfileRegistry.resolve(pf.promptProfileId, pf.customStrategyDirective)
+        val posRatio = if (pf.totalAsset > 0.0) AShareTradingRules.round2((pf.positionMarketValue / pf.totalAsset) * 100.0) else 0.0
+        ArenaPortfolioComparisonItem(
+            portfolioId = pf.id,
+            name = pf.name,
+            promptProfileId = pf.promptProfileId,
+            promptVersion = resolved.promptVersion,
+            initialCash = pf.initialCash,
+            totalAsset = pf.totalAsset,
+            cashBalance = pf.cashBalance,
+            positionRatioPct = posRatio,
+            cumulativeReturnPct = review.cumulativeReturnPct,
+            maxDrawdownPct = review.maxDrawdownPct,
+            benchmarkReturnPct = review.benchmarkReturnPct,
+            excessReturnPct = review.excessReturnPct,
+            realizedPnlCny = pf.realizedPnl,
+            unrealizedPnlCny = review.unrealizedPnlCny,
+            totalFeesCny = pf.totalFeesPaid,
+            openPositionCount = pos.size,
+            pendingOrderCount = ords.count { it.status == PaperOrderStatus.PENDING },
+            completedTradeCount = review.completedTradeCount,
+            winRatePct = review.winRatePct,
+            hypothesisCount = hyps.size
+        )
+    }.sortedByDescending { it.cumulativeReturnPct }
+
+    fun buildDashboardFor(requestedPortfolioId: String?): PortfolioDashboardResponse {
+        val allActive = paperRepo.listActivePortfolios().ifEmpty {
+            listOf(paperTradingEngine.getOrCreateActivePortfolio())
+        }
+        val pf = requestedPortfolioId?.trim()?.takeIf { it.isNotBlank() }
+            ?.let { id -> allActive.firstOrNull { it.id == id } ?: paperRepo.getPortfolio(id) }
+            ?: allActive.first()
+
+        val positions = paperRepo.listPositions(pf.id, includeZero = false)
+        val orders = paperRepo.listOrders(pf.id, limit = 150)
+        val fills = paperRepo.listFills(pf.id, limit = 200)
+        val snapshots = paperRepo.listDailySnapshots(pf.id)
+        val decisions = repository.listRecentDecisions(limit = 200)
+        val evaluations = paperRepo.listDecisionEvaluations(limit = 200)
+        val hypotheses = paperRepo.listStrategyHypotheses(pf.id, limit = 20)
+        val review = analyticsService.buildPerformanceReview(
+            portfolio = pf,
+            positions = positions,
+            fills = fills,
+            snapshots = snapshots,
+            decisions = decisions,
+            evaluations = evaluations
+        )
+        return PortfolioDashboardResponse(
+            portfolio = pf,
+            allActivePortfolios = allActive,
+            positions = positions,
+            orders = orders,
+            fills = fills,
+            snapshots = snapshots,
+            review = review,
+            recentEvaluations = evaluations,
+            recentAutonomousCycles = paperRepo.listAutonomousCycles(pf.id, limit = 10),
+            strategyHypotheses = hypotheses,
+            arenaComparison = buildArenaComparison(allActive, decisions, evaluations),
+            scheduler = scheduler.getStatus()
+        )
+    }
+
+    routing {
+        get("/health") {
+            call.respond(
+                HealthResponse(
+                    registeredTools = StockResearchToolFactory.REGISTERED_TOOL_NAMES,
+                    hasServerApiKey = config.deepSeekApiKey.isNotBlank(),
+                    defaultModel = config.deepSeekModel
+                )
+            )
+        }
+
+        // =====================================================================
+        // Phase 1: 单股异步 Agent 分析任务与决策同步
+        // =====================================================================
+
+        post("/api/v1/analysis-runs") {
+            val req = call.receive<CreateAnalysisRunRequest>()
+            if (req.symbol.isBlank()) {
+                call.respond(HttpStatusCode.BadRequest, ApiErrorResponse("BAD_REQUEST", "symbol 不能为空"))
+                return@post
+            }
+            val result = runner.submitAsync(req, extractLlmOverride(call))
+            val status = if (result.wasIdempotentHit) HttpStatusCode.OK else HttpStatusCode.Accepted
+            call.respond(status, result)
+        }
+
+        get("/api/v1/analysis-runs/{runId}") {
+            val runId = call.parameters["runId"].orEmpty()
+            val detail = runner.getRunDetail(runId)
+            if (detail == null) {
+                call.respond(HttpStatusCode.NotFound, ApiErrorResponse("NOT_FOUND", "未找到分析任务 $runId"))
+                return@get
+            }
+            call.respond(HttpStatusCode.OK, detail)
+        }
+
+        get("/api/v1/decisions/latest") {
+            call.respond(LatestDecisionsResponse(decisions = repository.listLatestDecisionsBySymbol()))
+        }
+
+        get("/api/v1/decisions/{symbol}") {
+            val symbol = call.parameters["symbol"].orEmpty().trim()
+            val limit = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, 50) ?: 20
+            val decisions = repository.listDecisionsForSymbol(symbol, limit)
+            val latestRun = decisions.firstOrNull()?.analysisRunId?.let { runner.getRunDetail(it) }
+            call.respond(
+                SymbolDecisionsResponse(
+                    symbol = symbol,
+                    decisions = decisions,
+                    latestRun = latestRun
+                )
+            )
+        }
+
+        // =====================================================================
+        // Phase 2: 服务端自选股同步、全自选并发批量调度 & 定时调度器状态
+        // =====================================================================
+
+        get("/api/v1/watchlist") {
+            val list = paperRepo.listWatchlist()
+            call.respond(
+                WatchlistResponse(
+                    stocks = list,
+                    aShareCount = list.count { AShareTradingRules.isSupportedAShare(it.symbol) }
+                )
+            )
+        }
+
+        put("/api/v1/watchlist") {
+            val req = call.receive<SyncWatchlistRequest>()
+            val nowStr = AShareTradingCalendar.nowShanghai().format(isoFmt)
+            val saved = paperRepo.replaceWatchlist(req.stocks, nowStr)
+            call.respond(
+                WatchlistResponse(
+                    stocks = saved,
+                    aShareCount = saved.count { AShareTradingRules.isSupportedAShare(it.symbol) }
+                )
+            )
+        }
+
+        post("/api/v1/batches/daily") {
+            val req = runCatching { call.receive<CreateBatchAnalysisRequest>() }
+                .getOrDefault(CreateBatchAnalysisRequest())
+            val detail = scheduler.submitBatch(req, extractLlmOverride(call))
+            call.respond(HttpStatusCode.Accepted, detail)
+        }
+
+        get("/api/v1/batches/{batchId}") {
+            val batchId = call.parameters["batchId"].orEmpty()
+            val detail = scheduler.getBatchDetail(batchId)
+            if (detail == null) {
+                call.respond(HttpStatusCode.NotFound, ApiErrorResponse("NOT_FOUND", "未找到批量任务 $batchId"))
+                return@get
+            }
+            call.respond(HttpStatusCode.OK, detail)
+        }
+
+        get("/api/v1/scheduler/status") {
+            call.respond(scheduler.getStatus())
+        }
+
+        // =====================================================================
+        // Phase 3, 4 & 5: 多策略模拟账户、订单撮合、估值快照、策略假设与 Arena 横向对照
+        // =====================================================================
+
+        get("/api/v1/portfolios") {
+            val allActive = paperRepo.listActivePortfolios().ifEmpty {
+                listOf(paperTradingEngine.getOrCreateActivePortfolio())
+            }
+            call.respond(allActive)
+        }
+
+        post("/api/v1/portfolios") {
+            val req = call.receive<CreatePortfolioRequest>()
+            val nowStr = AShareTradingCalendar.nowShanghai().format(isoFmt)
+            val created = paperRepo.createPortfolio(
+                name = req.name,
+                initialCash = req.initialCash,
+                promptProfileId = req.promptProfileId,
+                customStrategyDirective = req.customStrategyDirective,
+                mode = req.mode,
+                nowIso = nowStr
+            )
+            call.respond(HttpStatusCode.Created, created)
+        }
+
+        get("/api/v1/portfolios/active/dashboard") {
+            val pfId = call.request.queryParameters["portfolioId"]
+            call.respond(buildDashboardFor(pfId))
+        }
+
+        get("/api/v1/portfolios/{id}/dashboard") {
+            val pfId = call.parameters["id"].orEmpty()
+            call.respond(buildDashboardFor(pfId))
+        }
+
+        get("/api/v1/portfolios/{id}/hypotheses") {
+            val pfId = call.parameters["id"].orEmpty()
+            call.respond(paperRepo.listStrategyHypotheses(pfId, limit = 30))
+        }
+
+        get("/api/v1/arena/comparison") {
+            val allActive = paperRepo.listActivePortfolios().ifEmpty {
+                listOf(paperTradingEngine.getOrCreateActivePortfolio())
+            }
+            val decisions = repository.listRecentDecisions(limit = 200)
+            val evals = paperRepo.listDecisionEvaluations(limit = 200)
+            call.respond(buildArenaComparison(allActive, decisions, evals))
+        }
+
+        post("/api/v1/arena/run-all") {
+            val req = runCatching { call.receive<ArenaRunAllRequest>() }.getOrDefault(ArenaRunAllRequest())
+            val res = autonomousCoordinator.runArenaAllPortfoliosAsync(req, extractLlmOverride(call))
+            call.respond(HttpStatusCode.Accepted, res)
+        }
+
+        post("/api/v1/experiments/historical-replay") {
+            val req = call.receive<HistoricalReplayRequest>()
+            val res = autonomousCoordinator.runHistoricalPoolReplay(req, analyticsService, extractLlmOverride(call))
+            call.respond(HttpStatusCode.OK, res)
+        }
+
+        post("/api/v1/autonomous-cycles") {
+            val req = runCatching { call.receive<CreateAutonomousCycleRequest>() }
+                .getOrDefault(CreateAutonomousCycleRequest())
+            val cycle = autonomousCoordinator.submitCycleAsync(req, extractLlmOverride(call))
+            call.respond(HttpStatusCode.Accepted, cycle)
+        }
+
+        get("/api/v1/autonomous-cycles") {
+            val pfId = call.request.queryParameters["portfolioId"]
+            call.respond(autonomousCoordinator.listCyclesForPortfolio(pfId, limit = 15))
+        }
+
+        get("/api/v1/autonomous-cycles/{cycleId}") {
+            val cycleId = call.parameters["cycleId"].orEmpty()
+            val cycle = autonomousCoordinator.getCycle(cycleId)
+            if (cycle == null) {
+                call.respond(HttpStatusCode.NotFound, ApiErrorResponse("NOT_FOUND", "未找到自主选股任务 $cycleId"))
+                return@get
+            }
+            call.respond(HttpStatusCode.OK, cycle)
+        }
+
+        patch("/api/v1/portfolios/{id}/config") {
+            val id = call.parameters["id"].orEmpty()
+            val req = call.receive<UpdatePortfolioConfigRequest>()
+            val updated = paperTradingEngine.updatePortfolioConfig(id, req)
+            call.respond(HttpStatusCode.OK, updated)
+        }
+
+        post("/api/v1/portfolios/{id}/reset") {
+            val id = call.parameters["id"].orEmpty()
+            val req = call.receive<ResetPortfolioRequest>()
+            if (!req.confirmReset) {
+                call.respond(
+                    HttpStatusCode.BadRequest,
+                    ApiErrorResponse("CONFIRM_REQUIRED", "重置模拟账户必须显式确认 confirmReset=true")
+                )
+                return@post
+            }
+            val nowStr = AShareTradingCalendar.nowShanghai().format(isoFmt)
+            val fresh = paperRepo.resetPortfolio(
+                portfolioId = id,
+                newInitialCash = req.initialCash,
+                newName = req.name,
+                nowIso = nowStr
+            )
+            call.respond(HttpStatusCode.OK, fresh)
+        }
+
+        post("/api/v1/portfolios/{id}/settle-orders") {
+            val id = call.parameters["id"].orEmpty()
+            val dateParam = call.request.queryParameters["tradeDate"]?.trim()?.takeIf { it.isNotBlank() }
+            val targetDate = if (dateParam != null) {
+                LocalDate.parse(dateParam)
+            } else {
+                AShareTradingCalendar.nowShanghai().toLocalDate()
+            }
+            val res = paperTradingEngine.settlePendingOrders(id, targetDate)
+            call.respond(HttpStatusCode.OK, res)
+        }
+
+        post("/api/v1/portfolios/{id}/refresh-valuation") {
+            val id = call.parameters["id"].orEmpty()
+            val dateParam = call.request.queryParameters["tradeDate"]?.trim()?.takeIf { it.isNotBlank() }
+            val res = if (dateParam != null) {
+                analyticsService.refreshValuationAndSnapshot(id, LocalDate.parse(dateParam))
+            } else {
+                analyticsService.refreshValuationAndSnapshot(id)
+            }
+            call.respond(HttpStatusCode.OK, res)
+        }
+
+        get("/api/v1/portfolios/{id}/orders/{orderId}") {
+            val orderId = call.parameters["orderId"].orEmpty()
+            val order = paperRepo.getOrder(orderId)
+            if (order == null) {
+                call.respond(HttpStatusCode.NotFound, ApiErrorResponse("NOT_FOUND", "未找到委托 $orderId"))
+                return@get
+            }
+            call.respond(
+                OrderDetailResponse(
+                    order = order,
+                    events = paperRepo.listOrderEvents(orderId),
+                    fills = paperRepo.listFillsForOrder(orderId),
+                    linkedDecision = repository.getDecision(order.decisionId)
+                )
+            )
+        }
+
+        post("/api/v1/portfolios/{id}/orders/{orderId}/cancel") {
+            val id = call.parameters["id"].orEmpty()
+            val orderId = call.parameters["orderId"].orEmpty()
+            val cancelled = paperTradingEngine.cancelOrder(id, orderId)
+            call.respond(HttpStatusCode.OK, cancelled)
+        }
+
+        get("/api/v1/evaluations") {
+            val limit = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, 500) ?: 200
+            call.respond(paperRepo.listDecisionEvaluations(limit))
+        }
+    }
+}

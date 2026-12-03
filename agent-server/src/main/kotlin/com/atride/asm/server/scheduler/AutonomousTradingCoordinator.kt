@@ -1,0 +1,482 @@
+package com.atride.asm.server.scheduler
+
+import com.atride.asm.server.agent.LlmRuntimeOverride
+import com.atride.asm.server.agent.MarketDiscoveryAgent
+import com.atride.asm.server.agent.PromptProfileRegistry
+import com.atride.asm.server.agent.StockResearchAgentRunner
+import com.atride.asm.server.analytics.PortfolioAnalyticsService
+import com.atride.asm.server.config.ServerConfig
+import com.atride.asm.server.domain.AShareTradingCalendar
+import com.atride.asm.server.domain.AnalysisRunStatus
+import com.atride.asm.server.domain.AnalysisTriggerType
+import com.atride.asm.server.domain.ArenaRunAllRequest
+import com.atride.asm.server.domain.ArenaRunAllResponse
+import com.atride.asm.server.domain.AutonomousCycleRecord
+import com.atride.asm.server.domain.AutonomousCycleStatus
+import com.atride.asm.server.domain.CreateAnalysisRunRequest
+import com.atride.asm.server.domain.CreateAutonomousCycleRequest
+import com.atride.asm.server.domain.DefensiveStance
+import com.atride.asm.server.domain.HistoricalReplayPortfolioSummary
+import com.atride.asm.server.domain.HistoricalReplayRequest
+import com.atride.asm.server.domain.HistoricalReplayResponse
+import com.atride.asm.server.domain.PaperOrderStatus
+import com.atride.asm.server.domain.StrategyHypothesisRecord
+import com.atride.asm.server.storage.AgentRepository
+import com.atride.asm.server.storage.PaperTradingRepository
+import com.atride.asm.server.trading.AShareTradingRules
+import com.atride.asm.server.trading.PaperTradingEngine
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.UUID
+
+/**
+ * 全市场 AI 自主选股 + 已有持仓巡检编排器（两阶段流水线）：
+ * 1. Stage 1：启动 Koog MarketDiscoveryAgent 结合当前 5 万元模拟账户买力与大盘强弱，自主筛查 0~5 只活跃可负担 A 股；
+ * 2. Stage 2：对「当前全部已有持仓（巡检止盈/止损/减仓/持有）」∪「新筛候选股」逐只运行 StockResearchAgent 深度多轮工具研究；
+ * 3. 研究通过确定性校验后，外层 PaperTradingEngine 自动按风控规则创建次日开盘模拟委托，全程可追踪回溯。
+ */
+class AutonomousTradingCoordinator(
+    private val config: ServerConfig,
+    private val agentRepo: AgentRepository,
+    private val paperRepo: PaperTradingRepository,
+    private val discoveryAgent: MarketDiscoveryAgent,
+    private val researchRunner: StockResearchAgentRunner,
+    private val paperTradingEngine: PaperTradingEngine,
+    private val clockProvider: () -> ZonedDateTime = { AShareTradingCalendar.nowShanghai() }
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val isoFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ssXXX")
+
+    private fun nowIso(): String =
+        clockProvider().withZoneSameInstant(AShareTradingCalendar.ZONE_SHANGHAI).format(isoFmt)
+
+    fun submitCycleAsync(
+        request: CreateAutonomousCycleRequest = CreateAutonomousCycleRequest(),
+        override: LlmRuntimeOverride = LlmRuntimeOverride()
+    ): AutonomousCycleRecord {
+        val now = clockProvider().withZoneSameInstant(AShareTradingCalendar.ZONE_SHANGHAI)
+        val tradeDate = request.tradeDate?.trim()?.takeIf { it.isNotBlank() }
+            ?: AShareTradingCalendar.latestClosedTradingDate(now).toString()
+        val portfolio = request.portfolioId?.trim()?.takeIf { it.isNotBlank() }
+            ?.let { paperRepo.getPortfolio(it) }
+            ?: paperTradingEngine.getOrCreateActivePortfolio()
+        val resolvedProfile = PromptProfileRegistry.resolve(portfolio.promptProfileId, portfolio.customStrategyDirective)
+        val effectiveModel = override.modelId?.trim()?.takeIf { it.isNotBlank() } ?: config.deepSeekModel
+        val cycleId = "auto_${portfolio.id.takeLast(6)}_${tradeDate}_${UUID.randomUUID().toString().take(6)}"
+
+        val initial = AutonomousCycleRecord(
+            id = cycleId,
+            portfolioId = portfolio.id,
+            tradeDate = tradeDate,
+            triggerType = request.triggerType,
+            status = AutonomousCycleStatus.DISCOVERING,
+            modelId = effectiveModel,
+            promptVersion = resolvedProfile.promptVersion,
+            strategyVersion = resolvedProfile.strategyVersion,
+            startedAt = now.format(isoFmt),
+            summaryMessage = "【${resolvedProfile.displayName}】正在自主研究大盘、历史反馈与全市场活跃 A 股..."
+        )
+        paperRepo.saveAutonomousCycle(initial)
+
+        scope.launch {
+            executeCycleInternal(
+                initialCycle = initial,
+                maxCandidates = request.maxCandidates.coerceIn(1, 5),
+                override = override
+            )
+        }
+        return initial
+    }
+
+    /**
+     * 多策略并行对照运行：为全部（或指定）活跃实验账户在同一交易日同时启动独立自主选股与交易周期。
+     */
+    fun runArenaAllPortfoliosAsync(
+        request: ArenaRunAllRequest = ArenaRunAllRequest(),
+        override: LlmRuntimeOverride = LlmRuntimeOverride()
+    ): ArenaRunAllResponse {
+        val now = clockProvider().withZoneSameInstant(AShareTradingCalendar.ZONE_SHANGHAI)
+        val tradeDate = request.tradeDate?.trim()?.takeIf { it.isNotBlank() }
+            ?: AShareTradingCalendar.latestClosedTradingDate(now).toString()
+        val allActive = paperRepo.listActivePortfolios().ifEmpty {
+            listOf(paperTradingEngine.getOrCreateActivePortfolio())
+        }
+        val targets = if (request.portfolioIds.isNotEmpty()) {
+            val wanted = request.portfolioIds.toSet()
+            allActive.filter { it.id in wanted }
+        } else {
+            allActive
+        }
+        val started = targets.map { pf ->
+            submitCycleAsync(
+                request = CreateAutonomousCycleRequest(
+                    portfolioId = pf.id,
+                    maxCandidates = request.maxCandidates.coerceIn(1, 5),
+                    tradeDate = tradeDate,
+                    triggerType = AnalysisTriggerType.USER_MANUAL
+                ),
+                override = override
+            )
+        }
+        return ArenaRunAllResponse(tradeDate = tradeDate, startedCycles = started)
+    }
+
+    /**
+     * 固定股票池历史日期无未来泄漏回放对照：
+     * 严格按时间正序在每个历史交易日仅读取 date <= tradeDate 的日线与指标，
+     * 依次为多个对照账户独立生成决策、在下一交易日开盘真实撮合、生成收盘净值快照。
+     */
+    suspend fun runHistoricalPoolReplay(
+        request: HistoricalReplayRequest,
+        analyticsService: PortfolioAnalyticsService,
+        override: LlmRuntimeOverride = LlmRuntimeOverride()
+    ): HistoricalReplayResponse {
+        val validSymbols = request.symbols.map { it.trim() }.filter { AShareTradingRules.isSupportedAShare(it) }.distinct().take(8)
+        val orderedDates = request.tradeDates.mapNotNull { runCatching { LocalDate.parse(it.trim()) }.getOrNull() }
+            .filter { AShareTradingCalendar.isTradingDay(it) }
+            .distinct()
+            .sorted()
+            .take(15)
+
+        require(validSymbols.isNotEmpty()) { "至少需要提供 1 只合法沪深 A 股代码" }
+        require(orderedDates.isNotEmpty()) { "至少需要提供 1 个有效历史交易日" }
+
+        val allActive = paperRepo.listActivePortfolios().ifEmpty {
+            listOf(paperTradingEngine.getOrCreateActivePortfolio())
+        }
+        val targetPortfolios = if (request.portfolioIds.isNotEmpty()) {
+            val wanted = request.portfolioIds.toSet()
+            allActive.filter { it.id in wanted }
+        } else {
+            allActive
+        }
+
+        val summaries = mutableListOf<HistoricalReplayPortfolioSummary>()
+        for (pf in targetPortfolios) {
+            val resolved = PromptProfileRegistry.resolve(pf.promptProfileId, pf.customStrategyDirective)
+            var decisionsCount = 0
+            val ordersBefore = paperRepo.listOrders(pf.id, limit = 500).size
+            val fillsBefore = paperRepo.listFills(pf.id, limit = 500).size
+
+            for (date in orderedDates) {
+                // 1. 先结算此前挂单在今日开盘的成交（NEXT_SESSION_OPEN）
+                paperTradingEngine.settlePendingOrders(pf.id, date)
+                // 2. 在今日收盘视角（仅可见 <= date 数据）对固定股票池逐只运行该账户 Prompt 的 Agent
+                for (sym in validSymbols) {
+                    val runRes = researchRunner.executeSyncForTest(
+                        request = CreateAnalysisRunRequest(
+                            symbol = sym,
+                            stockName = sym,
+                            tradeDate = date.toString(),
+                            triggerType = AnalysisTriggerType.USER_MANUAL,
+                            rerunReason = "多策略历史日期对照回放",
+                            portfolioId = pf.id
+                        ),
+                        override = override
+                    )
+                    if (runRes.decision != null) decisionsCount++
+                }
+                // 3. 当日收盘后按 <= date 真实收盘价估值并记录快照
+                analyticsService.refreshValuationAndSnapshot(pf.id, date)
+            }
+
+            // 结算最后一个回放交易日之后下一交易日可能成交的订单
+            val settleAfter = AShareTradingCalendar.nextTradingDay(orderedDates.last())
+            val today = clockProvider().withZoneSameInstant(AShareTradingCalendar.ZONE_SHANGHAI).toLocalDate()
+            if (!settleAfter.isAfter(today)) {
+                paperTradingEngine.settlePendingOrders(pf.id, settleAfter)
+                analyticsService.refreshValuationAndSnapshot(pf.id, settleAfter)
+            }
+
+            val finalPf = paperRepo.getPortfolio(pf.id) ?: pf
+            val snaps = paperRepo.listDailySnapshots(pf.id)
+            val dd = PortfolioAnalyticsService.computeMaxDrawdownPct(
+                buildList { add(finalPf.initialCash); addAll(snaps.map { it.totalAsset }) }
+            )
+            val retPct = if (finalPf.initialCash > 0.0) {
+                AShareTradingRules.round2((finalPf.totalAsset - finalPf.initialCash) / finalPf.initialCash * 100.0)
+            } else 0.0
+
+            summaries += HistoricalReplayPortfolioSummary(
+                portfolioId = finalPf.id,
+                portfolioName = finalPf.name,
+                promptProfileId = finalPf.promptProfileId,
+                promptVersion = resolved.promptVersion,
+                initialCash = finalPf.initialCash,
+                endTotalAsset = finalPf.totalAsset,
+                cumulativeReturnPct = retPct,
+                maxDrawdownPct = dd,
+                ordersCreated = (paperRepo.listOrders(pf.id, limit = 500).size - ordersBefore).coerceAtLeast(0),
+                fillsExecuted = (paperRepo.listFills(pf.id, limit = 500).size - fillsBefore).coerceAtLeast(0),
+                decisionsGenerated = decisionsCount
+            )
+        }
+
+        return HistoricalReplayResponse(
+            symbols = validSymbols,
+            tradeDates = orderedDates.map { it.toString() },
+            results = summaries
+        )
+    }
+
+    suspend fun executeCycleSyncForTest(
+        request: CreateAutonomousCycleRequest = CreateAutonomousCycleRequest(),
+        override: LlmRuntimeOverride = LlmRuntimeOverride()
+    ): AutonomousCycleRecord {
+        val now = clockProvider().withZoneSameInstant(AShareTradingCalendar.ZONE_SHANGHAI)
+        val tradeDate = request.tradeDate?.trim()?.takeIf { it.isNotBlank() }
+            ?: AShareTradingCalendar.latestClosedTradingDate(now).toString()
+        val portfolio = request.portfolioId?.trim()?.takeIf { it.isNotBlank() }
+            ?.let { paperRepo.getPortfolio(it) }
+            ?: paperTradingEngine.getOrCreateActivePortfolio()
+        val resolvedProfile = PromptProfileRegistry.resolve(portfolio.promptProfileId, portfolio.customStrategyDirective)
+        val effectiveModel = override.modelId?.trim()?.takeIf { it.isNotBlank() } ?: config.deepSeekModel
+        val cycleId = "auto_${portfolio.id.takeLast(6)}_${tradeDate}_${UUID.randomUUID().toString().take(6)}"
+
+        val initial = AutonomousCycleRecord(
+            id = cycleId,
+            portfolioId = portfolio.id,
+            tradeDate = tradeDate,
+            triggerType = request.triggerType,
+            status = AutonomousCycleStatus.DISCOVERING,
+            modelId = effectiveModel,
+            promptVersion = resolvedProfile.promptVersion,
+            strategyVersion = resolvedProfile.strategyVersion,
+            startedAt = now.format(isoFmt)
+        )
+        paperRepo.saveAutonomousCycle(initial)
+        executeCycleInternal(initial, request.maxCandidates.coerceIn(1, 5), override)
+        return paperRepo.getAutonomousCycle(cycleId)!!
+    }
+
+    fun getCycle(cycleId: String): AutonomousCycleRecord? = paperRepo.getAutonomousCycle(cycleId)
+
+    fun listCyclesForPortfolio(portfolioId: String? = null, limit: Int = 15): List<AutonomousCycleRecord> {
+        val id = portfolioId?.trim()?.takeIf { it.isNotBlank() }
+            ?: paperTradingEngine.getOrCreateActivePortfolio().id
+        return paperRepo.listAutonomousCycles(id, limit)
+    }
+
+    private suspend fun executeCycleInternal(
+        initialCycle: AutonomousCycleRecord,
+        maxCandidates: Int,
+        override: LlmRuntimeOverride
+    ) {
+        val portfolio = paperRepo.getPortfolio(initialCycle.portfolioId)
+            ?: paperTradingEngine.getOrCreateActivePortfolio()
+        val openPositions = paperRepo.listPositions(portfolio.id, includeZero = false)
+        val holdingSymbols = openPositions.map { it.symbol }
+
+        val liveTraces = mutableListOf<com.atride.asm.server.domain.DiscoveryTraceRecord>()
+        try {
+            // Stage 1: 全市场自主选股发现
+            val discovery = discoveryAgent.discover(
+                portfolio = portfolio,
+                openPositions = openPositions,
+                tradeDate = initialCycle.tradeDate,
+                maxCandidates = maxCandidates,
+                override = override,
+                onTrace = { rec ->
+                    synchronized(liveTraces) { liveTraces += rec }
+                }
+            )
+
+            // 持久化 AI 自主提出的新策略假设（供下一轮历史反馈闭环读取 & App 展示）
+            val hypSummary = discovery.proposedHypothesis?.let { h ->
+                paperRepo.saveStrategyHypothesis(
+                    StrategyHypothesisRecord(
+                        id = "hyp_${portfolio.id.takeLast(6)}_${UUID.randomUUID().toString().take(8)}",
+                        portfolioId = portfolio.id,
+                        cycleId = initialCycle.id,
+                        tradeDate = initialCycle.tradeDate,
+                        observation = h.observation,
+                        hypothesis = h.hypothesis,
+                        expectedValidationSignal = h.expectedValidationSignal,
+                        modelId = initialCycle.modelId,
+                        promptVersion = initialCycle.promptVersion,
+                        createdAt = nowIso()
+                    )
+                )
+                h.hypothesis
+            }
+
+            // Stage 2: 组装深度研究列表（已有持仓巡检 + 新筛候选股）
+            data class TargetStock(val symbol: String, val name: String, val secId: String, val isHolding: Boolean)
+
+            val targets = buildList {
+                openPositions.forEach { pos ->
+                    add(TargetStock(pos.symbol, pos.stockName, pos.secId, isHolding = true))
+                }
+                discovery.candidates.forEach { cand ->
+                    if (none { it.symbol == cand.symbol }) {
+                        add(TargetStock(cand.symbol, cand.stockName, cand.secId, isHolding = false))
+                    }
+                }
+            }
+
+            if (targets.isEmpty()) {
+                val stanceLabel = stanceLabel(discovery.stance)
+                val done = initialCycle.copy(
+                    status = AutonomousCycleStatus.COMPLETED,
+                    defensiveStance = discovery.stance,
+                    marketRegimeSummary = discovery.marketRegimeSummary,
+                    holdingSymbolsChecked = holdingSymbols,
+                    candidates = emptyList(),
+                    discoveryTraces = discovery.traces,
+                    completedAt = nowIso(),
+                    proposedHypothesisSummary = hypSummary,
+                    summaryMessage = "姿态【$stanceLabel】：当前无持仓且 AI 主动选择空仓观望（0 只新候选），耐心等待更低风险机会。"
+                )
+                paperRepo.saveAutonomousCycle(done)
+                return
+            }
+
+            val runIdBySymbol = linkedMapOf<String, String>()
+            for (t in targets) {
+                val submitted = researchRunner.submitAsync(
+                    request = CreateAnalysisRunRequest(
+                        symbol = t.symbol,
+                        stockName = t.name,
+                        secId = t.secId,
+                        tradeDate = initialCycle.tradeDate,
+                        triggerType = initialCycle.triggerType,
+                        rerunReason = if (t.isHolding) "AI自主持仓巡检" else "AI自主全市场选股研究",
+                        portfolioId = portfolio.id
+                    ),
+                    override = override
+                )
+                runIdBySymbol[t.symbol] = submitted.run.id
+            }
+
+            val researching = initialCycle.copy(
+                status = AutonomousCycleStatus.RESEARCHING,
+                defensiveStance = discovery.stance,
+                marketRegimeSummary = discovery.marketRegimeSummary,
+                holdingSymbolsChecked = holdingSymbols,
+                candidates = discovery.candidates.map { c -> c.copy(researchRunId = runIdBySymbol[c.symbol]) },
+                discoveryTraces = discovery.traces,
+                researchRunIds = runIdBySymbol.values.toList(),
+                proposedHypothesisSummary = hypSummary,
+                summaryMessage = "初筛完成（${stanceLabel(discovery.stance)}）：正在深度研究 ${holdingSymbols.size} 只持仓 + ${discovery.candidates.size} 只新候选..."
+            )
+            paperRepo.saveAutonomousCycle(researching)
+
+            // 等待全部个股深度研究任务完成（最长等待 240 秒）
+            val allRunIds = runIdBySymbol.values.toList()
+            val deadlineMs = System.currentTimeMillis() + 240_000L
+            while (System.currentTimeMillis() < deadlineMs) {
+                val activeCount = allRunIds.count { id ->
+                    val st = agentRepo.getRun(id)?.status
+                    st == AnalysisRunStatus.PENDING || st == AnalysisRunStatus.RUNNING
+                }
+                if (activeCount == 0) break
+                delay(600L)
+            }
+
+            // 汇总每只股票最终决策与自动风控生成的模拟订单
+            val orders = paperRepo.listOrders(portfolio.id, limit = 200)
+            val orderByDecisionId = orders.associateBy { it.decisionId }
+
+            var completedRuns = 0
+            var failedRuns = 0
+            var ordersCreated = 0
+            var ordersRejected = 0
+
+            val decisionByRunId = allRunIds.associateWith { runId ->
+                val r = agentRepo.getRun(runId)
+                if (r?.status == AnalysisRunStatus.COMPLETED) completedRuns++ else failedRuns++
+                r?.resultDecisionId?.let { agentRepo.getDecision(it) }
+            }
+
+            decisionByRunId.values.filterNotNull().forEach { dec ->
+                val ord = orderByDecisionId[dec.id]
+                if (ord != null) {
+                    when (ord.status) {
+                        PaperOrderStatus.PENDING, PaperOrderStatus.FILLED, PaperOrderStatus.PARTIALLY_FILLED -> ordersCreated++
+                        PaperOrderStatus.REJECTED_RISK, PaperOrderStatus.REJECTED_DATA, PaperOrderStatus.REJECTED_EXECUTION -> ordersRejected++
+                        else -> Unit
+                    }
+                }
+            }
+
+            val enrichedCandidates = discovery.candidates.map { cand ->
+                val runId = runIdBySymbol[cand.symbol]
+                val dec = runId?.let { decisionByRunId[it] }
+                val ord = dec?.let { orderByDecisionId[it.id] }
+                cand.copy(
+                    researchRunId = runId,
+                    finalAction = dec?.action?.name ?: agentRepo.getRun(runId.orEmpty())?.status?.name,
+                    orderStatus = ord?.status?.name,
+                    orderNote = ord?.rejectReason ?: ord?.let {
+                        when (it.status) {
+                            PaperOrderStatus.FILLED ->
+                                "${it.side.name} 已成交 ${it.filledQuantity}股 @ ¥${AShareTradingRules.formatPrice(it.executedPrice ?: it.expectedPrice)}"
+                            PaperOrderStatus.PARTIALLY_FILLED ->
+                                "${it.side.name} 部分成交 ${it.filledQuantity}/${it.requestedQuantity}股 @ ¥${AShareTradingRules.formatPrice(it.executedPrice ?: it.expectedPrice)}"
+                            else -> {
+                                val modeTag = when (it.orderType) {
+                                    com.atride.asm.server.domain.OrderType.LIVE_INTRADAY -> "盘中实时挂单"
+                                    com.atride.asm.server.domain.OrderType.LIMIT -> "限价 ¥${AShareTradingRules.formatPrice(it.limitPrice ?: it.expectedPrice)}"
+                                    com.atride.asm.server.domain.OrderType.NEXT_SESSION_OPEN -> "次日开盘 ${it.effectiveTradeDate}"
+                                }
+                                "${it.side.name} ${it.requestedQuantity}股 ($modeTag)"
+                            }
+                        }
+                    }
+                )
+            }
+
+            val finalStatus = when {
+                failedRuns == 0 -> AutonomousCycleStatus.COMPLETED
+                completedRuns > 0 -> AutonomousCycleStatus.PARTIAL_FAILED
+                else -> AutonomousCycleStatus.FAILED
+            }
+
+            val summary = buildString {
+                append("姿态【${stanceLabel(discovery.stance)}】· ")
+                append("巡检持仓 ${holdingSymbols.size} 只，自主选股 ${enrichedCandidates.size} 只")
+                append("（完成 $completedRuns/${allRunIds.size}）")
+                if (ordersCreated > 0) append(" · 生成委托 $ordersCreated 笔")
+                if (ordersRejected > 0) append(" · 风控拦截 $ordersRejected 笔")
+                if (ordersCreated == 0 && ordersRejected == 0) append(" · 本轮保持观望未下单")
+            }
+
+            paperRepo.saveAutonomousCycle(
+                researching.copy(
+                    status = finalStatus,
+                    candidates = enrichedCandidates,
+                    ordersCreatedCount = ordersCreated,
+                    ordersRejectedCount = ordersRejected,
+                    completedAt = nowIso(),
+                    summaryMessage = summary
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            paperRepo.saveAutonomousCycle(
+                initialCycle.copy(
+                    status = AutonomousCycleStatus.FAILED,
+                    holdingSymbolsChecked = holdingSymbols,
+                    discoveryTraces = synchronized(liveTraces) { liveTraces.toList() },
+                    completedAt = nowIso(),
+                    errorMessage = (e.message ?: e::class.simpleName ?: "自主选股执行异常").take(260),
+                    summaryMessage = "自主选股任务失败：${(e.message ?: "执行异常").take(120)}"
+                )
+            )
+        }
+    }
+
+    private fun stanceLabel(stance: DefensiveStance): String = when (stance) {
+        DefensiveStance.DEFENSIVE_CASH -> "空仓防守"
+        DefensiveStance.SELECTIVE_CAUTIOUS -> "谨慎精选"
+        DefensiveStance.BALANCED_ACTIVE -> "稳健参与"
+    }
+}
