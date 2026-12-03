@@ -346,6 +346,111 @@ class StockResearchAgentVerticalSliceTest {
         assertEquals(DecisionAction.WATCH, polled.decision!!.action)
     }
 
+    @Test
+    fun tolerantValidator_parsesRealWorldDeepSeekJsonVariants_withoutRelaxingPriceGuard() {
+        val observed = com.atride.asm.server.domain.MarketSnapshotData(
+            symbol = "002384",
+            name = "东山精密",
+            exchange = "SZSE",
+            tradeDate = "2026-12-02",
+            open = 85.0,
+            high = 90.0,
+            low = 84.5,
+            close = 89.08,
+            volume = 200_000L,
+            turnoverYi = 18.0,
+            dataAsOf = "2026-12-02 15:00:00+08:00",
+            fetchedAt = "2026-12-03 14:46:00+08:00"
+        )
+        // 真实线上 DeepSeek 变体：timeHorizonTradingDays 为单整数 10，evidence 为对象数组，entryPlan.type="LIMIT"，suggestedMaxPositionRatio 位于 entryPlan 内
+        val realVariantJson = """
+            ```json
+            {
+              "symbol": "002384",
+              "decisionDate": "2026-12-02",
+              "action": "BUY",
+              "summary": "放量突破MA20，轻仓试多（TECHNICAL_ONLY）。",
+              "timeHorizonTradingDays": 10,
+              "referencePrice": 89.08,
+              "entryPlan": {
+                "type": "LIMIT",
+                "limitPrice": 89.5,
+                "requestedShares": 100,
+                "suggestedMaxPositionRatio": 0.18,
+                "notes": "限价89.5买入1手"
+              },
+              "riskPlan": {
+                "stopLossPrice": 80.0,
+                "stopLossBasis": "跌破MA20止损"
+              },
+              "evidence": [
+                {"type": "TREND", "detail": "MA5上穿MA10，MACD金叉"},
+                {"type": "VOLUME", "detail": "放量突破"}
+              ],
+              "dataAssessment": {
+                "missingSources": ["fundamentals", "announcements", "news"],
+                "warnings": ["纯技术面分析"]
+              },
+              "confidenceLabel": "MEDIUM",
+              "confidenceExplanation": "技术面信号一致，非统计概率"
+            }
+            ```
+        """.trimIndent()
+
+        val valid = com.atride.asm.server.domain.AgentDecisionValidator.validateAndBuild(
+            rawOutput = realVariantJson,
+            runId = "run_test_var",
+            symbol = "002384",
+            stockName = "东山精密",
+            tradeDate = "2026-12-02",
+            observedMarket = observed,
+            observedIndicators = null,
+            observedBenchmark = null,
+            inputSnapshotId = "snap_var",
+            toolTraceIds = listOf("t1"),
+            dataSourcesUsed = listOf("market-snapshot-raw"),
+            modelId = "deepseek-flash",
+            promptVersion = "PROMPT_TEST",
+            toolSchemaVersion = "TOOLS_V2",
+            strategyVersion = "STRAT_TEST",
+            triggerType = AnalysisTriggerType.DAILY_AUTO,
+            rerunReason = null
+        )
+        assertEquals(DecisionValidationStatus.VALID, valid.validationStatus)
+        assertEquals(DecisionAction.BUY, valid.action)
+        assertEquals(89.08, valid.referencePrice, 0.01)
+        assertEquals(com.atride.asm.server.domain.EntryPlanType.CONDITIONAL_LIMIT, valid.entryPlan.type)
+        assertEquals(89.5, valid.entryPlan.limitPrice!!, 0.01)
+        assertEquals(100, valid.entryPlan.requestedShares)
+        assertEquals(0.18, valid.suggestedMaxPositionRatio, 0.001)
+        assertEquals(5, valid.horizonMinDays)
+        assertEquals(10, valid.horizonMaxDays)
+        assertTrue(valid.supportingEvidence.any { it.contains("MA5上穿MA10") })
+
+        // 严守价格防幻觉边界：若同变体伪造参考价（如 120.00），仍必须严格拦截！
+        val fakePriceJson = realVariantJson.replace("89.08", "120.00")
+        val blocked = com.atride.asm.server.domain.AgentDecisionValidator.validateAndBuild(
+            rawOutput = fakePriceJson,
+            runId = "run_test_var_bad",
+            symbol = "002384",
+            stockName = "东山精密",
+            tradeDate = "2026-12-02",
+            observedMarket = observed,
+            observedIndicators = null,
+            observedBenchmark = null,
+            inputSnapshotId = "snap_var_bad",
+            toolTraceIds = listOf("t1"),
+            dataSourcesUsed = listOf("market-snapshot-raw"),
+            modelId = "deepseek-flash",
+            promptVersion = "PROMPT_TEST",
+            toolSchemaVersion = "TOOLS_V2",
+            strategyVersion = "STRAT_TEST",
+            triggerType = AnalysisTriggerType.DAILY_AUTO,
+            rerunReason = null
+        )
+        assertEquals(DecisionValidationStatus.INVALID_REFERENCE_PRICE, blocked.validationStatus)
+    }
+
     // -------------------------------------------------------------------------
     // Test Doubles
     // -------------------------------------------------------------------------

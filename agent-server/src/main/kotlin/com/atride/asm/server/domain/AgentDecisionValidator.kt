@@ -2,6 +2,12 @@ package com.atride.asm.server.domain
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -159,8 +165,10 @@ object AgentDecisionValidator {
         )
 
         val cleaned = extractJsonObject(rawOutput)
-        val parsed = runCatching { json.decodeFromString<RawAgentDecisionJson>(cleaned) }.getOrNull()
+        val rootObj = runCatching { json.parseToJsonElement(cleaned) as? JsonObject }.getOrNull()
             ?: return rejected(DecisionValidationStatus.INVALID_FORMAT, "Agent 最终输出不是合法 JSON 对象")
+
+        val parsed = parseTolerantDecisionJson(rootObj)
 
         // 1. 强校验 action 枚举
         val action = DecisionAction.entries.firstOrNull {
@@ -216,9 +224,19 @@ object AgentDecisionValidator {
         val minDays = (parsed.timeHorizonTradingDays?.min ?: 5).coerceIn(1, 60)
         val maxDays = (parsed.timeHorizonTradingDays?.max ?: 20).coerceIn(minDays, 120)
 
-        val entryType = EntryPlanType.entries.firstOrNull {
-            it.name == parsed.entryPlan?.type?.trim()?.uppercase()
-        } ?: if (action == DecisionAction.BUY) EntryPlanType.NEXT_SESSION_OPEN else EntryPlanType.NONE
+        val entryType = when (val rawType = parsed.entryPlan?.type?.trim()?.uppercase()) {
+            "CONDITIONAL_LIMIT", "LIMIT", "LIMIT_ORDER", "LIMIT_STAGGERED" -> EntryPlanType.CONDITIONAL_LIMIT
+            "NEXT_SESSION_OPEN", "MARKET", "OPEN", "LIVE_INTRADAY" -> EntryPlanType.NEXT_SESSION_OPEN
+            "NONE" -> EntryPlanType.NONE
+            else -> EntryPlanType.entries.firstOrNull { it.name == rawType }
+                ?: if (parsed.entryPlan?.limitPrice != null && parsed.entryPlan.limitPrice > 0.0 && action == DecisionAction.BUY) {
+                    EntryPlanType.CONDITIONAL_LIMIT
+                } else if (action == DecisionAction.BUY) {
+                    EntryPlanType.NEXT_SESSION_OPEN
+                } else {
+                    EntryPlanType.NONE
+                }
+        }
 
         val entryPlan = DecisionEntryPlan(
             type = entryType,
@@ -320,6 +338,140 @@ object AgentDecisionValidator {
             unavailableSources = unavailableSources,
             analysisScope = AgentVersions.PHASE1_ANALYSIS_SCOPE,
             completionStatus = "COMPLETED"
+        )
+    }
+
+    private fun parseTolerantDecisionJson(root: JsonObject): RawAgentDecisionJson {
+        fun JsonElement?.str(): String? = (this as? JsonPrimitive)?.takeIf { it.isString || it.content != "null" }?.content
+        fun JsonElement?.dbl(): Double? = (this as? JsonPrimitive)?.doubleOrNull
+        fun JsonElement?.intVal(): Int? = (this as? JsonPrimitive)?.intOrNull ?: (this as? JsonPrimitive)?.doubleOrNull?.toInt()
+        fun JsonElement?.strList(): List<String> = when (this) {
+            is JsonArray -> mapNotNull { item ->
+                when (item) {
+                    is JsonPrimitive -> item.content.takeIf { it.isNotBlank() && it != "null" }
+                    is JsonObject -> {
+                        val t = item["type"].str() ?: item["category"].str()
+                        val d = item["detail"].str() ?: item["description"].str() ?: item["note"].str() ?: item["reason"].str()
+                        when {
+                            !t.isNullOrBlank() && !d.isNullOrBlank() -> "[$t] $d"
+                            !d.isNullOrBlank() -> d
+                            else -> null
+                        }
+                    }
+                    else -> null
+                }
+            }
+            is JsonPrimitive -> listOfNotNull(str()?.takeIf { it.isNotBlank() })
+            else -> emptyList()
+        }
+
+        // 兼容 timeHorizonTradingDays 为 {"min":5,"max":20} 或单数字 15
+        val horizon = when (val hEl = root["timeHorizonTradingDays"]) {
+            is JsonObject -> RawHorizonJson(
+                min = hEl["min"].intVal(),
+                max = hEl["max"].intVal()
+            )
+            is JsonPrimitive -> hEl.intVal()?.let { days ->
+                RawHorizonJson(min = (days / 2).coerceAtLeast(1), max = days.coerceAtLeast(1))
+            }
+            else -> null
+        }
+
+        // 兼容 entryPlan（含 LIMIT / limitPrice / entryPriceHigh / requestedShares / suggestedMaxPositionRatio）
+        val epObj = root["entryPlan"] as? JsonObject
+        val epLimit = epObj?.get("limitPrice").dbl()
+            ?: epObj?.get("entryPriceHigh").dbl()
+            ?: epObj?.get("price").dbl()
+            ?: (epObj?.get("tranches") as? JsonArray)?.firstOrNull()?.let { firstTranche ->
+                val pr = (firstTranche as? JsonObject)?.get("priceRange") as? JsonArray
+                pr?.lastOrNull().dbl() ?: pr?.firstOrNull().dbl()
+            }
+        val epConditions = buildList {
+            if (epObj != null) {
+                addAll(epObj["conditions"].strList())
+                epObj["trigger"].str()?.takeIf { it.isNotBlank() }?.let { add(it) }
+                epObj["triggerCondition"].str()?.takeIf { it.isNotBlank() }?.let { add(it) }
+                epObj["notes"].str()?.takeIf { it.isNotBlank() }?.let { add(it) }
+                epObj["note"].str()?.takeIf { it.isNotBlank() }?.let { add(it) }
+            }
+        }.distinct()
+        val entryPlan = epObj?.let {
+            RawEntryPlanJson(
+                type = it["type"].str(),
+                limitPrice = epLimit,
+                requestedShares = it["requestedShares"].intVal(),
+                conditions = epConditions
+            )
+        }
+
+        // 兼容 riskPlan（允许 suggestedMaxPositionRatio 写在 riskPlan 或 entryPlan，或从止损/止盈说明提取风险因子）
+        val rpObj = root["riskPlan"] as? JsonObject
+        val ratioFromRiskOrEntry = rpObj?.get("suggestedMaxPositionRatio").dbl()
+            ?: epObj?.get("suggestedMaxPositionRatio").dbl()
+            ?: root["suggestedMaxPositionRatio"].dbl()
+        val invalidations = buildList {
+            if (rpObj != null) {
+                addAll(rpObj["invalidationConditions"].strList())
+                rpObj["stopLossBasis"].str()?.takeIf { it.isNotBlank() }?.let { add("止损依据：$it") }
+                rpObj["reviewTrigger"].str()?.takeIf { it.isNotBlank() }?.let { add(it) }
+                rpObj["trailingStopRule"].str()?.takeIf { it.isNotBlank() }?.let { add(it) }
+            }
+            epObj?.get("invalidationCondition").str()?.takeIf { it.isNotBlank() }?.let { add(it) }
+        }.distinct()
+        val riskFactors = buildList {
+            if (rpObj != null) {
+                addAll(rpObj["riskFactors"].strList())
+                rpObj["positionSizingNote"].str()?.takeIf { it.isNotBlank() }?.let { add(it) }
+            }
+        }.distinct()
+        val riskPlan = RawRiskPlanJson(
+            invalidationConditions = invalidations,
+            riskFactors = riskFactors,
+            suggestedMaxPositionRatio = ratioFromRiskOrEntry
+        )
+
+        // 兼容 evidence 为 {"supporting":[...],"contradicting":[...]} 或数组 [{"type":...,"detail":...}]
+        val evidence = when (val evEl = root["evidence"]) {
+            is JsonObject -> RawEvidenceJson(
+                supporting = evEl["supporting"].strList(),
+                contradicting = evEl["contradicting"].strList()
+            )
+            is JsonArray -> RawEvidenceJson(
+                supporting = evEl.strList(),
+                contradicting = emptyList()
+            )
+            else -> null
+        }
+
+        // 兼容 dataAssessment 的 missingData/missingSources 及 limitations/warnings/notes
+        val daObj = root["dataAssessment"] as? JsonObject
+        val dataAssessment = daObj?.let {
+            val missing = (it["missingData"].strList() + it["missingSources"].strList()).distinct()
+            val limits = buildList {
+                addAll(it["limitations"].strList())
+                addAll(it["warnings"].strList())
+                it["notes"].str()?.takeIf { s -> s.isNotBlank() }?.let { s -> add(s) }
+            }.distinct()
+            RawDataAssessmentJson(
+                sufficiency = it["sufficiency"].str(),
+                missingData = missing,
+                limitations = limits
+            )
+        }
+
+        return RawAgentDecisionJson(
+            symbol = root["symbol"].str(),
+            decisionDate = root["decisionDate"].str(),
+            action = root["action"].str(),
+            summary = root["summary"].str(),
+            timeHorizonTradingDays = horizon,
+            referencePrice = root["referencePrice"].dbl(),
+            entryPlan = entryPlan,
+            riskPlan = riskPlan,
+            evidence = evidence,
+            dataAssessment = dataAssessment,
+            confidenceLabel = root["confidenceLabel"].str(),
+            confidenceExplanation = root["confidenceExplanation"].str()
         )
     }
 
