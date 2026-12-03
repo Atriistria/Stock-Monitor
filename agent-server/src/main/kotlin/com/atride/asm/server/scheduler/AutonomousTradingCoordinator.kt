@@ -307,16 +307,24 @@ class AutonomousTradingCoordinator(
                 h.hypothesis
             }
 
-            // Stage 2: 组装深度研究列表（已有持仓巡检 + 新筛候选股）
-            data class TargetStock(val symbol: String, val name: String, val secId: String, val isHolding: Boolean)
+            // Stage 2: 组装深度研究列表（已有持仓巡检 ∪ 未成交挂单复审 ∪ 新筛候选股）
+            data class TargetStock(val symbol: String, val name: String, val secId: String, val kind: String)
 
+            val activeOpenOrders = paperRepo.listOrders(portfolio.id, limit = 100).filter {
+                it.status == PaperOrderStatus.PENDING || it.status == PaperOrderStatus.PARTIALLY_FILLED
+            }
             val targets = buildList {
                 openPositions.forEach { pos ->
-                    add(TargetStock(pos.symbol, pos.stockName, pos.secId, isHolding = true))
+                    add(TargetStock(pos.symbol, pos.stockName, pos.secId, kind = "HOLDING"))
+                }
+                activeOpenOrders.forEach { ord ->
+                    if (none { it.symbol == ord.symbol }) {
+                        add(TargetStock(ord.symbol, ord.stockName, "", kind = "PENDING_ORDER"))
+                    }
                 }
                 discovery.candidates.forEach { cand ->
                     if (none { it.symbol == cand.symbol }) {
-                        add(TargetStock(cand.symbol, cand.stockName, cand.secId, isHolding = false))
+                        add(TargetStock(cand.symbol, cand.stockName, cand.secId, kind = "NEW_CANDIDATE"))
                     }
                 }
             }
@@ -332,7 +340,7 @@ class AutonomousTradingCoordinator(
                     discoveryTraces = discovery.traces,
                     completedAt = nowIso(),
                     proposedHypothesisSummary = hypSummary,
-                    summaryMessage = "姿态【$stanceLabel】：当前无持仓且 AI 主动选择空仓观望（0 只新候选），耐心等待更低风险机会。"
+                    summaryMessage = "姿态【$stanceLabel】：当前无持仓与在途挂单且 AI 主动选择空仓观望（0 只新候选），耐心等待更低风险机会。"
                 )
                 paperRepo.saveAutonomousCycle(done)
                 return
@@ -340,6 +348,11 @@ class AutonomousTradingCoordinator(
 
             val runIdBySymbol = linkedMapOf<String, String>()
             for (t in targets) {
+                val reason = when (t.kind) {
+                    "HOLDING" -> "AI自主持仓巡检"
+                    "PENDING_ORDER" -> "AI自主未成交挂单复审"
+                    else -> "AI自主全市场选股研究"
+                }
                 val submitted = researchRunner.submitAsync(
                     request = CreateAnalysisRunRequest(
                         symbol = t.symbol,
@@ -347,7 +360,7 @@ class AutonomousTradingCoordinator(
                         secId = t.secId,
                         tradeDate = initialCycle.tradeDate,
                         triggerType = initialCycle.triggerType,
-                        rerunReason = if (t.isHolding) "AI自主持仓巡检" else "AI自主全市场选股研究",
+                        rerunReason = reason,
                         portfolioId = portfolio.id
                     ),
                     override = override

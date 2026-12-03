@@ -29,6 +29,11 @@ echo "=========================================="
 echo " StockMonitor Agent Server (Termux ARM64)"
 echo " URL : http://${AGENT_SERVER_HOST}:${AGENT_SERVER_PORT}"
 echo " DB  : ${AGENT_DB_PATH}"
+if [ -n "${DEEPSEEK_API_KEY:-}" ]; then
+    echo " Auto: 15:10 无人值守 AI 选股已就绪 (已检测到 DEEPSEEK_API_KEY)"
+else
+    echo " Auto: 盘中盯单撮合/盘后估值已就绪（如需 15:10 无人值守 AI 选股请先 export DEEPSEEK_API_KEY=...）"
+fi
 echo " 按 Ctrl+C 停止服务；请将 Termux 加入后台锁定并关闭省电限制"
 echo "=========================================="
 

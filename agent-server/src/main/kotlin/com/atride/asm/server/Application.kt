@@ -25,6 +25,7 @@ import com.atride.asm.server.domain.HistoricalReplayRequest
 import com.atride.asm.server.domain.LatestDecisionsResponse
 import com.atride.asm.server.domain.OrderDetailResponse
 import com.atride.asm.server.domain.OrderSide
+import com.atride.asm.server.domain.PaperOrderRecord
 import com.atride.asm.server.domain.PaperOrderStatus
 import com.atride.asm.server.domain.PaperPortfolioRecord
 import com.atride.asm.server.domain.PaperPositionRecord
@@ -93,6 +94,11 @@ fun main() {
             paperRepo.getPortfolio(portfolioId) ?: paperTradingEngine.getOrCreateActivePortfolio()
         override fun getPositionForSymbol(portfolioId: String, symbol: String): PaperPositionRecord? =
             paperRepo.getPosition(portfolioId, symbol)
+        override fun listActiveOrdersForSymbol(portfolioId: String, symbol: String): List<PaperOrderRecord> =
+            paperRepo.listOrders(portfolioId, limit = 100).filter {
+                it.symbol == symbol &&
+                    (it.status == PaperOrderStatus.PENDING || it.status == PaperOrderStatus.PARTIALLY_FILLED)
+            }
         override fun countActivePositions(portfolioId: String): Int =
             paperRepo.listPositions(portfolioId, includeZero = false).size
         override fun getPerformanceFeedback(portfolioId: String): PerformanceFeedbackSnapshot? {

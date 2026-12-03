@@ -13,6 +13,7 @@ import com.atride.asm.server.domain.BatchRunStatus
 import com.atride.asm.server.domain.CreateAnalysisRunRequest
 import com.atride.asm.server.domain.CreateAutonomousCycleRequest
 import com.atride.asm.server.domain.CreateBatchAnalysisRequest
+import com.atride.asm.server.domain.PaperOrderStatus
 import com.atride.asm.server.domain.SchedulerStatusResponse
 import com.atride.asm.server.storage.AgentRepository
 import com.atride.asm.server.storage.PaperTradingRepository
@@ -57,13 +58,16 @@ class DailyMarketScheduler(
     private var lastOpenSettlementDate: String? = null
 
     @Volatile
+    private var lastPostCloseSettlementDate: String? = null
+
+    @Volatile
     private var lastPostCloseBatchDate: String? = null
 
     @Volatile
     private var lastValuationDate: String? = null
 
     @Volatile
-    private var lastSchedulerNote: String = "调度器已就绪（按 Asia/Shanghai 交易日历运行）"
+    private var lastSchedulerNote: String = "调度器已就绪（按 Asia/Shanghai 交易日历全自动盯单撮合与盘后运行）"
 
     fun start(enabled: Boolean = true) {
         if (!enabled || loopJob?.isActive == true) return
@@ -98,7 +102,7 @@ class DailyMarketScheduler(
             listOf(paperTradingEngine.getOrCreateActivePortfolio())
         }
 
-        // 1. 09:35 后自动为全部活跃实验账户撮合上一交易日创建的 NEXT_SESSION_OPEN 待执行委托
+        // 1. 09:35 后自动为全部活跃实验账户撮合上一交易日创建的开盘待执行委托
         if (!time.isBefore(OPEN_SETTLEMENT_TIME) && lastOpenSettlementDate != todayStr) {
             var totalFilled = 0
             var totalExpired = 0
@@ -114,24 +118,42 @@ class DailyMarketScheduler(
             logger.info(lastSchedulerNote)
         }
 
-        // 2. 15:10 收盘确认后自动为全部活跃实验账户执行自主选股与持仓巡检（需服务端 API Key）+ 收盘估值与决策评估
+        // 2. 盘中连续交易时段（09:30–11:30 / 13:00–15:00）：只要存在 PENDING / PARTIALLY_FILLED 活跃挂单（限价单、午休单等），每分钟自动盯单撮合
+        if (AShareTradingCalendar.isLiveTradingSession(now)) {
+            var liveFilled = 0
+            var liveExpired = 0
+            for (pf in activePortfolios) {
+                val hasActiveOrders = paperRepo.listOrders(pf.id, limit = 100).any {
+                    it.status == PaperOrderStatus.PENDING || it.status == PaperOrderStatus.PARTIALLY_FILLED
+                }
+                if (!hasActiveOrders) continue
+                val res = paperTradingEngine.settlePendingOrders(pf.id, today)
+                liveFilled += res.filledCount
+                liveExpired += res.expiredCount
+            }
+            if (liveFilled > 0 || liveExpired > 0) {
+                lastSchedulerNote = "$todayStr ${time.toString().take(5)} 盘中自动盯单撮合：成交 $liveFilled 笔，过期/拒绝 $liveExpired 笔"
+                logger.info(lastSchedulerNote)
+            }
+        }
+
+        // 3. 15:10 收盘确认后全自动闭环：盘后终局日线结算（限价单/过期单） -> 收盘估值与决策评估 -> 全账户 AI 自主选股与挂单/持仓巡检
         if (!time.isBefore(POST_CLOSE_JOB_TIME)) {
-            if (lastPostCloseBatchDate != todayStr) {
-                if (config.deepSeekApiKey.isNotBlank() && autonomousCoordinator != null) {
-                    val arenaRes = autonomousCoordinator.runArenaAllPortfoliosAsync(
-                        com.atride.asm.server.domain.ArenaRunAllRequest(
-                            maxCandidates = 4,
-                            tradeDate = todayStr
-                        )
-                    )
-                    lastPostCloseBatchDate = todayStr
-                    lastSchedulerNote = "$todayStr 盘后已为 ${arenaRes.startedCycles.size} 个实验账户同步启动 AI 自主研究"
-                    logger.info(lastSchedulerNote)
-                } else {
-                    lastPostCloseBatchDate = todayStr
-                    if (config.deepSeekApiKey.isBlank()) {
-                        lastSchedulerNote = "$todayStr 盘后估值已就绪（未配置服务端 DEEPSEEK_API_KEY，请在 App「模拟」页点击启动 AI 自主研究）"
+            if (lastPostCloseSettlementDate != todayStr) {
+                var eodFilled = 0
+                var eodExpired = 0
+                for (pf in activePortfolios) {
+                    val hasActiveOrders = paperRepo.listOrders(pf.id, limit = 100).any {
+                        it.status == PaperOrderStatus.PENDING || it.status == PaperOrderStatus.PARTIALLY_FILLED
                     }
+                    if (!hasActiveOrders) continue
+                    val res = paperTradingEngine.settlePendingOrders(pf.id, today)
+                    eodFilled += res.filledCount
+                    eodExpired += res.expiredCount
+                }
+                lastPostCloseSettlementDate = todayStr
+                if (eodFilled > 0 || eodExpired > 0) {
+                    logger.info("$todayStr 盘后终局日线结算完成：成交 $eodFilled，过期 $eodExpired")
                 }
             }
 
@@ -141,6 +163,25 @@ class DailyMarketScheduler(
                 }
                 lastValuationDate = todayStr
                 logger.info("$todayStr 盘后全部 ${activePortfolios.size} 个账户估值快照与决策评估已刷新")
+            }
+
+            if (lastPostCloseBatchDate != todayStr) {
+                if (config.deepSeekApiKey.isNotBlank() && autonomousCoordinator != null) {
+                    val arenaRes = autonomousCoordinator.runArenaAllPortfoliosAsync(
+                        com.atride.asm.server.domain.ArenaRunAllRequest(
+                            maxCandidates = 4,
+                            tradeDate = todayStr
+                        )
+                    )
+                    lastPostCloseBatchDate = todayStr
+                    lastSchedulerNote = "$todayStr 盘后已为 ${arenaRes.startedCycles.size} 个实验账户全自动启动 AI 自主研究"
+                    logger.info(lastSchedulerNote)
+                } else {
+                    lastPostCloseBatchDate = todayStr
+                    if (config.deepSeekApiKey.isBlank()) {
+                        lastSchedulerNote = "$todayStr 盘后结算与估值已自动完成（配置 DEEPSEEK_API_KEY 后可开启 15:10 无人值守 AI 选股）"
+                    }
+                }
             }
         }
     }

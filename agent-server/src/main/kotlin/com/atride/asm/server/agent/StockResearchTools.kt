@@ -249,6 +249,7 @@ interface PaperPortfolioReadPort {
     fun getPortfolioById(portfolioId: String): com.atride.asm.server.domain.PaperPortfolioRecord? =
         getActivePortfolio()?.takeIf { it.id == portfolioId } ?: getActivePortfolio()
     fun getPositionForSymbol(portfolioId: String, symbol: String): com.atride.asm.server.domain.PaperPositionRecord?
+    fun listActiveOrdersForSymbol(portfolioId: String, symbol: String): List<com.atride.asm.server.domain.PaperOrderRecord> = emptyList()
     fun countActivePositions(portfolioId: String): Int
     fun getPerformanceFeedback(portfolioId: String): PerformanceFeedbackSnapshot? = null
 }
@@ -842,6 +843,7 @@ object StockResearchToolFactory {
         val unrealizedPnl: Double = 0.0,
         val unrealizedPnlPct: Double = 0.0,
         val weightRatio: Double = 0.0,
+        val activePendingOrders: List<String> = emptyList(),
         val note: String = ""
     )
 
@@ -851,7 +853,7 @@ object StockResearchToolFactory {
     ) : SimpleTool<PaperPositionArgs>(
         argsType = typeToken<PaperPositionArgs>(),
         name = "get_paper_position",
-        description = "只读查询模拟账户当前是否持有该股票、总持仓股数、T+1可卖数量、持仓均价与浮动盈亏。决定是否输出 HOLD/REDUCE/SELL 前可调用核实。"
+        description = "只读查询模拟账户当前是否持有该股票、总持仓股数、T+1可卖数量、持仓均价、浮动盈亏以及当前未成交挂单。决定 BUY/HOLD/REDUCE/SELL/WATCH 或撤销旧挂单前可调用核实。"
     ) {
         override suspend fun execute(args: PaperPositionArgs): String {
             val inputSummary = """{"symbol":"${args.symbol.trim()}"}"""
@@ -869,13 +871,26 @@ object StockResearchToolFactory {
                 val pos = if (pf != null && portfolioReadPort != null) {
                     portfolioReadPort.getPositionForSymbol(pf.id, ctx.targetSymbol)
                 } else null
+                val openOrders = if (pf != null && portfolioReadPort != null) {
+                    portfolioReadPort.listActiveOrdersForSymbol(pf.id, ctx.targetSymbol)
+                } else emptyList()
+                val orderSummaries = openOrders.map { o ->
+                    val limPart = o.limitPrice?.let { "限价¥${AShareTradingRules.formatPrice(it)} " } ?: ""
+                    "${o.side.name} ${o.orderType.name} ${limPart}剩余${o.remainingQuantity}/${o.requestedQuantity}股 (生效${o.effectiveTradeDate}, 冻结¥${AShareTradingRules.formatPrice(o.frozenCashAmount)})"
+                }
+                val orderHint = if (orderSummaries.isNotEmpty()) {
+                    "当前存在 ${orderSummaries.size} 笔未成交挂单：若你改口 WATCH/SELL 将自动撤销未成交买单并释放冻结资金，若改口 HOLD/BUY 将自动撤销未成交卖单。"
+                } else {
+                    ""
+                }
                 ctx.recordSourceUsed("paper-position-readonly")
 
                 val payload = if (pos == null || pos.quantity <= 0) {
                     PaperPositionPayload(
                         symbol = ctx.targetSymbol,
                         held = false,
-                        note = "当前模拟账户未持有该股票；无持仓时不得对未持有仓位生成卖出动作。"
+                        activePendingOrders = orderSummaries,
+                        note = ("当前模拟账户未持有该股票；无持仓时不得对未持有仓位生成卖出动作。" + if (orderHint.isNotBlank()) " $orderHint" else "").trim()
                     )
                 } else {
                     PaperPositionPayload(
@@ -888,7 +903,8 @@ object StockResearchToolFactory {
                         unrealizedPnl = pos.unrealizedPnl,
                         unrealizedPnlPct = pos.unrealizedPnlPct,
                         weightRatio = pos.weightRatio,
-                        note = "仅只读参考，具体成交和T+1风控由模拟交易引擎确定性执行。"
+                        activePendingOrders = orderSummaries,
+                        note = ("仅只读参考，具体成交和T+1风控由模拟交易引擎确定性执行。" + if (orderHint.isNotBlank()) " $orderHint" else "").trim()
                     )
                 }
                 ToolExecutionContext.ToolOutcome(

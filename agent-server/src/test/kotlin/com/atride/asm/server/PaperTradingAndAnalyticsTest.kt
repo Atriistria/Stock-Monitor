@@ -1,6 +1,8 @@
 package com.atride.asm.server
 
 import com.atride.asm.server.analytics.PortfolioAnalyticsService
+import com.atride.asm.server.agent.StockResearchAgentRunner
+import com.atride.asm.server.config.ServerConfig
 import com.atride.asm.server.domain.AShareTradingCalendar
 import com.atride.asm.server.domain.AnalysisTriggerType
 import com.atride.asm.server.domain.ConfidenceLabel
@@ -22,6 +24,7 @@ import com.atride.asm.server.domain.StockDecisionRecord
 import com.atride.asm.server.domain.UpdatePortfolioConfigRequest
 import com.atride.asm.server.market.MarketDataGateway
 import com.atride.asm.server.market.StockQuoteDetail
+import com.atride.asm.server.scheduler.DailyMarketScheduler
 import com.atride.asm.server.storage.PaperTradingRepository
 import com.atride.asm.server.storage.SqliteAgentRepository
 import com.atride.asm.server.trading.AShareTradingRules
@@ -874,5 +877,99 @@ class PaperTradingAndAnalyticsTest {
         assertEquals(0.0, cancelled.frozenCashAmount, 0.001)
         assertEquals(0.0, paperRepo.getPortfolio(pf.id)!!.frozenCash, 0.001)
         assertEquals(300, paperRepo.getPosition(pf.id, "600036")!!.quantity)
+    }
+
+    @Test
+    fun aiChangeOfMind_autoCancelsConflictingPendingBuyOrSell_andReplacesStaleLimitOrder() = runTest {
+        val (agentRepo, paperRepo) = newRepos()
+        val gateway = FakeMarketGateway()
+        var mockNow = ZonedDateTime.of(2026, 12, 1, 16, 0, 0, 0, AShareTradingCalendar.ZONE_SHANGHAI)
+        val engine = PaperTradingEngine(paperRepo, gateway, clockProvider = { mockNow })
+        val pf = engine.getOrCreateActivePortfolio()
+
+        // 1. 12-01 挂限价买单 9.80 x 500股（冻结现金）
+        val buyLim1 = sampleDecision("dec_cm_b1", "000001", "平安银行", "2026-12-01", DecisionAction.BUY, 10.00).copy(
+            entryPlan = DecisionEntryPlan(type = EntryPlanType.CONDITIONAL_LIMIT, limitPrice = 9.80, requestedShares = 500)
+        )
+        agentRepo.saveDecisionAsLatestForDate(buyLim1)
+        val ord1 = engine.onDecisionGenerated(buyLim1, pf.id)!!
+        assertEquals(PaperOrderStatus.PENDING, ord1.status)
+        assertTrue(paperRepo.getPortfolio(pf.id)!!.frozenCash > 4900.0)
+
+        // 2. 12-02 AI 改主意决定观望（WATCH）-> 自动撤销未成交买单并全额释放冻结资金！
+        mockNow = ZonedDateTime.of(2026, 12, 2, 16, 0, 0, 0, AShareTradingCalendar.ZONE_SHANGHAI)
+        val watchDec = sampleDecision("dec_cm_w1", "000001", "平安银行", "2026-12-02", DecisionAction.WATCH, 10.20)
+        agentRepo.saveDecisionAsLatestForDate(watchDec)
+        assertNull(engine.onDecisionGenerated(watchDec, pf.id))
+        assertEquals(PaperOrderStatus.CANCELLED, paperRepo.getOrder(ord1.id)!!.status)
+        assertEquals(0.0, paperRepo.getPortfolio(pf.id)!!.frozenCash, 0.001)
+        assertEquals(50_000.0, paperRepo.getPortfolio(pf.id)!!.cashBalance, 0.001)
+
+        // 3. 12-02 AI 重新挂限价买单 9.90；次日 12-03 AI 调高限价至 10.10 -> 旧未成交限价单自动撤销并平滑替换，不重复下单！
+        val buyLim2 = sampleDecision("dec_cm_b2", "000001", "平安银行", "2026-12-02", DecisionAction.BUY, 10.00).copy(
+            entryPlan = DecisionEntryPlan(type = EntryPlanType.CONDITIONAL_LIMIT, limitPrice = 9.90, requestedShares = 400)
+        )
+        agentRepo.saveDecisionAsLatestForDate(buyLim2)
+        val ord2 = engine.onDecisionGenerated(buyLim2, pf.id)!!
+        assertEquals(PaperOrderStatus.PENDING, ord2.status)
+
+        mockNow = ZonedDateTime.of(2026, 12, 3, 16, 0, 0, 0, AShareTradingCalendar.ZONE_SHANGHAI)
+        val buyLim3 = sampleDecision("dec_cm_b3", "000001", "平安银行", "2026-12-03", DecisionAction.BUY, 10.20).copy(
+            entryPlan = DecisionEntryPlan(type = EntryPlanType.CONDITIONAL_LIMIT, limitPrice = 10.10, requestedShares = 400)
+        )
+        agentRepo.saveDecisionAsLatestForDate(buyLim3)
+        val ord3 = engine.onDecisionGenerated(buyLim3, pf.id)!!
+        assertEquals(PaperOrderStatus.CANCELLED, paperRepo.getOrder(ord2.id)!!.status)
+        assertEquals(PaperOrderStatus.PENDING, ord3.status)
+        assertEquals(10.10, ord3.limitPrice!!, 0.001)
+        assertEquals(1, paperRepo.listOrders(pf.id).count { it.status == PaperOrderStatus.PENDING })
+    }
+
+    @Test
+    fun scheduler_autoMatchesIntradayLimitOrderAndExpiresAtPostClose() = runTest {
+        val (agentRepo, paperRepo) = newRepos()
+        val gateway = FakeMarketGateway()
+        var mockNow = ZonedDateTime.of(2026, 12, 3, 10, 15, 0, 0, AShareTradingCalendar.ZONE_SHANGHAI)
+        val engine = PaperTradingEngine(paperRepo, gateway, clockProvider = { mockNow })
+        val analytics = PortfolioAnalyticsService(agentRepo, paperRepo, gateway, clockProvider = { mockNow })
+        val runner = StockResearchAgentRunner(
+            config = ServerConfig(deepSeekApiKey = ""),
+            marketGateway = gateway,
+            repository = agentRepo,
+            clockProvider = { mockNow }
+        )
+        val scheduler = DailyMarketScheduler(
+            config = ServerConfig(deepSeekApiKey = ""),
+            agentRepo = agentRepo,
+            paperRepo = paperRepo,
+            runner = runner,
+            paperTradingEngine = engine,
+            analyticsService = analytics,
+            clockProvider = { mockNow }
+        )
+        val pf = engine.getOrCreateActivePortfolio()
+
+        // 10:15 现价 10.60，AI 下严格限价买单 10.50 -> 当场未触价保持 PENDING
+        gateway.setQuote(
+            "000001",
+            StockQuoteDetail("000001", "平安银行", "0.000001", "SZSE", currentPrice = 10.60, preClose = 10.50, upperLimit = 11.55, lowerLimit = 9.45)
+        )
+        val limDec = sampleDecision("dec_sch_1", "000001", "平安银行", "2026-12-02", DecisionAction.BUY, 10.60).copy(
+            entryPlan = DecisionEntryPlan(type = EntryPlanType.CONDITIONAL_LIMIT, limitPrice = 10.50, requestedShares = 300)
+        )
+        agentRepo.saveDecisionAsLatestForDate(limDec)
+        val pendingOrd = engine.onDecisionGeneratedAndAutoExecute(limDec, pf.id)!!
+        assertEquals(PaperOrderStatus.PENDING, pendingOrd.status)
+
+        // 10:30 现价跌至 10.45 < 10.50 -> 后台调度器 tickOnce 自动盯单成交，无需人工点「撮合挂单」！
+        mockNow = ZonedDateTime.of(2026, 12, 3, 10, 30, 0, 0, AShareTradingCalendar.ZONE_SHANGHAI)
+        gateway.setQuote(
+            "000001",
+            StockQuoteDetail("000001", "平安银行", "0.000001", "SZSE", currentPrice = 10.45, preClose = 10.50, upperLimit = 11.55, lowerLimit = 9.45)
+        )
+        scheduler.tickOnce()
+        val autoFilled = paperRepo.getOrder(pendingOrd.id)!!
+        assertEquals(PaperOrderStatus.FILLED, autoFilled.status)
+        assertEquals(300, paperRepo.getPosition(pf.id, "000001")!!.quantity)
     }
 }

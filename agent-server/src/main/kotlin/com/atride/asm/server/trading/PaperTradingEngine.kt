@@ -78,7 +78,21 @@ class PaperTradingEngine(
         }
 
         return paperRepo.runAtomicTransaction { tx ->
-            val portfolio = tx.getPortfolio(activePortfolio.id) ?: return@runAtomicTransaction null
+            var portfolio = tx.getPortfolio(activePortfolio.id) ?: return@runAtomicTransaction null
+            val nowZdt = clockProvider()
+            val now = nowZdt.withZoneSameInstant(AShareTradingCalendar.ZONE_SHANGHAI).format(isoFmt)
+
+            // AI 改主意自动撤单闭环（确定性执行，AI 零写权限）：
+            // - WATCH / SELL / REDUCE -> 自动撤销该标的历史未成交 BUY 挂单并立即释放冻结资金；
+            // - HOLD / BUY -> 自动撤销该标的历史未成交 SELL 挂单；
+            // - 新交易日对同方向未成交（0股）限价挂单改价或切换市价 -> 自动撤旧挂单避免重复下单。
+            portfolio = autoCancelConflictingOrdersInTx(
+                tx = tx,
+                portfolio = portfolio,
+                decision = decision,
+                now = now
+            )
+
             val sideHint = when (decision.action) {
                 com.atride.asm.server.domain.DecisionAction.BUY -> OrderSide.BUY
                 com.atride.asm.server.domain.DecisionAction.SELL,
@@ -94,8 +108,6 @@ class PaperTradingEngine(
             val positions = tx.listPositions(portfolio.id, includeZero = false)
             val pendingOrders = tx.listOrders(portfolio.id, limit = 200)
                 .filter { isActiveOrder(it.status) }
-            val nowZdt = clockProvider()
-            val now = nowZdt.withZoneSameInstant(AShareTradingCalendar.ZONE_SHANGHAI).format(isoFmt)
 
             when (
                 val res = PaperRiskManager.evaluateDecision(
@@ -207,6 +219,121 @@ class PaperTradingEngine(
 
     private fun isActiveOrder(status: PaperOrderStatus): Boolean =
         status == PaperOrderStatus.PENDING || status == PaperOrderStatus.PARTIALLY_FILLED
+
+    private fun autoCancelConflictingOrdersInTx(
+        tx: PaperTradingRepository.TxContext,
+        portfolio: PaperPortfolioRecord,
+        decision: StockDecisionRecord,
+        now: String
+    ): PaperPortfolioRecord {
+        if (portfolio.status != com.atride.asm.server.domain.PortfolioStatus.ACTIVE) return portfolio
+        if (portfolio.mode != com.atride.asm.server.domain.PortfolioMode.AUTO_SIMULATION) return portfolio
+        if (decision.validationStatus != com.atride.asm.server.domain.DecisionValidationStatus.VALID) return portfolio
+        if (decision.action == com.atride.asm.server.domain.DecisionAction.INSUFFICIENT_DATA) return portfolio
+
+        val activeForSymbol = tx.listOrders(portfolio.id, limit = 200).filter { ord ->
+            ord.symbol == decision.symbol &&
+                isActiveOrder(ord.status) &&
+                ord.decisionId != decision.id
+        }
+        if (activeForSymbol.isEmpty()) return portfolio
+
+        var currentPortfolio = portfolio
+        val newLimit = decision.entryPlan.limitPrice?.takeIf { it > 0.0 }?.let { AShareTradingRules.round2(it) }
+        val isNewLimit = decision.entryPlan.type == com.atride.asm.server.domain.EntryPlanType.CONDITIONAL_LIMIT && newLimit != null
+
+        for (ord in activeForSymbol) {
+            val cancelReason: String? = when (decision.action) {
+                com.atride.asm.server.domain.DecisionAction.WATCH,
+                com.atride.asm.server.domain.DecisionAction.SELL,
+                com.atride.asm.server.domain.DecisionAction.REDUCE -> {
+                    if (ord.side == OrderSide.BUY) {
+                        "AI 最新决策（${decision.decisionDate}）转为 ${decision.action.name}，自动撤销未成交买单"
+                    } else if (
+                        ord.side == OrderSide.SELL &&
+                        ord.orderType == OrderType.LIMIT &&
+                        ord.filledQuantity == 0 &&
+                        ord.decisionDate < decision.decisionDate &&
+                        (!isNewLimit || ord.limitPrice != newLimit)
+                    ) {
+                        "AI 新交易日（${decision.decisionDate}）调整卖出方案，自动撤销旧未成交限价卖单"
+                    } else {
+                        null
+                    }
+                }
+
+                com.atride.asm.server.domain.DecisionAction.HOLD -> {
+                    if (ord.side == OrderSide.SELL) {
+                        "AI 最新决策（${decision.decisionDate}）转为 HOLD，自动撤销未成交卖单"
+                    } else {
+                        null
+                    }
+                }
+
+                com.atride.asm.server.domain.DecisionAction.BUY -> {
+                    if (ord.side == OrderSide.SELL) {
+                        "AI 最新决策（${decision.decisionDate}）转为 BUY，自动撤销未成交卖单"
+                    } else if (
+                        ord.side == OrderSide.BUY &&
+                        ord.orderType == OrderType.LIMIT &&
+                        ord.filledQuantity == 0 &&
+                        ord.decisionDate < decision.decisionDate &&
+                        (!isNewLimit || ord.limitPrice != newLimit)
+                    ) {
+                        "AI 新交易日（${decision.decisionDate}）调整买入方案，自动撤销旧未成交限价买单"
+                    } else {
+                        null
+                    }
+                }
+
+                com.atride.asm.server.domain.DecisionAction.INSUFFICIENT_DATA -> null
+            }
+
+            if (cancelReason == null) continue
+
+            val release = ord.frozenCashAmount
+            val fullReason = if (ord.status == PaperOrderStatus.PARTIALLY_FILLED) {
+                "$cancelReason（保留已成交 ${ord.filledQuantity} 股，撤销剩余 ${ord.remainingQuantity} 股并释放冻结资金 ¥${AShareTradingRules.formatPrice(release)}）"
+            } else if (release > 0.0) {
+                "$cancelReason（释放冻结资金 ¥${AShareTradingRules.formatPrice(release)}）"
+            } else {
+                cancelReason
+            }
+
+            tx.saveOrder(
+                ord.copy(
+                    status = PaperOrderStatus.CANCELLED,
+                    remainingQuantity = 0,
+                    rejectReason = fullReason,
+                    frozenCashAmount = 0.0,
+                    updatedAt = now
+                )
+            )
+            tx.appendOrderEvent(
+                PaperOrderEventRecord(
+                    id = "oe_${UUID.randomUUID().toString().take(10)}",
+                    orderId = ord.id,
+                    fromStatus = ord.status,
+                    toStatus = PaperOrderStatus.CANCELLED,
+                    reason = fullReason,
+                    createdAt = now
+                )
+            )
+            if (release > 0.0) {
+                val newCash = AShareTradingRules.round2(currentPortfolio.cashBalance + release)
+                val newFrozen = AShareTradingRules.round2((currentPortfolio.frozenCash - release).coerceAtLeast(0.0))
+                val newTotal = AShareTradingRules.round2(newCash + newFrozen + currentPortfolio.positionMarketValue)
+                currentPortfolio = currentPortfolio.copy(
+                    cashBalance = newCash,
+                    frozenCash = newFrozen,
+                    totalAsset = newTotal,
+                    updatedAt = now
+                )
+                tx.savePortfolio(currentPortfolio)
+            }
+        }
+        return currentPortfolio
+    }
 
     /**
      * 手动撤销待执行或部分成交（部成撤单）委托，并原子释放剩余冻结资金。
