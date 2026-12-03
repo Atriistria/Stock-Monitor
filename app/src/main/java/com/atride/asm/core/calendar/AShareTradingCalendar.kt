@@ -1,0 +1,139 @@
+package com.atride.asm.core.calendar
+
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+
+/**
+ * 沪深 A 股交易日历与收盘时点校验（统一使用 Asia/Shanghai 时区，禁止依赖设备本地时区）。
+ */
+object AShareTradingCalendar {
+
+    val ZONE_SHANGHAI: ZoneId = ZoneId.of("Asia/Shanghai")
+
+    /** A 股收盘后确认日线数据完整的保守缓冲区（15:00 收盘 + 5 分钟行情落盘缓冲）。 */
+    val POST_CLOSE_CONFIRM_TIME: LocalTime = LocalTime.of(15, 5)
+    private val MORNING_OPEN: LocalTime = LocalTime.of(9, 15)
+    private val MORNING_CLOSE: LocalTime = LocalTime.of(11, 30)
+    private val AFTERNOON_OPEN: LocalTime = LocalTime.of(13, 0)
+    private val AFTERNOON_CLOSE: LocalTime = LocalTime.of(15, 0)
+
+    /**
+     * 2026 年沪深交易所主要法定休市日表（可按年份扩展或由远端配置覆盖）。
+     */
+    private val KNOWN_HOLIDAYS: Set<LocalDate> = setOf(
+        // 2026 元旦
+        LocalDate.of(2026, 1, 1),
+        LocalDate.of(2026, 1, 2),
+        // 2026 春节
+        LocalDate.of(2026, 2, 16),
+        LocalDate.of(2026, 2, 17),
+        LocalDate.of(2026, 2, 18),
+        LocalDate.of(2026, 2, 19),
+        LocalDate.of(2026, 2, 20),
+        LocalDate.of(2026, 2, 23),
+        // 2026 清明
+        LocalDate.of(2026, 4, 6),
+        // 2026 劳动节
+        LocalDate.of(2026, 5, 1),
+        LocalDate.of(2026, 5, 4),
+        LocalDate.of(2026, 5, 5),
+        // 2026 端午
+        LocalDate.of(2026, 6, 19),
+        // 2026 中秋
+        LocalDate.of(2026, 9, 25),
+        // 2026 国庆
+        LocalDate.of(2026, 10, 1),
+        LocalDate.of(2026, 10, 2),
+        LocalDate.of(2026, 10, 5),
+        LocalDate.of(2026, 10, 6),
+        LocalDate.of(2026, 10, 7)
+    )
+
+    fun nowShanghai(): ZonedDateTime = ZonedDateTime.now(ZONE_SHANGHAI)
+
+    fun isTradingDay(
+        date: LocalDate,
+        extraHolidays: Set<LocalDate> = emptySet()
+    ): Boolean {
+        if (date.dayOfWeek == DayOfWeek.SATURDAY || date.dayOfWeek == DayOfWeek.SUNDAY) {
+            return false
+        }
+        return date !in KNOWN_HOLIDAYS && date !in extraHolidays
+    }
+
+    fun previousTradingDay(
+        date: LocalDate,
+        extraHolidays: Set<LocalDate> = emptySet()
+    ): LocalDate {
+        var cursor = date.minusDays(1)
+        while (!isTradingDay(cursor, extraHolidays)) {
+            cursor = cursor.minusDays(1)
+        }
+        return cursor
+    }
+
+    fun nextTradingDay(
+        date: LocalDate,
+        extraHolidays: Set<LocalDate> = emptySet()
+    ): LocalDate {
+        var cursor = date.plusDays(1)
+        while (!isTradingDay(cursor, extraHolidays)) {
+            cursor = cursor.plusDays(1)
+        }
+        return cursor
+    }
+
+    /**
+     * 判断指定交易日 [targetDate] 的日线数据在 [now] 时刻是否已确认收盘。
+     * - 历史交易日：已收盘；
+     * - 当日交易日：必须达到 15:05 (Asia/Shanghai) 及以后；
+     * - 未来日期或非交易日：返回 false。
+     */
+    fun isDailyDataClosed(
+        targetDate: LocalDate,
+        now: ZonedDateTime = nowShanghai(),
+        extraHolidays: Set<LocalDate> = emptySet()
+    ): Boolean {
+        if (!isTradingDay(targetDate, extraHolidays)) return false
+        val shanghaiNow = now.withZoneSameInstant(ZONE_SHANGHAI)
+        val today = shanghaiNow.toLocalDate()
+        return when {
+            targetDate.isBefore(today) -> true
+            targetDate.isAfter(today) -> false
+            else -> !shanghaiNow.toLocalTime().isBefore(POST_CLOSE_CONFIRM_TIME)
+        }
+    }
+
+    /**
+     * 返回当前时刻最近一个已收盘的 A 股交易日。
+     */
+    fun latestClosedTradingDate(
+        now: ZonedDateTime = nowShanghai(),
+        extraHolidays: Set<LocalDate> = emptySet()
+    ): LocalDate {
+        val shanghaiNow = now.withZoneSameInstant(ZONE_SHANGHAI)
+        val today = shanghaiNow.toLocalDate()
+        return if (isTradingDay(today, extraHolidays) &&
+            !shanghaiNow.toLocalTime().isBefore(POST_CLOSE_CONFIRM_TIME)
+        ) {
+            today
+        } else {
+            previousTradingDay(today, extraHolidays)
+        }
+    }
+
+    fun isIntradaySession(
+        now: ZonedDateTime = nowShanghai(),
+        extraHolidays: Set<LocalDate> = emptySet()
+    ): Boolean {
+        val shanghaiNow = now.withZoneSameInstant(ZONE_SHANGHAI)
+        if (!isTradingDay(shanghaiNow.toLocalDate(), extraHolidays)) return false
+        val t = shanghaiNow.toLocalTime()
+        val inMorning = !t.isBefore(MORNING_OPEN) && !t.isAfter(MORNING_CLOSE)
+        val inAfternoon = !t.isBefore(AFTERNOON_OPEN) && !t.isAfter(AFTERNOON_CLOSE)
+        return inMorning || inAfternoon
+    }
+}
