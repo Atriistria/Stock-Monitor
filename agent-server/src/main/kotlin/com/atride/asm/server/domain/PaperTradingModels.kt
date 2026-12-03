@@ -1,0 +1,628 @@
+package com.atride.asm.server.domain
+
+import kotlinx.serialization.Serializable
+
+// =====================================================================
+// Phase 2: 服务端自选股同步、批量并发任务 & 定时调度模型
+// =====================================================================
+
+@Serializable
+data class WatchlistStockRecord(
+    val symbol: String,
+    val stockName: String,
+    val secId: String = "",
+    val market: String = "A_SHARE",
+    val enabled: Boolean = true,
+    val updatedAt: String = ""
+)
+
+@Serializable
+data class SyncWatchlistRequest(
+    val stocks: List<WatchlistStockRecord>
+)
+
+@Serializable
+data class WatchlistResponse(
+    val stocks: List<WatchlistStockRecord> = emptyList(),
+    val aShareCount: Int = 0
+)
+
+@Serializable
+enum class BatchRunStatus {
+    RUNNING,
+    COMPLETED,
+    PARTIAL_FAILED,
+    FAILED
+}
+
+@Serializable
+data class CreateBatchAnalysisRequest(
+    val stocks: List<WatchlistStockRecord> = emptyList(),
+    val tradeDate: String? = null,
+    val triggerType: AnalysisTriggerType = AnalysisTriggerType.DAILY_AUTO,
+    val portfolioId: String? = null
+)
+
+@Serializable
+data class AnalysisBatchRecord(
+    val id: String,
+    val tradeDate: String,
+    val triggerType: AnalysisTriggerType = AnalysisTriggerType.DAILY_AUTO,
+    val status: BatchRunStatus = BatchRunStatus.RUNNING,
+    val totalTargetCount: Int = 0,
+    val skippedNonAShareCount: Int = 0,
+    val runIds: List<String> = emptyList(),
+    val startedAt: String,
+    val completedAt: String? = null,
+    val summaryMessage: String? = null
+)
+
+@Serializable
+data class BatchRunDetailResponse(
+    val batch: AnalysisBatchRecord,
+    val runs: List<AnalysisRunRecord> = emptyList(),
+    val completedCount: Int = 0,
+    val runningOrPendingCount: Int = 0,
+    val failedCount: Int = 0,
+    val idempotentCount: Int = 0,
+    val signalBreakdown: Map<String, Int> = emptyMap()
+)
+
+@Serializable
+data class SchedulerStatusResponse(
+    val enabled: Boolean,
+    val nowShanghai: String,
+    val isTradingDayToday: Boolean,
+    val latestClosedTradeDate: String,
+    val syncedAShareWatchlistCount: Int,
+    val hasServerApiKey: Boolean,
+    val unattendedLlmAutoRunReady: Boolean,
+    val lastOpenSettlementDate: String? = null,
+    val lastPostCloseBatchDate: String? = null,
+    val lastValuationDate: String? = null,
+    val lastSchedulerNote: String = ""
+)
+
+// =====================================================================
+// Phase 3: 模拟账户、风控配置、2026 A 股规则、订单与成交模型
+// =====================================================================
+
+@Serializable
+enum class PortfolioMode {
+    AUTO_SIMULATION,
+    ADVICE_ONLY
+}
+
+@Serializable
+enum class PortfolioStatus {
+    ACTIVE,
+    PAUSED,
+    RESET
+}
+
+@Serializable
+enum class PromptProfileId(val displayName: String) {
+    AUTONOMOUS_FREE("自主探索型（目标与边界）"),
+    DEFENSIVE_CONSERVATIVE("保守防守型（低回撤对照）"),
+    STRUCTURED_BALANCED("结构化均衡型（规则对照）")
+}
+
+@Serializable
+data class PaperRiskConfig(
+    val maxSingleStockRatio: Double = 0.20,
+    val maxTotalPositionRatio: Double = 0.90,
+    val minCashReserveRatio: Double = 0.10,
+    val maxHoldingCount: Int = 5,
+    val maxSingleOrderRatio: Double = 0.20,
+    val reduceSellRatio: Double = 0.50,
+    val orderValidTradingDays: Int = 3,
+    val configVersion: String = "RISK_V1_2026_12"
+)
+
+@Serializable
+data class FeeAndSlippageConfig(
+    val slippageRate: Double = 0.001,        // 10 bps (0.10%)
+    val commissionRate: Double = 0.00025,    // 万 2.5（双边）
+    val minCommissionCny: Double = 5.0,      // 单笔最低佣金 5 元
+    val stampDutyRate: Double = 0.0005,      // 印花税 0.05%（仅卖出，现行标准）
+    val transferFeeRate: Double = 0.00001,   // 过户费万 0.1（双边）
+    val maxVolumeParticipationRate: Double = 0.05, // V1 流动性参与率上限（单日市场成交量的 5%，超出触发部分成交）
+    val conservativeLimitTouch: Boolean = true,    // V1 限价仅触价未击穿时保守不成交
+    val feeConfigVersion: String = "FEE_CN_A_V1_2026",
+    val slippageConfigVersion: String = "SLIP_V1_10BPS",
+    val feeSourceNote: String = "默认假设：佣金万2.5最低5元、卖出印花税0.05%、过户费0.001%、滑点0.10%、成交量参与率上限5%（触价未击穿保守不成交）"
+)
+
+@Serializable
+data class PaperPortfolioRecord(
+    val id: String,
+    val name: String = "AI 模拟账户（默认 5 万元）",
+    val baseCurrency: String = "CNY",
+    val initialCash: Double = 50_000.0,
+    val cashBalance: Double = 50_000.0,
+    val frozenCash: Double = 0.0,
+    val positionMarketValue: Double = 0.0,
+    val totalAsset: Double = 50_000.0,
+    val realizedPnl: Double = 0.0,
+    val unrealizedPnl: Double = 0.0,
+    val totalFeesPaid: Double = 0.0,
+    val mode: PortfolioMode = PortfolioMode.AUTO_SIMULATION,
+    val status: PortfolioStatus = PortfolioStatus.ACTIVE,
+    val promptProfileId: PromptProfileId = PromptProfileId.AUTONOMOUS_FREE,
+    val customStrategyDirective: String = "",
+    val riskConfig: PaperRiskConfig = PaperRiskConfig(),
+    val feeConfig: FeeAndSlippageConfig = FeeAndSlippageConfig(),
+    val tradingRuleVersion: String = AgentVersions.TRADING_RULE_VERSION,
+    val createdAt: String,
+    val updatedAt: String,
+    val resetAt: String? = null
+)
+
+@Serializable
+data class PaperPositionRecord(
+    val id: String,
+    val portfolioId: String,
+    val symbol: String,
+    val stockName: String,
+    val secId: String = "",
+    val quantity: Int,
+    val availableQuantity: Int,
+    val averageCost: Double,
+    val totalCost: Double,
+    val marketPrice: Double,
+    val marketValue: Double,
+    val realizedPnl: Double = 0.0,
+    val unrealizedPnl: Double = 0.0,
+    val unrealizedPnlPct: Double = 0.0,
+    val weightRatio: Double = 0.0,
+    val lastBuyTradeDate: String = "",
+    val priceDataStatus: DataQualityStatus = DataQualityStatus.NORMAL,
+    val lastPriceDate: String = "",
+    val latestAiAction: String? = null,
+    val latestAiDecisionDate: String? = null,
+    val openedAt: String,
+    val updatedAt: String
+)
+
+@Serializable
+enum class OrderSide {
+    BUY,
+    SELL
+}
+
+@Serializable
+enum class OrderType {
+    NEXT_SESSION_OPEN,
+    LIVE_INTRADAY,
+    LIMIT
+}
+
+@Serializable
+enum class PaperOrderStatus {
+    CREATED,
+    PENDING,
+    PARTIALLY_FILLED,
+    FILLED,
+    EXPIRED,
+    CANCELLED,
+    REJECTED_RISK,
+    REJECTED_DATA,
+    REJECTED_EXECUTION
+}
+
+@Serializable
+data class PaperOrderEventRecord(
+    val id: String,
+    val orderId: String,
+    val fromStatus: PaperOrderStatus? = null,
+    val toStatus: PaperOrderStatus,
+    val reason: String,
+    val detailJson: String? = null,
+    val createdAt: String
+)
+
+@Serializable
+data class PaperOrderRecord(
+    val id: String,
+    val portfolioId: String,
+    val decisionId: String,
+    val analysisRunId: String = "",
+    val symbol: String,
+    val stockName: String,
+    val side: OrderSide,
+    val orderType: OrderType = OrderType.NEXT_SESSION_OPEN,
+    val decisionAction: DecisionAction,
+    val decisionDate: String,
+    val effectiveTradeDate: String,
+    val expireDate: String,
+    val requestedQuantity: Int,
+    val filledQuantity: Int = 0,
+    val remainingQuantity: Int,
+    val referencePrice: Double,
+    val expectedPrice: Double,
+    val limitPrice: Double? = null,
+    val executedPrice: Double? = null,
+    val frozenCashAmount: Double = 0.0,
+    val lastFillTradeDate: String? = null,
+    val status: PaperOrderStatus,
+    val rejectReason: String? = null,
+    val idempotencyKey: String,
+    val createdAt: String,
+    val updatedAt: String,
+    val executionRuleVersion: String = AgentVersions.TRADING_RULE_VERSION,
+    val feeConfigVersion: String = "FEE_CN_A_V1_2026",
+    val slippageConfigVersion: String = "SLIP_V1_10BPS",
+    val modelId: String = "",
+    val promptVersion: String = "",
+    val strategyVersion: String = ""
+)
+
+@Serializable
+data class PaperFillRecord(
+    val id: String,
+    val orderId: String,
+    val portfolioId: String,
+    val decisionId: String = "",
+    val symbol: String,
+    val stockName: String,
+    val side: OrderSide,
+    val filledQuantity: Int,
+    val fillPrice: Double,
+    val grossAmount: Double,
+    val commission: Double,
+    val stampDuty: Double,
+    val transferFee: Double,
+    val otherFees: Double = 0.0,
+    val totalFees: Double,
+    val netCashChange: Double,
+    val realizedPnlDelta: Double = 0.0,
+    val holdingTradingDays: Int? = null,
+    val tradeDate: String,
+    val filledAt: String,
+    val marketDataSnapshotId: String,
+    val slippageRateUsed: Double,
+    val executionRuleVersion: String = AgentVersions.TRADING_RULE_VERSION,
+    val feeConfigVersion: String = "FEE_CN_A_V1_2026",
+    val modelId: String = "",
+    val promptVersion: String = "",
+    val strategyVersion: String = ""
+)
+
+// =====================================================================
+// Phase 4: 每日净值快照、绩效统计、版本对比与 1/5/10/20 交易日决策评估
+// =====================================================================
+
+@Serializable
+data class PortfolioDailySnapshotRecord(
+    val id: String,
+    val portfolioId: String,
+    val tradeDate: String,
+    val cashBalance: Double,
+    val frozenCash: Double,
+    val positionMarketValue: Double,
+    val totalAsset: Double,
+    val dailyPnl: Double,
+    val dailyReturnPct: Double,
+    val cumulativePnl: Double,
+    val cumulativeReturnPct: Double,
+    val benchmarkValue: Double? = null,
+    val benchmarkReturnPct: Double? = null,
+    val drawdownPct: Double = 0.0,
+    val dataStatus: DataQualityStatus = DataQualityStatus.NORMAL,
+    val dataStatusNote: String? = null,
+    val createdAt: String
+)
+
+@Serializable
+enum class DecisionEvaluationStatus {
+    PENDING,
+    EVALUATED,
+    DATA_MISSING
+}
+
+@Serializable
+data class DecisionEvaluationRecord(
+    val id: String,
+    val decisionId: String,
+    val symbol: String,
+    val stockName: String,
+    val decisionDate: String,
+    val decisionAction: DecisionAction,
+    val modelId: String,
+    val promptVersion: String,
+    val strategyVersion: String,
+    val horizonTradingDays: Int,          // 1 / 5 / 10 / 20
+    val targetDate: String,
+    val referencePrice: Double,
+    val evaluatedPrice: Double? = null,
+    val returnRatePct: Double? = null,
+    val maxFavorableExcursionPct: Double? = null,
+    val maxAdverseExcursionPct: Double? = null,
+    val evaluationStatus: DecisionEvaluationStatus = DecisionEvaluationStatus.PENDING,
+    val dataAsOf: String? = null,
+    val evaluatedAt: String
+)
+
+@Serializable
+data class VersionPerformanceGroup(
+    val versionKey: String,
+    val modelId: String,
+    val promptVersion: String,
+    val strategyVersion: String,
+    val decisionCount: Int,
+    val evaluated5dCount: Int,
+    val avg5dReturnPct: Double? = null,
+    val evaluated20dCount: Int,
+    val avg20dReturnPct: Double? = null,
+    val completedSellTrades: Int,
+    val winTrades: Int,
+    val realizedPnlCny: Double
+)
+
+@Serializable
+data class PortfolioPerformanceReview(
+    val portfolioId: String,
+    val initialCash: Double,
+    val currentTotalAsset: Double,
+    val cumulativePnlCny: Double,
+    val cumulativeReturnPct: Double,
+    val dailyPnlCny: Double,
+    val dailyReturnPct: Double,
+    val return1wPct: Double? = null,
+    val return1mPct: Double? = null,
+    val return3mPct: Double? = null,
+    val maxDrawdownPct: Double,
+    val benchmarkName: String = "沪深300",
+    val benchmarkReturnPct: Double? = null,
+    val excessReturnPct: Double? = null,
+    val benchmarkMaxDrawdownPct: Double? = null,
+    val benchmarkAvailable: Boolean = false,
+    val realizedPnlCny: Double,
+    val unrealizedPnlCny: Double,
+    val totalFeesCny: Double,
+    val totalFillCount: Int,
+    val completedTradeCount: Int,
+    val winningTradeCount: Int,
+    val losingTradeCount: Int,
+    val flatTradeCount: Int = 0,
+    val winRatePct: Double? = null,
+    val avgWinCny: Double? = null,
+    val avgLossCny: Double? = null,
+    val profitLossRatio: Double? = null,
+    val avgHoldingTradingDays: Double? = null,
+    val turnoverRatePct: Double? = null,
+    val isSampleSizeLow: Boolean = true,
+    val sampleSizeWarning: String = "样本较少（已完成 0 笔 < 20 笔），统计结果不稳定",
+    val versionGroups: List<VersionPerformanceGroup> = emptyList()
+)
+
+// =====================================================================
+// Phase 3/4 REST API Request & Response DTOs
+// =====================================================================
+
+@Serializable
+data class UpdatePortfolioConfigRequest(
+    val name: String? = null,
+    val mode: PortfolioMode? = null,
+    val promptProfileId: PromptProfileId? = null,
+    val customStrategyDirective: String? = null,
+    val riskConfig: PaperRiskConfig? = null,
+    val feeConfig: FeeAndSlippageConfig? = null
+)
+
+@Serializable
+data class CreatePortfolioRequest(
+    val name: String,
+    val initialCash: Double = 50_000.0,
+    val promptProfileId: PromptProfileId = PromptProfileId.AUTONOMOUS_FREE,
+    val customStrategyDirective: String = "",
+    val mode: PortfolioMode = PortfolioMode.AUTO_SIMULATION
+)
+
+@Serializable
+data class ResetPortfolioRequest(
+    val confirmReset: Boolean = false,
+    val initialCash: Double = 50_000.0,
+    val name: String? = null
+)
+
+@Serializable
+data class StrategyHypothesisRecord(
+    val id: String,
+    val portfolioId: String,
+    val cycleId: String = "",
+    val tradeDate: String,
+    val observation: String,
+    val hypothesis: String,
+    val expectedValidationSignal: String = "",
+    val modelId: String = "",
+    val promptVersion: String = "",
+    val createdAt: String
+)
+
+@Serializable
+data class ArenaPortfolioComparisonItem(
+    val portfolioId: String,
+    val name: String,
+    val promptProfileId: PromptProfileId,
+    val promptVersion: String,
+    val initialCash: Double,
+    val totalAsset: Double,
+    val cashBalance: Double,
+    val positionRatioPct: Double,
+    val cumulativeReturnPct: Double,
+    val maxDrawdownPct: Double,
+    val benchmarkReturnPct: Double? = null,
+    val excessReturnPct: Double? = null,
+    val realizedPnlCny: Double,
+    val unrealizedPnlCny: Double,
+    val totalFeesCny: Double,
+    val openPositionCount: Int,
+    val pendingOrderCount: Int,
+    val completedTradeCount: Int,
+    val winRatePct: Double? = null,
+    val hypothesisCount: Int = 0
+)
+
+@Serializable
+data class ArenaRunAllRequest(
+    val maxCandidates: Int = 4,
+    val tradeDate: String? = null,
+    val portfolioIds: List<String> = emptyList()
+)
+
+@Serializable
+data class ArenaRunAllResponse(
+    val tradeDate: String,
+    val startedCycles: List<AutonomousCycleRecord> = emptyList()
+)
+
+@Serializable
+data class HistoricalReplayRequest(
+    val symbols: List<String>,
+    val tradeDates: List<String>,
+    val portfolioIds: List<String> = emptyList()
+)
+
+@Serializable
+data class HistoricalReplayPortfolioSummary(
+    val portfolioId: String,
+    val portfolioName: String,
+    val promptProfileId: PromptProfileId,
+    val promptVersion: String,
+    val initialCash: Double,
+    val endTotalAsset: Double,
+    val cumulativeReturnPct: Double,
+    val maxDrawdownPct: Double,
+    val ordersCreated: Int,
+    val fillsExecuted: Int,
+    val decisionsGenerated: Int
+)
+
+@Serializable
+data class HistoricalReplayResponse(
+    val symbols: List<String>,
+    val tradeDates: List<String>,
+    val results: List<HistoricalReplayPortfolioSummary> = emptyList()
+)
+
+// =====================================================================
+// Phase 5A: AI 全市场自主选股发现 + 持仓自动巡检模型
+// =====================================================================
+
+@Serializable
+enum class AutonomousCycleStatus {
+    DISCOVERING,
+    RESEARCHING,
+    COMPLETED,
+    PARTIAL_FAILED,
+    FAILED
+}
+
+@Serializable
+enum class DefensiveStance {
+    DEFENSIVE_CASH,
+    SELECTIVE_CAUTIOUS,
+    BALANCED_ACTIVE
+}
+
+@Serializable
+data class DiscoveredCandidateRecord(
+    val symbol: String,
+    val stockName: String,
+    val secId: String = "",
+    val screenedPrice: Double = 0.0,
+    val industry: String = "",
+    val reason: String = "",
+    val riskNote: String = "",
+    val researchRunId: String? = null,
+    val finalAction: String? = null,
+    val orderStatus: String? = null,
+    val orderNote: String? = null
+)
+
+@Serializable
+data class DiscoveryTraceRecord(
+    val sequence: Int,
+    val toolName: String,
+    val inputSummary: String,
+    val outputSummary: String,
+    val durationMs: Long = 0L,
+    val status: String = "SUCCESS"
+)
+
+@Serializable
+data class AutonomousCycleRecord(
+    val id: String,
+    val portfolioId: String,
+    val tradeDate: String,
+    val triggerType: AnalysisTriggerType = AnalysisTriggerType.USER_MANUAL,
+    val status: AutonomousCycleStatus = AutonomousCycleStatus.DISCOVERING,
+    val defensiveStance: DefensiveStance = DefensiveStance.SELECTIVE_CAUTIOUS,
+    val marketRegimeSummary: String = "",
+    val holdingSymbolsChecked: List<String> = emptyList(),
+    val candidates: List<DiscoveredCandidateRecord> = emptyList(),
+    val discoveryTraces: List<DiscoveryTraceRecord> = emptyList(),
+    val researchRunIds: List<String> = emptyList(),
+    val ordersCreatedCount: Int = 0,
+    val ordersRejectedCount: Int = 0,
+    val modelId: String = "",
+    val promptVersion: String = AgentVersions.PROMPT_VERSION,
+    val strategyVersion: String = AgentVersions.STRATEGY_VERSION,
+    val startedAt: String,
+    val completedAt: String? = null,
+    val summaryMessage: String? = null,
+    val errorMessage: String? = null,
+    val proposedHypothesisSummary: String? = null
+)
+
+@Serializable
+data class CreateAutonomousCycleRequest(
+    val portfolioId: String? = null,
+    val maxCandidates: Int = 4,
+    val tradeDate: String? = null,
+    val triggerType: AnalysisTriggerType = AnalysisTriggerType.USER_MANUAL
+)
+
+@Serializable
+data class PortfolioDashboardResponse(
+    val portfolio: PaperPortfolioRecord,
+    val allActivePortfolios: List<PaperPortfolioRecord> = emptyList(),
+    val positions: List<PaperPositionRecord> = emptyList(),
+    val orders: List<PaperOrderRecord> = emptyList(),
+    val fills: List<PaperFillRecord> = emptyList(),
+    val snapshots: List<PortfolioDailySnapshotRecord> = emptyList(),
+    val review: PortfolioPerformanceReview,
+    val recentEvaluations: List<DecisionEvaluationRecord> = emptyList(),
+    val recentAutonomousCycles: List<AutonomousCycleRecord> = emptyList(),
+    val strategyHypotheses: List<StrategyHypothesisRecord> = emptyList(),
+    val arenaComparison: List<ArenaPortfolioComparisonItem> = emptyList(),
+    val scheduler: SchedulerStatusResponse
+)
+
+@Serializable
+data class SettleOrdersResponse(
+    val portfolioId: String,
+    val tradeDate: String,
+    val checkedPendingCount: Int,
+    val filledCount: Int,
+    val expiredCount: Int,
+    val stillPendingCount: Int,
+    val details: List<String> = emptyList()
+)
+
+@Serializable
+data class RefreshValuationResponse(
+    val portfolioId: String,
+    val tradeDate: String,
+    val snapshot: PortfolioDailySnapshotRecord,
+    val updatedEvaluationsCount: Int
+)
+
+@Serializable
+data class OrderDetailResponse(
+    val order: PaperOrderRecord,
+    val events: List<PaperOrderEventRecord> = emptyList(),
+    val fills: List<PaperFillRecord> = emptyList(),
+    val linkedDecision: StockDecisionRecord? = null
+)
