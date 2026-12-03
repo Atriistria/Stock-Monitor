@@ -1,0 +1,372 @@
+package com.atride.asm.server.agent
+
+import ai.koog.agents.core.tools.ToolDescriptor
+import ai.koog.prompt.Prompt
+import ai.koog.prompt.dsl.ModerationResult
+import ai.koog.prompt.executor.clients.LLMClient
+import ai.koog.prompt.executor.clients.openai.base.OpenAICompatibleToolDescriptorSchemaGenerator
+import ai.koog.prompt.llm.LLMCapability
+import ai.koog.prompt.llm.LLModel
+import ai.koog.prompt.llm.LLMProvider
+import ai.koog.prompt.message.Message
+import ai.koog.prompt.message.MessagePart
+import ai.koog.prompt.message.ResponseMetaInfo
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.content.TextContent
+import io.ktor.http.isSuccess
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.util.concurrent.TimeUnit
+import kotlin.time.Clock
+
+/**
+ * 面向 DeepSeek V4.1（deepseek-flash / deepseek-v4-pro）的 Koog 1.4.0 [LLMClient] 实现。
+ *
+ * 解决原生通用 OpenAI Client 的两个关键兼容点：
+ * 1. 支持 DeepSeek 顶层 `thinking: {"type": "enabled" | "disabled"}` 与 `reasoning_effort` 参数；
+ * 2. 在多轮 Tool Calling + Thinking 模式下，严格将上一轮 `MessagePart.Reasoning` 回传为
+ *    assistant 消息的 `reasoning_content` 字段，避免 DeepSeek API 返回 HTTP 400。
+ */
+@OptIn(ExperimentalSerializationApi::class)
+class DeepSeekKoogLLMClient(
+    private val apiKey: String,
+    private val baseUrl: String = "https://api.deepseek.com",
+    private val enableThinking: Boolean = false,
+    private val reasoningEffort: String = "low",
+    private val httpClient: HttpClient = createDefaultClient()
+) : LLMClient() {
+
+    private val schemaGenerator = OpenAICompatibleToolDescriptorSchemaGenerator()
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        explicitNulls = false
+        encodeDefaults = false
+    }
+
+    private val isDeepSeekEndpoint: Boolean
+        get() = baseUrl.contains("deepseek.com", ignoreCase = true)
+
+    override fun llmProvider(): LLMProvider = LLMProvider.DeepSeek
+
+    override suspend fun execute(
+        prompt: Prompt,
+        model: LLModel,
+        tools: List<ToolDescriptor>
+    ): Message.Assistant {
+        require(apiKey.isNotBlank()) { "未配置 DeepSeek API Key（请在服务端环境变量/local.properties 或客户端设置中配置）" }
+
+        val requestJson = buildRequestJson(prompt = prompt, model = model, tools = tools)
+        val endpoint = "${baseUrl.trimEnd('/')}/chat/completions"
+        val response = httpClient.post(endpoint) {
+            header(HttpHeaders.Authorization, "Bearer ${apiKey.trim()}")
+            setBody(TextContent(json.encodeToString(requestJson), ContentType.Application.Json))
+        }
+
+        val rawBody = response.bodyAsText()
+        if (!response.status.isSuccess()) {
+            val apiError = runCatching {
+                json.decodeFromString<DeepSeekApiResponse>(rawBody).error?.message
+            }.getOrNull()
+            val detail = when (response.status.value) {
+                401 -> "DeepSeek API Key 无效或未授权 (HTTP 401)"
+                402 -> "DeepSeek 账户余额不足 (HTTP 402)"
+                429 -> "DeepSeek 请求频率受限 (HTTP 429)"
+                else -> apiError?.let { "HTTP ${response.status.value}: $it" } ?: "HTTP ${response.status.value}: $rawBody"
+            }
+            throw IllegalStateException(detail)
+        }
+
+        val parsed = json.decodeFromString<DeepSeekApiResponse>(rawBody)
+        return parseAssistantMessage(parsed, model)
+    }
+
+    internal fun parseAssistantMessage(
+        parsed: DeepSeekApiResponse,
+        model: LLModel
+    ): Message.Assistant {
+        val choice = parsed.choices.firstOrNull()
+            ?: throw IllegalStateException("DeepSeek 返回空 choices")
+        val msg = choice.message
+            ?: throw IllegalStateException("DeepSeek 返回空 message")
+
+        val parts = mutableListOf<MessagePart.ResponsePart>()
+        msg.reasoningContent?.takeIf { it.isNotEmpty() }?.let { reasoning ->
+            parts += MessagePart.Reasoning(content = listOf(reasoning))
+        }
+
+        val toolCalls = msg.toolCalls.orEmpty().mapIndexedNotNull { idx, tc ->
+            val fnName = tc.function?.name?.takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
+            val callId = tc.id?.takeIf { it.isNotBlank() } ?: "call_$idx"
+            val fnArgs = tc.function.arguments ?: "{}"
+            MessagePart.Tool.Call(id = callId, tool = fnName, args = fnArgs)
+        }
+
+        if (toolCalls.isNotEmpty()) {
+            // 关键兼容修复：DeepSeek 发起 tool_calls 时可能附带一段过渡说明文本（content），
+            // 若将 Text 与 Tool.Call 同时放入 parts，Koog 1.4.0 默认 singleRunStrategy 会误判为最终回复直接 __finish__。
+            // 因此当存在 tool_calls 时仅输出 Reasoning + Tool.Call，确保 Koog 完整执行所有工具调用。
+            parts += toolCalls
+        } else {
+            msg.content?.takeIf { it.isNotEmpty() }?.let { content ->
+                parts += MessagePart.Text(text = content)
+            }
+        }
+
+        if (parts.isEmpty()) {
+            parts += MessagePart.Text("")
+        }
+
+        val meta = ResponseMetaInfo(
+            timestamp = Clock.System.now(),
+            totalTokensCount = parsed.usage?.totalTokens,
+            inputTokensCount = parsed.usage?.promptTokens,
+            outputTokensCount = parsed.usage?.completionTokens,
+            modelId = parsed.model ?: model.id
+        )
+
+        return Message.Assistant(
+            parts = parts,
+            metaInfo = meta,
+            finishReason = choice.finishReason
+        )
+    }
+
+    override suspend fun moderate(prompt: Prompt, model: LLModel): ModerationResult {
+        return ModerationResult(isHarmful = false, categories = emptyMap())
+    }
+
+    override fun close() {
+        httpClient.close()
+    }
+
+    internal fun buildRequestJson(
+        prompt: Prompt,
+        model: LLModel,
+        tools: List<ToolDescriptor>
+    ): JsonObject = buildJsonObject {
+        put("model", model.id)
+        put("messages", encodeMessages(prompt.messages))
+        if (tools.isNotEmpty()) {
+            put("tools", encodeTools(tools))
+            put("tool_choice", "auto")
+        }
+        val useThinkingParam = isDeepSeekEndpoint || model.id.startsWith("deepseek", ignoreCase = true)
+        if (useThinkingParam) {
+            put("thinking", buildJsonObject {
+                put("type", if (enableThinking) "enabled" else "disabled")
+            })
+            if (enableThinking) {
+                put("reasoning_effort", reasoningEffort)
+                put("max_tokens", 8192)
+            } else {
+                put("temperature", prompt.params.temperature ?: 0.15)
+                put("max_tokens", 2048)
+            }
+        } else {
+            put("temperature", prompt.params.temperature ?: 0.15)
+            put("max_tokens", 2048)
+        }
+    }
+
+    private fun encodeMessages(messages: List<Message>): JsonArray = buildJsonArray {
+        for (message in messages) {
+            when (message) {
+                is Message.System -> {
+                    add(buildJsonObject {
+                        put("role", "system")
+                        put("content", message.textContent())
+                    })
+                }
+                is Message.User -> {
+                    val toolResults = message.parts.filterIsInstance<MessagePart.Tool.Result>()
+                    val textParts = message.parts.filterIsInstance<MessagePart.Text>()
+                    if (toolResults.isNotEmpty()) {
+                        for (tr in toolResults) {
+                            add(buildJsonObject {
+                                put("role", "tool")
+                                put("tool_call_id", tr.id ?: "")
+                                put("content", tr.output)
+                            })
+                        }
+                    }
+                    val combinedText = textParts.joinToString("\n") { it.text }.trim()
+                    if (combinedText.isNotEmpty() || toolResults.isEmpty()) {
+                        add(buildJsonObject {
+                            put("role", "user")
+                            put("content", combinedText)
+                        })
+                    }
+                }
+                is Message.Assistant -> {
+                    val reasoningText = message.parts
+                        .filterIsInstance<MessagePart.Reasoning>()
+                        .flatMap { it.content }
+                        .joinToString("\n")
+                    val textContent = message.parts
+                        .filterIsInstance<MessagePart.Text>()
+                        .joinToString("\n") { it.text }
+                    val toolCalls = message.parts.filterIsInstance<MessagePart.Tool.Call>()
+
+                    add(buildJsonObject {
+                        put("role", "assistant")
+                        put("content", textContent)
+                        // DeepSeek thinking 模式下含 tool_calls 的 assistant 消息必须完整回传 reasoning_content
+                        if (reasoningText.isNotEmpty() || (enableThinking && toolCalls.isNotEmpty())) {
+                            put("reasoning_content", reasoningText)
+                        }
+                        if (toolCalls.isNotEmpty()) {
+                            put("tool_calls", buildJsonArray {
+                                for (tc in toolCalls) {
+                                    add(buildJsonObject {
+                                        put("id", tc.id ?: "")
+                                        put("type", "function")
+                                        put("function", buildJsonObject {
+                                            put("name", tc.tool)
+                                            put("arguments", tc.args.ifBlank { "{}" })
+                                        })
+                                    })
+                                }
+                            })
+                        }
+                    })
+                }
+            }
+        }
+    }
+
+    private fun encodeTools(tools: List<ToolDescriptor>): JsonArray = buildJsonArray {
+        for (descriptor in tools) {
+            val schema = schemaGenerator.generate(descriptor)
+            add(buildJsonObject {
+                put("type", "function")
+                put("function", buildJsonObject {
+                    put("name", descriptor.name)
+                    put("description", descriptor.description)
+                    put("parameters", normalizeParametersSchema(schema))
+                })
+            })
+        }
+    }
+
+    private fun normalizeParametersSchema(rawSchema: JsonObject): JsonObject {
+        // OpenAICompatibleToolDescriptorSchemaGenerator 返回的标准 JSON Schema 对象，确保包含 type=object
+        return if (rawSchema.containsKey("type")) {
+            rawSchema
+        } else {
+            buildJsonObject {
+                put("type", "object")
+                rawSchema.forEach { (k, v) -> put(k, v) }
+                if (!rawSchema.containsKey("properties")) {
+                    put("properties", buildJsonObject {})
+                }
+            }
+        }
+    }
+
+    @Serializable
+    internal data class DeepSeekApiResponse(
+        val id: String? = null,
+        val model: String? = null,
+        val choices: List<DeepSeekChoice> = emptyList(),
+        val usage: DeepSeekUsage? = null,
+        val error: DeepSeekError? = null
+    )
+
+    @Serializable
+    internal data class DeepSeekChoice(
+        val index: Int = 0,
+        val message: DeepSeekAssistantMsg? = null,
+        @SerialName("finish_reason")
+        val finishReason: String? = null
+    )
+
+    @Serializable
+    internal data class DeepSeekAssistantMsg(
+        val role: String? = null,
+        val content: String? = null,
+        @SerialName("reasoning_content")
+        val reasoningContent: String? = null,
+        @SerialName("tool_calls")
+        val toolCalls: List<DeepSeekToolCall>? = null
+    )
+
+    @Serializable
+    internal data class DeepSeekToolCall(
+        val id: String? = null,
+        val type: String? = null,
+        val function: DeepSeekFunctionCall? = null
+    )
+
+    @Serializable
+    internal data class DeepSeekFunctionCall(
+        val name: String? = null,
+        val arguments: String? = null
+    )
+
+    @Serializable
+    internal data class DeepSeekUsage(
+        @SerialName("prompt_tokens")
+        val promptTokens: Int? = null,
+        @SerialName("completion_tokens")
+        val completionTokens: Int? = null,
+        @SerialName("total_tokens")
+        val totalTokens: Int? = null
+    )
+
+    @Serializable
+    internal data class DeepSeekError(
+        val message: String? = null,
+        val type: String? = null,
+        val code: String? = null
+    )
+
+    companion object {
+        fun buildDeepSeekModel(modelId: String): LLModel = LLModel(
+            provider = LLMProvider.DeepSeek,
+            id = modelId.trim().ifBlank { "deepseek-flash" },
+            capabilities = listOf(
+                LLMCapability.Completion,
+                LLMCapability.Tools,
+                LLMCapability.Temperature
+            ),
+            contextLength = 1_000_000L,
+            maxOutputTokens = 8_192L
+        )
+
+        fun createDefaultClient(): HttpClient = HttpClient(OkHttp) {
+            engine {
+                config {
+                    connectTimeout(15, TimeUnit.SECONDS)
+                    readTimeout(90, TimeUnit.SECONDS)
+                    writeTimeout(30, TimeUnit.SECONDS)
+                    retryOnConnectionFailure(true)
+                }
+            }
+            install(HttpTimeout) {
+                connectTimeoutMillis = 15_000
+                requestTimeoutMillis = 90_000
+                socketTimeoutMillis = 90_000
+            }
+        }
+    }
+}

@@ -1,0 +1,67 @@
+package com.atride.asm.server.config
+
+import java.io.File
+import java.util.Properties
+
+data class ServerConfig(
+    val host: String = "127.0.0.1",
+    val port: Int = 8080,
+    val dbPath: String = "data/agent_server",
+    val deepSeekApiKey: String = "",
+    val deepSeekBaseUrl: String = "https://api.deepseek.com",
+    val deepSeekModel: String = "deepseek-flash",
+    val deepSeekThinking: Boolean = false,
+    val allowClientKeyOverride: Boolean = true,
+    val maxToolCalls: Int = 10,
+    val maxIterations: Int = 12,
+    val runTimeoutMs: Long = 120_000L,
+    val toolTimeoutMs: Long = 15_000L,
+    val maxConcurrentRuns: Int = 2,
+    val maxTotalTokens: Int = 64_000,
+    val schedulerEnabled: Boolean = true
+) {
+    companion object {
+        fun load(): ServerConfig {
+            val localProps = loadLocalProperties()
+            fun prop(name: String, default: String): String =
+                System.getenv(name)?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: System.getProperty(name)?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: localProps.getProperty(name)?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: default
+
+            return ServerConfig(
+                host = prop("AGENT_SERVER_HOST", "127.0.0.1"),
+                port = prop("AGENT_SERVER_PORT", "8080").toIntOrNull() ?: 8080,
+                dbPath = prop("AGENT_DB_PATH", "data/agent_server"),
+                deepSeekApiKey = prop("DEEPSEEK_API_KEY", ""),
+                deepSeekBaseUrl = prop("DEEPSEEK_BASE_URL", "https://api.deepseek.com").trimEnd('/'),
+                deepSeekModel = prop("DEEPSEEK_MODEL", "deepseek-flash"),
+                deepSeekThinking = prop("DEEPSEEK_THINKING", "false").equals("true", ignoreCase = true),
+                allowClientKeyOverride = prop("ALLOW_CLIENT_KEY_OVERRIDE", "true").equals("true", ignoreCase = true),
+                maxToolCalls = prop("AGENT_MAX_TOOL_CALLS", "10").toIntOrNull()?.coerceIn(1, 30) ?: 10,
+                maxIterations = prop("AGENT_MAX_ITERATIONS", "12").toIntOrNull()?.coerceIn(2, 30) ?: 12,
+                runTimeoutMs = prop("AGENT_RUN_TIMEOUT_MS", "120000").toLongOrNull()?.coerceIn(15_000L, 300_000L)
+                    ?: 120_000L,
+                toolTimeoutMs = prop("AGENT_TOOL_TIMEOUT_MS", "15000").toLongOrNull()?.coerceIn(3_000L, 60_000L)
+                    ?: 15_000L,
+                maxConcurrentRuns = prop("AGENT_MAX_CONCURRENCY", "2").toIntOrNull()?.coerceIn(1, 8) ?: 2,
+                maxTotalTokens = prop("AGENT_MAX_TOKENS", "64000").toIntOrNull()?.coerceIn(4_000, 256_000) ?: 64_000,
+                schedulerEnabled = prop("AGENT_SCHEDULER_ENABLED", "true").equals("true", ignoreCase = true)
+            )
+        }
+
+        private fun loadLocalProperties(): Properties {
+            val props = Properties()
+            val candidates = listOf(
+                File("local.properties"),
+                File("../local.properties")
+            )
+            for (file in candidates) {
+                if (file.exists() && file.isFile) {
+                    runCatching { file.inputStream().use { props.load(it) } }
+                }
+            }
+            return props
+        }
+    }
+}
