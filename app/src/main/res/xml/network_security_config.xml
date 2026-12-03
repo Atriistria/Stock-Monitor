@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- 允许本地开发机与局域网 Agent Server (http://127.0.0.1:8080 / LAN IP) 明文调试连接 -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -1,0 +1,37 @@
+# Gradle & Kotlin build artifacts
+.gradle/
+**/.gradle/
+.kotlin/
+**/.kotlin/
+build/
+**/build/
+/captures
+.externalNativeBuild
+.cxx
+
+# IDE & OS
+*.iml
+.idea/
+.DS_Store
+Thumbs.db
+local.properties
+
+# Runtime data, secrets & binaries
+agent-server/data/
+*.mv.db
+*.trace.db
+*.db
+*.sqlite
+.env
+.env.*
+*.jks
+*.keystore
+*.apk
+*.aab
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+
+# Design documents, notes & mockup assets
+*.md
+docs/
+assets/
