@@ -30,12 +30,14 @@ object KtorClientProvider {
                     connectTimeout(15, TimeUnit.SECONDS)
                     readTimeout(20, TimeUnit.SECONDS)
                     writeTimeout(20, TimeUnit.SECONDS)
+                    retryOnConnectionFailure(true)
                 }
             }
 
             install(ContentNegotiation) {
                 json(sharedJson, contentType = ContentType.Application.Json)
                 json(sharedJson, contentType = ContentType.Text.Plain)
+                json(sharedJson, contentType = ContentType.Text.Html)
             }
 
             install(HttpTimeout) {
@@ -50,9 +52,12 @@ object KtorClientProvider {
             }
 
             defaultRequest {
-                header(HttpHeaders.UserAgent, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                header(
+                    HttpHeaders.UserAgent,
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                )
                 header(HttpHeaders.Referrer, "https://quote.eastmoney.com/")
-                header(HttpHeaders.Accept, ContentType.Application.Json.toString())
+                header(HttpHeaders.Accept, "*/*")
             }
         }
     }

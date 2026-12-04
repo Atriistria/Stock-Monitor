@@ -11,6 +11,7 @@
 -keepclasseswithmembers class kotlinx.serialization.json.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keep class kotlinx.serialization.json.** { *; }
 -keep class com.atride.asm.core.navigation.** { *; }
 -keep class com.atride.asm.core.model.** { *; }
 -keep class com.atride.asm.core.indicator.** { *; }

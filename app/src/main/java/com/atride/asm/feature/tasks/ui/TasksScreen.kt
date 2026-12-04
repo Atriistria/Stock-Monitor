@@ -2,15 +2,16 @@ package com.atride.asm.feature.tasks.ui
 
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,27 +21,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,10 +43,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.atride.asm.core.adaptive.AppWindowInfo
 import com.atride.asm.core.adaptive.rememberAppWindowInfo
@@ -64,11 +60,25 @@ import com.atride.asm.feature.tasks.TasksViewModel
 import com.atride.asm.feature.tasks.model.TasksUiEffect
 import com.atride.asm.feature.tasks.model.TasksUiIntent
 import com.atride.asm.feature.tasks.model.TasksUiState
+import com.atride.asm.ui.ComponentThemePreviews
+import com.atride.asm.ui.DevicePreviews
+import com.atride.asm.ui.PreviewFixtures
+import com.atride.asm.ui.StockMonitorAdaptiveThemePreview
+import com.atride.asm.ui.StockMonitorPreview
+import com.atride.asm.ui.ThemePreviews
+import com.atride.asm.ui.component.FintechHairline
+import com.atride.asm.ui.component.MarketBoardTag
+import com.atride.asm.ui.component.fintechRowClickable
 import com.atride.asm.ui.theme.AiAccent
 import com.atride.asm.ui.theme.AiAccentContainer
 import com.atride.asm.ui.theme.AppIcons
+import com.atride.asm.ui.theme.BadgeTextStyle
 import com.atride.asm.ui.theme.BrandPrimary
-import com.atride.asm.ui.theme.StockGreenDown
+import com.atride.asm.ui.theme.CodeTextStyle
+import com.atride.asm.ui.theme.FintechTheme
+import com.atride.asm.ui.theme.NumericStyle
+import com.atride.asm.ui.theme.ScreenTitleStyle
+import com.atride.asm.ui.theme.StockNameStyle
 import com.atride.asm.ui.theme.WarningAmber
 import org.koin.androidx.compose.koinViewModel
 
@@ -82,7 +92,6 @@ fun TasksScreen(
     val context = LocalContext.current
     val windowInfo = rememberAppWindowInfo()
 
-    // 路由参数只消费一次：旋转屏幕或从其它 Tab 切回来时不应重复弹出新建对话框
     var argumentsConsumed by rememberSaveable(initialPrompt, initialSymbol) { mutableStateOf(false) }
 
     LaunchedEffect(initialPrompt, initialSymbol) {
@@ -106,27 +115,11 @@ fun TasksScreen(
         }
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        floatingActionButton = {
-            if (windowInfo.isCompactWidth) {
-                FloatingActionButton(
-                    onClick = { viewModel.sendIntent(TasksUiIntent.OpenCreateDialog()) },
-                    containerColor = BrandPrimary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ) {
-                    Icon(imageVector = AppIcons.Add, contentDescription = "新建监控")
-                }
-            }
-        }
-    ) { innerPadding ->
-        TasksContent(
-            state = state,
-            windowInfo = windowInfo,
-            modifier = Modifier.padding(innerPadding),
-            onIntent = viewModel::sendIntent
-        )
-    }
+    TasksContent(
+        state = state,
+        windowInfo = windowInfo,
+        onIntent = viewModel::sendIntent
+    )
 
     if (state.isCreatingTask) {
         CreateTaskDialog(
@@ -149,217 +142,315 @@ fun TasksContent(
     modifier: Modifier = Modifier,
     onIntent: (TasksUiIntent) -> Unit
 ) {
+    val colors = FintechTheme.colors
+    val filteredTasks = remember(state.tasks, state.filterStatus) {
+        state.tasks.filter {
+            state.filterStatus == null || it.status == state.filterStatus
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(colors.bgCanvas)
     ) {
-        // Header
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 2.dp,
-            modifier = Modifier.fillMaxWidth()
+        // 扁平顶栏 + 极细下划线筛选条
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.bgCanvas)
+                .statusBarsPadding()
         ) {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .height(48.dp)
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(text = "监控策略任务", style = MaterialTheme.typography.titleLarge)
-                    if (!windowInfo.isCompactWidth) {
-                        Button(onClick = { onIntent(TasksUiIntent.OpenCreateDialog()) }) {
-                            Icon(imageVector = AppIcons.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("新建监控")
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(top = 6.dp),
+                    verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FilterChip(
-                        selected = state.filterStatus == null,
-                        onClick = { onIntent(TasksUiIntent.FilterStatus(null)) },
-                        label = { Text("全部") }
+                    Text(
+                        text = "盯盘任务",
+                        style = ScreenTitleStyle,
+                        color = colors.textPrimary
                     )
-                    TaskStatus.entries.forEach { status ->
-                        FilterChip(
-                            selected = state.filterStatus == status,
-                            onClick = { onIntent(TasksUiIntent.FilterStatus(status)) },
-                            label = { Text(status.displayName) }
-                        )
-                    }
+                    Text(
+                        text = "${filteredTasks.size} 条",
+                        style = CodeTextStyle.copy(fontSize = 12.sp),
+                        color = colors.textMuted,
+                        modifier = Modifier.padding(bottom = 2.dp)
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(BrandPrimary)
+                        .clickable { onIntent(TasksUiIntent.OpenCreateDialog()) }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Add,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "新建监控",
+                        style = BadgeTextStyle.copy(fontSize = 11.sp),
+                        color = Color.White
+                    )
                 }
             }
+
+            TaskStatusFilterTabs(
+                selected = state.filterStatus,
+                onSelect = { onIntent(TasksUiIntent.FilterStatus(it)) }
+            )
+            FintechHairline()
         }
 
-        val filteredTasks = remember(state.tasks, state.filterStatus) {
-            state.tasks.filter {
-                state.filterStatus == null || it.status == state.filterStatus
-            }
-        }
-
-        when {
-            windowInfo.isCompactWidth -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
+        if (filteredTasks.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(filteredTasks, key = { it.id }) { task ->
-                        TaskCard(
-                            task = task,
-                            onToggle = { onIntent(TasksUiIntent.ToggleTask(task.id)) },
-                            onDelete = { onIntent(TasksUiIntent.DeleteTask(task.id)) }
+                    Text(
+                        text = "暂无匹配条件的盯盘规则",
+                        style = CodeTextStyle,
+                        color = colors.textMuted
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(colors.bgSurface)
+                            .border(0.5.dp, colors.hairline, RoundedCornerShape(6.dp))
+                            .clickable { onIntent(TasksUiIntent.OpenCreateDialog()) }
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "用自然语言新建一条监控",
+                            style = CodeTextStyle.copy(fontWeight = FontWeight.Medium),
+                            color = colors.textPrimary
                         )
                     }
                 }
             }
-            else -> {
-                Row(
+        } else if (windowInfo.isCompactWidth) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 16.dp)
+            ) {
+                itemsIndexed(filteredTasks, key = { _, it -> it.id }) { idx, task ->
+                    TaskFlatRow(
+                        task = task,
+                        isSelected = false,
+                        onToggle = { onIntent(TasksUiIntent.ToggleTask(task.id)) },
+                        onDelete = { onIntent(TasksUiIntent.DeleteTask(task.id)) }
+                    )
+                    if (idx < filteredTasks.lastIndex) {
+                        FintechHairline(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
+                }
+            }
+        } else {
+            Row(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        .weight(0.55f)
+                        .fillMaxHeight(),
+                    contentPadding = PaddingValues(bottom = 16.dp)
                 ) {
-                    LazyColumn(
-                        modifier = Modifier
-                            .weight(0.55f)
-                            .fillMaxHeight(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(filteredTasks, key = { it.id }) { task ->
-                            TaskCard(
-                                task = task,
-                                onToggle = { onIntent(TasksUiIntent.ToggleTask(task.id)) },
-                                onDelete = { onIntent(TasksUiIntent.DeleteTask(task.id)) },
-                                onClick = { onIntent(TasksUiIntent.SelectTask(task)) }
-                            )
+                    itemsIndexed(filteredTasks, key = { _, it -> it.id }) { idx, task ->
+                        TaskFlatRow(
+                            task = task,
+                            isSelected = state.selectedTask?.id == task.id,
+                            onToggle = { onIntent(TasksUiIntent.ToggleTask(task.id)) },
+                            onDelete = { onIntent(TasksUiIntent.DeleteTask(task.id)) },
+                            onClick = { onIntent(TasksUiIntent.SelectTask(task)) }
+                        )
+                        if (idx < filteredTasks.lastIndex) {
+                            FintechHairline(modifier = Modifier.padding(horizontal = 16.dp))
                         }
                     }
-
-                    // Right side: 选中任务的详情
-                    TaskDetailPanel(
-                        task = state.selectedTask,
-                        modifier = Modifier
-                            .weight(0.45f)
-                            .fillMaxHeight()
-                    )
                 }
+
+                VerticalDivider(thickness = 0.5.dp, color = colors.hairline)
+
+                TaskDetailPane(
+                    task = state.selectedTask,
+                    modifier = Modifier
+                        .weight(0.45f)
+                        .fillMaxHeight()
+                )
             }
         }
     }
 }
 
 @Composable
-fun TaskCard(
+private fun TaskStatusFilterTabs(
+    selected: TaskStatus?,
+    onSelect: (TaskStatus?) -> Unit
+) {
+    val colors = FintechTheme.colors
+    val items = remember { listOf<TaskStatus?>(null) + TaskStatus.entries }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(36.dp)
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        items.forEach { status ->
+            val active = selected == status
+            val interactionSource = remember { MutableInteractionSource() }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null
+                    ) { onSelect(status) }
+            ) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = status?.displayName ?: "全部",
+                    style = NumericStyle.copy(
+                        fontSize = 13.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                    ),
+                    color = if (active) colors.textPrimary else colors.textSecondary,
+                    maxLines = 1
+                )
+                Box(
+                    modifier = Modifier
+                        .width(16.dp)
+                        .height(2.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(if (active) colors.textPrimary else Color.Transparent)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskFlatRow(
     task: MonitorTask,
+    isSelected: Boolean,
     onToggle: () -> Unit,
     onDelete: () -> Unit,
     onClick: (() -> Unit)? = null
 ) {
-    Card(
+    val colors = FintechTheme.colors
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(10.dp)
+            .background(if (isSelected) colors.bgInteractive else Color.Transparent)
+            .then(if (onClick != null) Modifier.fintechRowClickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = task.stockName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = task.stockSymbol,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.outline
+                if (task.stockSymbol.isNotBlank()) {
+                    MarketBoardTag(symbol = task.stockSymbol)
+                }
+                Text(
+                    text = task.stockName,
+                    style = StockNameStyle,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = task.stockSymbol,
+                    style = CodeTextStyle,
+                    color = colors.textMuted
+                )
+            }
+            TaskStatusBadge(status = task.status)
+        }
+
+        Text(
+            text = task.title,
+            style = NumericStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+            color = colors.textPrimary
+        )
+
+        Text(
+            text = "“${task.naturalPrompt}”",
+            style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 17.sp),
+            color = colors.textSecondary
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(6.dp))
+                .background(colors.bgSurface)
+                .border(0.5.dp, colors.hairline, RoundedCornerShape(6.dp))
+                .padding(horizontal = 10.dp, vertical = 7.dp)
+        ) {
+            Text(
+                text = "规则引擎：${task.structuredRuleSummary}",
+                style = CodeTextStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
+                color = BrandPrimary
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "已触发 ${task.triggerCount} 次 · 检查 ${task.lastCheckedTime.ifBlank { "—" }}",
+                style = CodeTextStyle.copy(fontSize = 11.sp),
+                color = colors.textMuted
+            )
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onToggle, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = if (task.status == TaskStatus.RUNNING) AppIcons.Pause else AppIcons.PlayArrow,
+                        contentDescription = if (task.status == TaskStatus.RUNNING) "暂停" else "启动",
+                        tint = BrandPrimary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
-
-                TaskStatusBadge(status = task.status)
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = task.title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            // Natural language input
-            Text(
-                text = "描述：“${task.naturalPrompt}”",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.outline
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Structured Rule
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(6.dp))
-                    .padding(8.dp)
-            ) {
-                Text(
-                    text = "规则引擎条件: ${task.structuredRuleSummary}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "已触发 ${task.triggerCount} 次 · 最近检查: ${task.lastCheckedTime}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.outline
-                )
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onToggle) {
-                        Icon(
-                            imageVector = if (task.status == TaskStatus.RUNNING) AppIcons.Pause else AppIcons.PlayArrow,
-                            contentDescription = if (task.status == TaskStatus.RUNNING) "暂停" else "启动",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    IconButton(onClick = onDelete) {
-                        Icon(
-                            imageVector = AppIcons.Delete,
-                            contentDescription = "删除",
-                            tint = MaterialTheme.colorScheme.outline
-                        )
-                    }
+                IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = AppIcons.Delete,
+                        contentDescription = "删除",
+                        tint = colors.textMuted,
+                        modifier = Modifier.size(17.dp)
+                    )
                 }
             }
         }
@@ -368,37 +459,24 @@ fun TaskCard(
 
 @Composable
 fun TaskStatusBadge(status: TaskStatus) {
-    val color: Color
-    val bgColor: Color
-    when (status) {
-        TaskStatus.RUNNING -> {
-            color = StockGreenDown
-            bgColor = Color(0xFFE0F2F1)
-        }
-        TaskStatus.PAUSED -> {
-            color = MaterialTheme.colorScheme.outline
-            bgColor = MaterialTheme.colorScheme.surfaceVariant
-        }
-        TaskStatus.TRIGGERED -> {
-            color = WarningAmber
-            bgColor = Color(0xFFFFF8E1)
-        }
-        TaskStatus.ARCHIVED -> {
-            color = MaterialTheme.colorScheme.outline
-            bgColor = MaterialTheme.colorScheme.surfaceVariant
-        }
+    val colors = FintechTheme.colors
+    val (fg, bg) = when (status) {
+        TaskStatus.RUNNING -> colors.stockDown to colors.stockDownPillBg
+        TaskStatus.PAUSED -> colors.textSecondary to colors.stockFlatPillBg
+        TaskStatus.TRIGGERED -> WarningAmber to Color(0x22F5A623)
+        TaskStatus.ARCHIVED -> colors.textMuted to colors.stockFlatPillBg
     }
 
-    Surface(
-        color = bgColor,
-        shape = RoundedCornerShape(4.dp)
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(bg)
+            .padding(horizontal = 6.dp, vertical = 2.5.dp)
     ) {
         Text(
             text = status.displayName,
-            color = color,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            color = fg,
+            style = BadgeTextStyle.copy(fontSize = 10.sp)
         )
     }
 }
@@ -414,21 +492,30 @@ fun CreateTaskDialog(
     onParse: () -> Unit,
     onConfirm: () -> Unit
 ) {
+    val colors = FintechTheme.colors
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("新建 AI 盯盘监控") },
+        containerColor = colors.bgSurface,
+        title = {
+            Text(
+                text = "新建 AI 盯盘监控",
+                style = StockNameStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (draftSymbol.isNotBlank()) {
                     Text(
                         text = "监控标的：$draftSymbol",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline
+                        style = CodeTextStyle.copy(fontSize = 11.sp),
+                        color = BrandPrimary
                     )
                 }
                 Text(
-                    text = "用一句话描述关注目标，AI 会把它解析成可执行的确定性条件；确认前你可以看到解析结果。",
-                    style = MaterialTheme.typography.bodyMedium
+                    text = "用一句话描述关注目标，AI 将解析为确定性规则条件；确认启用前可预览解析结果。",
+                    style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                    color = colors.textSecondary
                 )
                 OutlinedTextField(
                     value = naturalPrompt,
@@ -437,28 +524,38 @@ fun CreateTaskDialog(
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 3
                 )
-                OutlinedButton(
-                    onClick = onParse,
-                    enabled = naturalPrompt.isNotBlank() && !isParsing
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(colors.bgInteractive)
+                        .border(0.5.dp, colors.hairline, RoundedCornerShape(6.dp))
+                        .clickable(enabled = naturalPrompt.isNotBlank() && !isParsing, onClick = onParse)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
-                    Text(if (isParsing) "解析中…" else "解析条件")
+                    Text(
+                        text = if (isParsing) "解析中…" else "解析规则条件",
+                        style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                        color = if (naturalPrompt.isNotBlank() && !isParsing) colors.textPrimary else colors.textMuted
+                    )
                 }
                 parsedRule?.let { rule ->
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(AiAccentContainer, RoundedCornerShape(6.dp))
-                            .padding(8.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(AiAccentContainer)
+                            .border(0.5.dp, AiAccent.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                            .padding(10.dp)
                     ) {
                         Text(
                             text = if (rule.isEmpty) {
-                                "未能从这句话中识别出可执行条件，请补充具体指标或阈值。"
+                                "未能识别出可执行条件，请补充具体指标或阈值。"
                             } else {
                                 "解析结果：${rule.summary}\n检查时机：${rule.checkTrigger.label}"
                             },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AiAccent,
-                            fontWeight = FontWeight.SemiBold
+                            style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
+                            color = AiAccent
                         )
                     }
                 }
@@ -467,93 +564,131 @@ fun CreateTaskDialog(
         confirmButton = {
             Button(
                 onClick = onConfirm,
-                enabled = parsedRule != null && !parsedRule.isEmpty && !isParsing
+                enabled = parsedRule != null && !parsedRule.isEmpty && !isParsing,
+                colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
+                shape = RoundedCornerShape(6.dp)
             ) {
                 Text("确认启用")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消")
+                Text("取消", color = colors.textSecondary)
             }
         }
     )
 }
 
 @Composable
-fun TaskDetailPanel(
+private fun TaskDetailPane(
     task: MonitorTask?,
     modifier: Modifier = Modifier
 ) {
-    Card(
-        modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(12.dp)
-    ) {
-        if (task == null) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
+    val colors = FintechTheme.colors
+    if (task == null) {
+        Box(
+            modifier = modifier.background(colors.bgCanvas),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "选择左侧任务查看规则详情",
+                style = CodeTextStyle,
+                color = colors.textMuted
+            )
+        }
+    } else {
+        Column(
+            modifier = modifier
+                .background(colors.bgCanvas)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "选择左侧任务查看详情",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.outline
+                    text = "${task.stockName} ${task.stockSymbol}",
+                    style = StockNameStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary
                 )
+                TaskStatusBadge(status = task.status)
             }
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "${task.stockName} ${task.stockSymbol}",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    TaskStatusBadge(status = task.status)
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(text = task.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-
-                DetailRow("自然语言描述", "“${task.naturalPrompt}”")
-                DetailRow("结构化条件", task.structuredRuleSummary, valueColor = MaterialTheme.colorScheme.primary)
-                DetailRow("检查时机", task.checkFrequency)
-                DetailRow("已触发", "${task.triggerCount} 次")
-                DetailRow("最近检查", task.lastCheckedTime.ifBlank { "—" })
-                DetailRow("最近触发", task.lastTriggeredTime ?: "—")
-            }
+            Text(
+                text = task.title,
+                style = NumericStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+                color = colors.textPrimary
+            )
+            FintechHairline()
+            TaskDetailLine("自然语言描述", "“${task.naturalPrompt}”")
+            TaskDetailLine("结构化条件", task.structuredRuleSummary, BrandPrimary)
+            TaskDetailLine("检查时机", task.checkFrequency)
+            TaskDetailLine("已触发", "${task.triggerCount} 次")
+            TaskDetailLine("最近检查", task.lastCheckedTime.ifBlank { "—" })
+            TaskDetailLine("最近触发", task.lastTriggeredTime ?: "—")
         }
     }
 }
 
 @Composable
-private fun DetailRow(
+private fun TaskDetailLine(
     label: String,
     value: String,
-    valueColor: Color = MaterialTheme.colorScheme.onSurface
+    valueColor: Color = FintechTheme.colors.textPrimary
 ) {
-    Column(modifier = Modifier.padding(bottom = 10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.outline
+            style = CodeTextStyle.copy(fontSize = 11.sp),
+            color = FintechTheme.colors.textMuted
         )
-        Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.bodyMedium,
+            style = NumericStyle.copy(fontSize = 13.sp, lineHeight = 19.sp),
             color = valueColor
+        )
+    }
+}
+
+@DevicePreviews
+@Composable
+private fun TasksScreenDevicePreview() {
+    StockMonitorPreview {
+        TasksContent(
+            state = PreviewFixtures.tasksState,
+            windowInfo = rememberAppWindowInfo(),
+            onIntent = {}
+        )
+    }
+}
+
+@ThemePreviews
+@Composable
+private fun TasksScreenThemePreview() {
+    StockMonitorAdaptiveThemePreview {
+        TasksContent(
+            state = PreviewFixtures.tasksState,
+            windowInfo = rememberAppWindowInfo(),
+            onIntent = {}
+        )
+    }
+}
+
+@ComponentThemePreviews
+@Composable
+private fun CreateTaskDialogPreview() {
+    StockMonitorAdaptiveThemePreview {
+        CreateTaskDialog(
+            naturalPrompt = "宁德时代站上215元且量比大于1.5时提醒我",
+            draftSymbol = "300750",
+            parsedRule = PreviewFixtures.sampleRule,
+            isParsing = false,
+            onPromptChange = {},
+            onDismiss = {},
+            onParse = {},
+            onConfirm = {}
         )
     }
 }

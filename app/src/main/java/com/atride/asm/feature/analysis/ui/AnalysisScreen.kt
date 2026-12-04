@@ -2,8 +2,10 @@ package com.atride.asm.feature.analysis.ui
 
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,23 +24,19 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,12 +45,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.atride.asm.core.adaptive.AppWindowInfo
 import com.atride.asm.core.adaptive.rememberAppWindowInfo
@@ -62,12 +63,23 @@ import com.atride.asm.feature.analysis.AnalysisViewModel
 import com.atride.asm.feature.analysis.model.AnalysisUiEffect
 import com.atride.asm.feature.analysis.model.AnalysisUiIntent
 import com.atride.asm.feature.analysis.model.AnalysisUiState
+import com.atride.asm.ui.ComponentThemePreviews
+import com.atride.asm.ui.DevicePreviews
+import com.atride.asm.ui.PreviewFixtures
+import com.atride.asm.ui.StockMonitorAdaptiveThemePreview
+import com.atride.asm.ui.StockMonitorPreview
+import com.atride.asm.ui.ThemePreviews
+import com.atride.asm.ui.component.FintechHairline
 import com.atride.asm.ui.theme.AiAccent
 import com.atride.asm.ui.theme.AiAccentContainer
 import com.atride.asm.ui.theme.AppIcons
+import com.atride.asm.ui.theme.BadgeTextStyle
 import com.atride.asm.ui.theme.BrandPrimary
-import com.atride.asm.ui.theme.StockGreenDown
-import com.atride.asm.ui.theme.StockRedUp
+import com.atride.asm.ui.theme.CodeTextStyle
+import com.atride.asm.ui.theme.FintechTheme
+import com.atride.asm.ui.theme.NumericStyle
+import com.atride.asm.ui.theme.ScreenTitleStyle
+import com.atride.asm.ui.theme.StockNameStyle
 import com.atride.asm.ui.theme.WarningAmber
 import org.koin.androidx.compose.koinViewModel
 
@@ -129,6 +141,7 @@ fun AnalysisContent(
     windowInfo: AppWindowInfo,
     onIntent: (AnalysisUiIntent) -> Unit
 ) {
+    val colors = FintechTheme.colors
     val listState = rememberLazyListState()
 
     LaunchedEffect(state.messages.size, state.isAnalyzing) {
@@ -141,136 +154,187 @@ fun AnalysisContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(colors.bgCanvas)
     ) {
-        // Top Header
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 2.dp,
-            modifier = Modifier.fillMaxWidth()
+        // 扁平极简顶栏
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.bgCanvas)
+                .statusBarsPadding()
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .height(48.dp)
+                    .padding(start = 16.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = AppIcons.AutoAwesome,
                     contentDescription = null,
                     tint = AiAccent,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(19.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(
-                            text = "AI 盯盘分析与追问",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            text = "AI 投研追问",
+                            style = ScreenTitleStyle.copy(fontSize = 18.sp),
+                            color = colors.textPrimary
                         )
                         if (state.activeSymbol != null) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Surface(
-                                color = AiAccentContainer,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.clickable { onIntent(AnalysisUiIntent.ClearActiveSymbol) }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(AiAccentContainer)
+                                    .clickable { onIntent(AnalysisUiIntent.ClearActiveSymbol) }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = state.activeSymbol,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = AiAccent,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Spacer(modifier = Modifier.width(2.dp))
-                                    Icon(
-                                        imageVector = AppIcons.Close,
-                                        contentDescription = "清除分析标的",
-                                        tint = AiAccent,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                }
+                                Text(
+                                    text = state.activeSymbol,
+                                    style = BadgeTextStyle.copy(fontSize = 10.sp),
+                                    color = AiAccent
+                                )
+                                Icon(
+                                    imageVector = AppIcons.Close,
+                                    contentDescription = "清除分析标的",
+                                    tint = AiAccent,
+                                    modifier = Modifier.size(11.dp)
+                                )
                             }
                         }
                     }
                     val statusSubtitle = if (state.aiConfig.isConfigured) {
-                        val thinkSuffix = if (state.aiConfig.enableThinking) " · 思考模式" else ""
-                        "${state.aiConfig.normalizedModel}$thinkSuffix · 结合东方财富实时量价"
+                        val thinkSuffix = if (state.aiConfig.enableThinking) " · 思考" else ""
+                        "${state.aiConfig.normalizedModel}$thinkSuffix · 实时量价上下文"
                     } else {
-                        "未配置 API Key · 当前为本地演示模式"
+                        "未配置 API Key · 本地演示模式"
                     }
                     Text(
                         text = statusSubtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (state.aiConfig.isConfigured) AiAccent else MaterialTheme.colorScheme.outline
+                        style = CodeTextStyle.copy(fontSize = 10.sp),
+                        color = if (state.aiConfig.isConfigured) colors.textMuted else WarningAmber,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = { onIntent(AnalysisUiIntent.OpenSettingsDialog) }) {
+                IconButton(
+                    onClick = { onIntent(AnalysisUiIntent.OpenSettingsDialog) },
+                    modifier = Modifier.size(38.dp)
+                ) {
                     Icon(
                         imageVector = AppIcons.Settings,
                         contentDescription = "配置 DeepSeek API",
-                        tint = if (state.aiConfig.isConfigured) BrandPrimary else WarningAmber
+                        tint = if (state.aiConfig.isConfigured) colors.textPrimary else WarningAmber,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
+            FintechHairline()
         }
 
-        // Unconfigured prompt banner
+        // 未配置 API Key 暗/亮兼容提示条
         if (!state.aiConfig.isConfigured) {
-            Surface(
-                color = Color(0xFFFFF8E1),
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0x22F5A623))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Info,
-                            contentDescription = null,
-                            tint = WarningAmber,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "尚未配置 DeepSeek API Key，当前使用本地模拟回复",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF795548)
-                        )
-                    }
+                    Icon(
+                        imageVector = AppIcons.Info,
+                        contentDescription = null,
+                        tint = WarningAmber,
+                        modifier = Modifier.size(14.dp)
+                    )
                     Text(
-                        text = "去配置",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = BrandPrimary,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clickable { onIntent(AnalysisUiIntent.OpenSettingsDialog) }
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                        text = "尚未配置 DeepSeek API Key，当前使用本地模拟回复",
+                        style = NumericStyle.copy(fontSize = 11.sp),
+                        color = WarningAmber
                     )
                 }
+                Text(
+                    text = "去配置",
+                    style = BadgeTextStyle.copy(fontSize = 11.sp),
+                    color = BrandPrimary,
+                    modifier = Modifier
+                        .clickable { onIntent(AnalysisUiIntent.OpenSettingsDialog) }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
             }
+            FintechHairline()
         }
 
-        when {
-            windowInfo.isCompactWidth -> {
-                // Phone: Chat stream with quick questions above input
-                Column(modifier = Modifier.weight(1f)) {
+        if (windowInfo.isCompactWidth) {
+            Column(modifier = Modifier.weight(1f)) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 16.dp),
+                    contentPadding = PaddingValues(vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(state.messages, key = { it.id }) { msg ->
+                        MessageBubble(
+                            message = msg,
+                            onCreateTask = { symbol, fact ->
+                                onIntent(AnalysisUiIntent.CreateTaskFromFact(symbol, fact))
+                            }
+                        )
+                    }
+                    if (state.isAnalyzing) {
+                        item(key = "analyzing_indicator") {
+                            AnalyzingBubble(
+                                modelName = if (state.aiConfig.isConfigured) {
+                                    state.aiConfig.normalizedModel
+                                } else {
+                                    "本地引擎"
+                                }
+                            )
+                        }
+                    }
+                }
+
+                QuickQuestionsRow(
+                    questions = state.quickQuestions,
+                    enabled = !state.isAnalyzing,
+                    onQuestionClick = { onIntent(AnalysisUiIntent.ClickQuickQuestion(it)) }
+                )
+
+                ChatInputField(
+                    input = state.inputQuery,
+                    isAnalyzing = state.isAnalyzing,
+                    onInputChange = { onIntent(AnalysisUiIntent.UpdateInput(it)) },
+                    onSend = { onIntent(AnalysisUiIntent.SubmitQuery(state.inputQuery)) }
+                )
+            }
+        } else {
+            Row(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(0.6f)
+                        .fillMaxHeight()
+                ) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier
                             .weight(1f)
+                            .fillMaxWidth()
                             .padding(horizontal = 16.dp),
                         contentPadding = PaddingValues(vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -309,85 +373,26 @@ fun AnalysisContent(
                         onSend = { onIntent(AnalysisUiIntent.SubmitQuery(state.inputQuery)) }
                     )
                 }
-            }
-            else -> {
-                // Tablet / Large screen: Two panes
-                Row(
+
+                VerticalDivider(thickness = 0.5.dp, color = colors.hairline)
+
+                Column(
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(0.4f)
+                        .fillMaxHeight()
                         .padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Left: Chat Conversation
-                    Column(
-                        modifier = Modifier
-                            .weight(0.6f)
-                            .fillMaxHeight()
-                    ) {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            items(state.messages, key = { it.id }) { msg ->
-                                MessageBubble(
-                                    message = msg,
-                                    onCreateTask = { symbol, fact ->
-                                        onIntent(AnalysisUiIntent.CreateTaskFromFact(symbol, fact))
-                                    }
-                                )
-                            }
-                            if (state.isAnalyzing) {
-                                item(key = "analyzing_indicator") {
-                                    AnalyzingBubble(
-                                        modelName = if (state.aiConfig.isConfigured) {
-                                            state.aiConfig.normalizedModel
-                                        } else {
-                                            "本地引擎"
-                                        }
-                                    )
-                                }
-                            }
-                        }
-
-                        QuickQuestionsRow(
-                            questions = state.quickQuestions,
-                            enabled = !state.isAnalyzing,
-                            onQuestionClick = { onIntent(AnalysisUiIntent.ClickQuickQuestion(it)) }
-                        )
-
-                        ChatInputField(
-                            input = state.inputQuery,
-                            isAnalyzing = state.isAnalyzing,
-                            onInputChange = { onIntent(AnalysisUiIntent.UpdateInput(it)) },
-                            onSend = { onIntent(AnalysisUiIntent.SubmitQuery(state.inputQuery)) }
-                        )
-                    }
-
-                    // Right: Structured Evidence Dossier
-                    Card(
-                        modifier = Modifier
-                            .weight(0.4f)
-                            .fillMaxHeight(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                text = "结构化分析说明规范",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = "1. 客观事实与模型推论分离：提问前自动拉取东方财富实时报价与近 20 日 K 线，避免大模型凭空编造行情。\n\n2. 时间严谨：明确标注行情基准时间、调用模型与生成时间。\n\n3. 合规与不确定性标注：不输出买卖指令，强制附带数据局限性与风险提示。",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+                    Text(
+                        text = "结构化投研说明规范",
+                        style = StockNameStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = "1. 客观事实与模型推论分离：提问前自动拉取东方财富实时报价与近 20 日 K 线，避免凭空编造行情。\n\n2. 时间严谨：明确标注行情基准时间、调用模型与生成时间。\n\n3. 合规边界：不输出真实交易指令，附带数据局限性与风险提示。",
+                        style = NumericStyle.copy(fontSize = 13.sp, lineHeight = 20.sp),
+                        color = colors.textSecondary
+                    )
                 }
             }
         }
@@ -396,27 +401,28 @@ fun AnalysisContent(
 
 @Composable
 private fun AnalyzingBubble(modelName: String) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp),
-        modifier = Modifier.padding(end = 48.dp)
+    val colors = FintechTheme.colors
+    Row(
+        modifier = Modifier
+            .padding(end = 48.dp)
+            .clip(RoundedCornerShape(4.dp, 12.dp, 12.dp, 12.dp))
+            .background(colors.bgSurface)
+            .border(0.5.dp, AiAccent.copy(alpha = 0.4f), RoundedCornerShape(4.dp, 12.dp, 12.dp, 12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(16.dp),
-                strokeWidth = 2.dp,
-                color = AiAccent
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = "正在拉取最新盘口并由 $modelName 分析中...",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(AiAccent)
+        )
+        Text(
+            text = "正在拉取最新盘口并由 $modelName 分析中...",
+            style = NumericStyle.copy(fontSize = 12.sp),
+            color = colors.textSecondary
+        )
     }
 }
 
@@ -425,118 +431,110 @@ fun MessageBubble(
     message: AnalysisMessage,
     onCreateTask: (stockSymbol: String, fact: String) -> Unit
 ) {
+    val colors = FintechTheme.colors
     if (message.isFromUser) {
-        // User message
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.End
         ) {
-            Surface(
-                color = BrandPrimary,
-                shape = RoundedCornerShape(16.dp, 4.dp, 16.dp, 16.dp),
-                modifier = Modifier.padding(start = 48.dp)
+            Box(
+                modifier = Modifier
+                    .padding(start = 48.dp)
+                    .clip(RoundedCornerShape(12.dp, 4.dp, 12.dp, 12.dp))
+                    .background(BrandPrimary)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 Text(
                     text = message.content,
                     color = Color.White,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(12.dp)
+                    style = NumericStyle.copy(fontSize = 14.sp, lineHeight = 20.sp)
                 )
             }
         }
     } else {
-        // AI message
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(end = 24.dp)
+                .padding(end = 16.dp)
+                .clip(RoundedCornerShape(4.dp, 12.dp, 12.dp, 12.dp))
+                .background(colors.bgSurface)
+                .border(0.5.dp, colors.hairline, RoundedCornerShape(4.dp, 12.dp, 12.dp, 12.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp)
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text(
-                        text = message.content,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+            Text(
+                text = message.content,
+                style = NumericStyle.copy(fontSize = 14.sp, lineHeight = 21.sp),
+                color = colors.textPrimary
+            )
 
-                    // Structured Facts
-                    if (message.structuredFacts.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            text = "关键数据依据：",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = AiAccent
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        message.structuredFacts.forEach { fact ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 2.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+            if (message.structuredFacts.isNotEmpty()) {
+                FintechHairline()
+                Text(
+                    text = "关键数据依据",
+                    style = BadgeTextStyle.copy(fontSize = 11.sp),
+                    color = AiAccent
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    message.structuredFacts.forEach { fact ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "• $fact",
+                                style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                                color = colors.textSecondary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (message.stockSymbol != null) {
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "• $fact",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f)
+                                    text = "+监控",
+                                    style = BadgeTextStyle.copy(fontSize = 11.sp),
+                                    color = BrandPrimary,
+                                    modifier = Modifier.clickable {
+                                        onCreateTask(message.stockSymbol, fact)
+                                    }
                                 )
-                                if (message.stockSymbol != null) {
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "+监控",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = BrandPrimary,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.clickable {
-                                            onCreateTask(message.stockSymbol, fact)
-                                        }
-                                    )
-                                }
                             }
                         }
                     }
-
-                    // Uncertainty note
-                    message.uncertaintyNote?.let { note ->
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(
-                            verticalAlignment = Alignment.Top,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(Color(0xFFFFF8E1), RoundedCornerShape(6.dp))
-                                .padding(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.Info,
-                                contentDescription = null,
-                                tint = WarningAmber,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = note,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF8D6E63)
-                            )
-                        }
-                    }
-
-                    // Evidence time
-                    if (message.evidenceSourceTime.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = message.evidenceSourceTime,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                    }
                 }
+            }
+
+            message.uncertaintyNote?.let { note ->
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0x22F5A623))
+                        .border(0.5.dp, WarningAmber.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+                        .padding(8.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Info,
+                        contentDescription = null,
+                        tint = WarningAmber,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = note,
+                        style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
+                        color = WarningAmber
+                    )
+                }
+            }
+
+            if (message.evidenceSourceTime.isNotBlank()) {
+                Text(
+                    text = message.evidenceSourceTime,
+                    style = CodeTextStyle.copy(fontSize = 10.sp),
+                    color = colors.textMuted
+                )
             }
         }
     }
@@ -548,19 +546,30 @@ fun QuickQuestionsRow(
     enabled: Boolean = true,
     onQuestionClick: (String) -> Unit
 ) {
+    val colors = FintechTheme.colors
     LazyRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 7.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         items(questions) { q ->
-            FilterChip(
-                selected = false,
-                enabled = enabled,
-                onClick = { onQuestionClick(q) },
-                label = { Text(q, maxLines = 1) }
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .height(29.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(colors.bgSurface)
+                    .border(0.5.dp, colors.hairline, RoundedCornerShape(6.dp))
+                    .clickable(enabled = enabled) { onQuestionClick(q) }
+                    .padding(horizontal = 10.dp)
+            ) {
+                Text(
+                    text = q,
+                    style = NumericStyle.copy(fontSize = 12.sp),
+                    color = if (enabled) colors.textSecondary else colors.textMuted,
+                    maxLines = 1
+                )
+            }
         }
     }
 }
@@ -572,35 +581,49 @@ fun ChatInputField(
     onInputChange: (String) -> Unit,
     onSend: () -> Unit
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 4.dp,
+    val colors = FintechTheme.colors
+    Column(
         modifier = Modifier
             .fillMaxWidth()
+            .background(colors.bgCanvas)
             .imePadding()
     ) {
+        FintechHairline()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedTextField(
                 value = input,
                 onValueChange = onInputChange,
-                placeholder = { Text("追问个股量价异动或输入代码（如 600519）...") },
+                placeholder = {
+                    Text(
+                        text = "追问个股量价异动或输入代码（如 600519）...",
+                        style = NumericStyle.copy(fontSize = 13.sp),
+                        color = colors.textMuted
+                    )
+                },
                 modifier = Modifier.weight(1f),
                 maxLines = 3
             )
             Spacer(modifier = Modifier.width(8.dp))
-            IconButton(
-                onClick = onSend,
-                enabled = input.isNotBlank() && !isAnalyzing
+            val canSend = input.isNotBlank() && !isAnalyzing
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (canSend) BrandPrimary else colors.bgSurface)
+                    .border(0.5.dp, if (canSend) BrandPrimary else colors.hairline, RoundedCornerShape(8.dp))
+                    .clickable(enabled = canSend, onClick = onSend)
             ) {
                 Icon(
                     imageVector = AppIcons.Send,
                     contentDescription = "发送",
-                    tint = if (input.isNotBlank() && !isAnalyzing) BrandPrimary else MaterialTheme.colorScheme.outline
+                    tint = if (canSend) Color.White else colors.textMuted,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -617,6 +640,7 @@ private fun DeepSeekSettingsDialog(
     onTest: (apiKey: String, baseUrl: String, model: String, enableThinking: Boolean) -> Unit,
     onSave: (apiKey: String, baseUrl: String, model: String, enableThinking: Boolean, agentServerUrl: String) -> Unit
 ) {
+    val colors = FintechTheme.colors
     var apiKey by remember(config) { mutableStateOf(if (config.isFromLocalProperties) "" else config.apiKey) }
     var baseUrl by remember(config) { mutableStateOf(config.normalizedBaseUrl) }
     var modelName by remember(config) { mutableStateOf(config.normalizedModel) }
@@ -626,11 +650,12 @@ private fun DeepSeekSettingsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = colors.bgSurface,
         title = {
             Text(
                 text = "DeepSeek / AI 模型配置",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+                style = StockNameStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary
             )
         },
         text = {
@@ -639,9 +664,9 @@ private fun DeepSeekSettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "配置仅保存在本机 Room 数据库中，兼容 DeepSeek 官方 API（deepseek-flash / deepseek-v4-pro）及 OpenAI 协议中转接口。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "配置仅保存在本机 Room 数据库中，兼容 DeepSeek 官方 API 及 OpenAI 协议中转接口。",
+                    style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                    color = colors.textSecondary
                 )
 
                 OutlinedTextField(
@@ -651,40 +676,47 @@ private fun DeepSeekSettingsDialog(
                     placeholder = {
                         Text(
                             if (config.isFromLocalProperties) {
-                                "已加载 local.properties 默认 Key（可在此覆盖）"
+                                "已加载 local.properties 默认 Key（可覆盖）"
                             } else {
                                 "sk-xxxxxxxxxxxxxxxx"
                             }
                         )
                     },
                     singleLine = true,
-                    visualTransformation = if (showKey) {
-                        VisualTransformation.None
-                    } else {
-                        PasswordVisualTransformation()
-                    },
+                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         TextButton(onClick = { showKey = !showKey }) {
-                            Text(if (showKey) "隐藏" else "显示", style = MaterialTheme.typography.labelSmall)
+                            Text(if (showKey) "隐藏" else "显示", style = CodeTextStyle.copy(fontSize = 11.sp))
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 Text(
-                    text = "常用预设模型（可点选或在下方自定义）",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold
+                    text = "常用预设模型",
+                    style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AiProviderConfig.PRESET_MODELS.forEach { preset ->
-                        FilterChip(
-                            selected = modelName.trim() == preset,
-                            onClick = { modelName = preset },
-                            label = {
-                                Text(preset, maxLines = 1)
-                            }
-                        )
+                        val active = modelName.trim() == preset
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (active) colors.bgInteractive else colors.bgCanvas)
+                                .border(0.5.dp, if (active) BrandPrimary else colors.hairline, RoundedCornerShape(6.dp))
+                                .clickable { modelName = preset }
+                                .padding(horizontal = 10.dp)
+                        ) {
+                            Text(
+                                text = preset,
+                                style = CodeTextStyle.copy(fontSize = 11.sp),
+                                color = if (active) BrandPrimary else colors.textSecondary,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
 
@@ -705,20 +737,17 @@ private fun DeepSeekSettingsDialog(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "盘面分析开启深度思考",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
+                            style = NumericStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                            color = colors.textPrimary
                         )
                         Text(
-                            text = "通过 thinking 参数控制；规则解析固定关闭以保持低延迟",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline
+                            text = "规则解析固定关闭以保持低延迟",
+                            style = CodeTextStyle.copy(fontSize = 11.sp),
+                            color = colors.textMuted
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
-                    Switch(
-                        checked = enableThinking,
-                        onCheckedChange = { enableThinking = it }
-                    )
+                    Switch(checked = enableThinking, onCheckedChange = { enableThinking = it })
                 }
 
                 OutlinedTextField(
@@ -737,8 +766,8 @@ private fun DeepSeekSettingsDialog(
                     placeholder = { Text(AiProviderConfig.DEFAULT_AGENT_SERVER_URL) },
                     supportingText = {
                         Text(
-                            "真机 USB 调试可执行 adb reverse tcp:8080 tcp:8080 后用 http://127.0.0.1:8080，或填电脑局域网 IP",
-                            style = MaterialTheme.typography.labelSmall
+                            "本机 Termux 直接填 http://127.0.0.1:8080，或填局域网 IP",
+                            style = CodeTextStyle.copy(fontSize = 10.sp)
                         )
                     },
                     singleLine = true,
@@ -747,37 +776,30 @@ private fun DeepSeekSettingsDialog(
 
                 if (testMessage != null) {
                     val textColor = when (testSuccess) {
-                        true -> StockGreenDown
-                        false -> StockRedUp
-                        null -> MaterialTheme.colorScheme.onSurfaceVariant
+                        true -> colors.stockDown
+                        false -> colors.stockUp
+                        null -> colors.textSecondary
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (isTesting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                        }
-                        Text(
-                            text = testMessage,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = textColor
-                        )
-                    }
+                    Text(
+                        text = if (isTesting) "测试中 · $testMessage" else testMessage,
+                        style = CodeTextStyle.copy(fontSize = 11.sp),
+                        color = textColor
+                    )
                 }
             }
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
+                TextButton(
                     enabled = !isTesting && (apiKey.isNotBlank() || config.isConfigured),
                     onClick = { onTest(apiKey, baseUrl, modelName, enableThinking) }
                 ) {
-                    Text("测试连接")
+                    Text("测试连接", color = BrandPrimary)
                 }
                 Button(
                     enabled = !isTesting,
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
+                    shape = RoundedCornerShape(6.dp),
                     onClick = { onSave(apiKey, baseUrl, modelName, enableThinking, agentServerUrl) }
                 ) {
                     Text("保存")
@@ -786,8 +808,48 @@ private fun DeepSeekSettingsDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消")
+                Text("取消", color = colors.textSecondary)
             }
         }
     )
+}
+
+@DevicePreviews
+@Composable
+private fun AnalysisScreenDevicePreview() {
+    StockMonitorPreview {
+        AnalysisContent(
+            state = PreviewFixtures.analysisState,
+            windowInfo = rememberAppWindowInfo(),
+            onIntent = {}
+        )
+    }
+}
+
+@ThemePreviews
+@Composable
+private fun AnalysisScreenThemePreview() {
+    StockMonitorAdaptiveThemePreview {
+        AnalysisContent(
+            state = PreviewFixtures.analysisState,
+            windowInfo = rememberAppWindowInfo(),
+            onIntent = {}
+        )
+    }
+}
+
+@ComponentThemePreviews
+@Composable
+private fun DeepSeekSettingsDialogPreview() {
+    StockMonitorAdaptiveThemePreview {
+        DeepSeekSettingsDialog(
+            config = PreviewFixtures.analysisState.aiConfig,
+            isTesting = false,
+            testMessage = "DeepSeek 连接正常 · deepseek-flash (210ms)",
+            testSuccess = true,
+            onDismiss = {},
+            onTest = { _, _, _, _ -> },
+            onSave = { _, _, _, _, _ -> }
+        )
+    }
 }

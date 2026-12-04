@@ -1,6 +1,11 @@
 package com.atride.asm.ui.chart
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -13,15 +18,16 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import com.atride.asm.ui.ComponentThemePreviews
+import com.atride.asm.ui.PreviewFixtures
+import com.atride.asm.ui.StockMonitorAdaptiveThemePreview
+import com.atride.asm.ui.theme.FintechTheme
 
 /**
- * 迷你走势折线图（用于自选股列表右侧与宽屏速览卡片）。
- *
- * 绘制原理：
- * 1. 遍历价格序列求出最大值 maxP、最小值 minP（若提供有效昨收价 preClose，一并纳入极值范围）。
- * 2. 横坐标 x 按点索引等距分布：x(i) = i / (size - 1) * 画布宽。
- * 3. 纵坐标 y 利用倒置比例公式：y(p) = (maxP - p) / (maxP - minP) * 画布高（留少量上下边距防止贴边裁切）。
- * 4. 连成折线 Path，并复制一份闭合到底部做纵向透明渐变填充。
+ * DESIGN.md 迷你分时走势折线图（64.dp × 28.dp 黄金比例）：
+ * - 1.4.dp 折线描边（StockUp / StockDown）
+ * - 纵向微渐变填充（16% -> 0%）
+ * - 0.5.dp 极细昨收价参考虚线
  */
 @Composable
 fun SparklineChart(
@@ -52,15 +58,15 @@ fun SparklineChart(
         fun priceToY(value: Float): Float =
             padY + ((maxVal - value) / range) * drawHeight
 
-        // 若有昨收价，先画一条极细基准虚线
+        // 0.5.dp 极细昨收基准虚线
         if (!preClose.isNaN() && preClose > 0f) {
             val baseY = priceToY(preClose)
             drawLine(
-                color = lineColor.copy(alpha = 0.35f),
+                color = lineColor.copy(alpha = 0.32f),
                 start = Offset(0f, baseY),
                 end = Offset(size.width, baseY),
-                strokeWidth = 0.8.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                strokeWidth = 0.5.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 5f), 0f)
             )
         }
 
@@ -84,7 +90,7 @@ fun SparklineChart(
         drawPath(
             path = fillPath,
             brush = Brush.verticalGradient(
-                colors = listOf(lineColor.copy(alpha = 0.22f), lineColor.copy(alpha = 0.0f)),
+                colors = listOf(lineColor.copy(alpha = 0.16f), lineColor.copy(alpha = 0.0f)),
                 startY = 0f,
                 endY = size.height
             )
@@ -93,10 +99,41 @@ fun SparklineChart(
             path = linePath,
             color = lineColor,
             style = Stroke(
-                width = 1.6.dp.toPx(),
+                width = 1.4.dp.toPx(),
                 cap = StrokeCap.Round,
                 join = StrokeJoin.Round
             )
         )
+    }
+}
+
+@ComponentThemePreviews
+@Composable
+private fun SparklineChartPreview() {
+    StockMonitorAdaptiveThemePreview {
+        val colors = FintechTheme.colors
+        Row(
+            modifier = Modifier.padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            SparklineChart(
+                points = PreviewFixtures.upSparkline,
+                lineColor = colors.stockUp,
+                preClose = 208.4f,
+                modifier = Modifier.width(64.dp).height(28.dp)
+            )
+            SparklineChart(
+                points = PreviewFixtures.downSparkline,
+                lineColor = colors.stockDown,
+                preClose = 1475.0f,
+                modifier = Modifier.width(64.dp).height(28.dp)
+            )
+            SparklineChart(
+                points = PreviewFixtures.flatSparkline,
+                lineColor = colors.stockFlat,
+                preClose = 289.4f,
+                modifier = Modifier.width(64.dp).height(28.dp)
+            )
+        }
     }
 }

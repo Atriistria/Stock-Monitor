@@ -6,14 +6,28 @@ import com.atride.asm.core.model.MarketRankType
 import com.atride.asm.core.model.MarketType
 import com.atride.asm.core.model.Stock
 import com.atride.asm.core.model.StockSearchCandidate
+import com.atride.asm.core.model.TrendPoint
 import com.atride.asm.core.model.TrendSeries
 import com.atride.asm.core.model.withMovingAverages
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.request.parameter
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import java.time.LocalDate
+import java.time.temporal.WeekFields
+import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
 
 interface StockApiService {
@@ -65,7 +79,6 @@ class StockApiServiceImpl(
             val indices = diff.map { it.toMarketIndex() }
             val latestTime = diff.maxOfOrNull { it.f124.asLongOrZero() }?.let(::formatEpochSeconds).orEmpty()
 
-            // 上证(000001) + 深证(399001) 代表沪深两市总成交额与涨跌家数（创业板包含在深证成指中不重复累加）
             val mainBoards = if (marketType == MarketType.A_SHARE) {
                 diff.filter { it.f12 == "000001" || it.f12 == "399001" }
             } else {
@@ -83,9 +96,9 @@ class StockApiServiceImpl(
             val turnoverText = when {
                 totalTurnoverYuan <= 0.0 -> "—"
                 totalTurnoverYuan >= 1_000_000_000_000.0 ->
-                    String.format("%.2f万亿", totalTurnoverYuan / 1_000_000_000_000.0)
+                    String.format(Locale.US, "%.2f万亿", totalTurnoverYuan / 1_000_000_000_000.0)
                 else ->
-                    String.format("%.0f亿", totalTurnoverYuan / 100_000_000.0)
+                    String.format(Locale.US, "%.0f亿", totalTurnoverYuan / 100_000_000.0)
             }
 
             MarketOverview(
@@ -159,29 +172,68 @@ class StockApiServiceImpl(
         }
     }
 
+    /**
+     * 分时 / 5日走势双数据源高可用拉取：
+     * 1. 优先腾讯财经分时（minute/query）与 5日分时（day/query），免受东财 push2his TLS 断流影响；
+     * 2. 腾讯源未覆盖（如部分海外标的）时自动回退东方财富 trends2 接口。
+     */
     override suspend fun getIntradayTrends(symbol: String, ndays: Int, secIdHint: String): ApiResult<TrendSeries> {
         return runSafe {
+            val errors = mutableListOf<String>()
+
+            // 主源：腾讯财经单日分时 / 5日分时
+            try {
+                val tencentTrend = if (ndays >= 5) {
+                    fetchTencentFiveDayTrends(symbol, secIdHint)
+                } else {
+                    fetchTencentMinuteTrends(symbol, secIdHint)
+                }
+                if (tencentTrend != null && tencentTrend.points.isNotEmpty()) {
+                    return@runSafe tencentTrend
+                }
+                errors += "腾讯分时为空"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                errors += "腾讯:${e.message ?: e::class.simpleName}"
+            }
+
+            // 备用源：东方财富 push2his trends2
             for (candidateSecId in SecIdResolver.candidateSecIds(symbol, secIdHint)) {
-                val response: EastmoneyTrendsResponse = httpClient.get(URL_TRENDS) {
-                    parameter("fields1", "f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13")
-                    parameter("fields2", "f51,f52,f53,f54,f55,f56,f57,f58")
-                    parameter("ndays", ndays)
-                    parameter("iscr", 0)
-                    parameter("secid", candidateSecId)
-                }.body()
-                val data = response.data
-                if (data != null && data.trends.isNotEmpty()) {
-                    SecIdResolver.cache(symbol, candidateSecId)
-                    val points = data.trends.mapNotNull(::parseTrendCsv)
-                    val preClose = data.preClose.asDoubleOrNaN()
-                        .let { if (it.isNaN()) points.firstOrNull()?.price ?: 0.0 else it }
-                    return@runSafe TrendSeries(preClose = preClose, points = points)
+                try {
+                    val response: EastmoneyTrendsResponse = httpClient.get(URL_TRENDS) {
+                        header(HttpHeaders.Connection, "close")
+                        parameter("fields1", "f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13")
+                        parameter("fields2", "f51,f52,f53,f54,f55,f56,f57,f58")
+                        parameter("ndays", ndays)
+                        parameter("iscr", 0)
+                        parameter("secid", candidateSecId)
+                    }.body()
+                    val data = response.data
+                    if (data != null && data.trends.isNotEmpty()) {
+                        SecIdResolver.cache(symbol, candidateSecId)
+                        val points = data.trends.mapNotNull(::parseTrendCsv)
+                        val preClose = data.preClose.asDoubleOrNaN()
+                            .let { if (it.isNaN()) points.firstOrNull()?.price ?: 0.0 else it }
+                        return@runSafe TrendSeries(preClose = preClose, points = points)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    errors += "东财:${e.message ?: e::class.simpleName}"
                 }
             }
-            error("暂无 $symbol 分时数据")
+
+            error("暂无 $symbol 分时数据（${errors.distinct().joinToString(" | ")}）")
         }
     }
 
+    /**
+     * K 线三数据源高可用拉取：
+     * 1. 主源：腾讯财经历史 K 线（fqkline/get，清除多余 Referer + 断流短连接重试）；
+     * 2. 二源：新浪财经历史 K 线（独立 CDN，日K直出 + 周K/月K精准聚合，彻底告别东财断流）；
+     * 3. 备源：东方财富 push2his 接口（短连接兜底）。
+     */
     override suspend fun getKlines(
         symbol: String,
         klt: Int,
@@ -190,23 +242,67 @@ class StockApiServiceImpl(
         fqt: Int
     ): ApiResult<List<CandleBar>> {
         return runSafe {
+            val errors = mutableListOf<String>()
+
+            // 1. 主源：腾讯财经 K 线（带独立重试与短连接降级）
+            try {
+                val tencentBars = fetchTencentKlines(
+                    symbol = symbol,
+                    klt = klt,
+                    limit = limit,
+                    secIdHint = secIdHint,
+                    fqt = fqt
+                )
+                if (tencentBars.isNotEmpty()) return@runSafe tencentBars
+                errors += "腾讯返回空"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                errors += "腾讯:${e.message ?: e::class.simpleName}"
+            }
+
+            // 2. 二源：新浪财经 K 线（完全独立线路，A 股日/周/月全支持）
+            try {
+                val sinaBars = fetchSinaKlines(
+                    symbol = symbol,
+                    klt = klt,
+                    limit = limit,
+                    secIdHint = secIdHint
+                )
+                if (sinaBars.isNotEmpty()) return@runSafe sinaBars
+                errors += "新浪返回空"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                errors += "新浪:${e.message ?: e::class.simpleName}"
+            }
+
+            // 3. 备用源：东方财富 push2his（显式短连接）
             for (candidateSecId in SecIdResolver.candidateSecIds(symbol, secIdHint)) {
-                val response: EastmoneyKlineResponse = httpClient.get(URL_KLINE) {
-                    parameter("fields1", "f1,f2,f3,f4,f5,f6")
-                    parameter("fields2", "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61")
-                    parameter("klt", klt)
-                    parameter("fqt", fqt)
-                    parameter("end", "20500101")
-                    parameter("lmt", limit)
-                    parameter("secid", candidateSecId)
-                }.body()
-                val rawLines = response.data?.klines.orEmpty()
-                if (rawLines.isNotEmpty()) {
-                    SecIdResolver.cache(symbol, candidateSecId)
-                    return@runSafe rawLines.mapNotNull(::parseKlineCsv).withMovingAverages()
+                try {
+                    val response: EastmoneyKlineResponse = httpClient.get(URL_KLINE) {
+                        header(HttpHeaders.Connection, "close")
+                        parameter("fields1", "f1,f2,f3,f4,f5,f6")
+                        parameter("fields2", "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61")
+                        parameter("klt", klt)
+                        parameter("fqt", fqt)
+                        parameter("end", "20500101")
+                        parameter("lmt", limit)
+                        parameter("secid", candidateSecId)
+                    }.body()
+                    val rawLines = response.data?.klines.orEmpty()
+                    if (rawLines.isNotEmpty()) {
+                        SecIdResolver.cache(symbol, candidateSecId)
+                        return@runSafe rawLines.mapNotNull(::parseKlineCsv).withMovingAverages()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    errors += "东财:${e.message ?: e::class.simpleName}"
                 }
             }
-            error("暂无 $symbol K线数据")
+
+            error("K线三源均加载失败（${errors.distinct().joinToString(" | ")}）")
         }
     }
 
@@ -215,18 +311,56 @@ class StockApiServiceImpl(
         limit: Int
     ): ApiResult<List<CandleBar>> {
         return runSafe {
-            val response: EastmoneyKlineResponse = httpClient.get(URL_KLINE) {
-                parameter("fields1", "f1,f2,f3,f4,f5,f6")
-                parameter("fields2", "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61")
-                parameter("klt", 101)
-                parameter("fqt", 0)
-                parameter("end", "20500101")
-                parameter("lmt", limit)
-                parameter("secid", secId)
-            }.body()
-            val rawLines = response.data?.klines.orEmpty()
-            if (rawLines.isEmpty()) error("暂无基准指数 $secId 日线数据")
-            rawLines.mapNotNull(::parseKlineCsv).withMovingAverages()
+            var lastError: Exception? = null
+
+            // 优先腾讯财经指数 K 线（如 1.000300 -> sh000300）
+            val tencentIndexCode = secIdToTencentCode(secId)
+            if (tencentIndexCode != null) {
+                try {
+                    val raw = httpClient.get(URL_TENCENT_INDEX_KLINE) {
+                        headers.remove(HttpHeaders.Referrer)
+                        header(HttpHeaders.Referrer, "https://gu.qq.com/")
+                        header(HttpHeaders.Connection, "close")
+                        parameter("param", "$tencentIndexCode,day,,,$limit")
+                    }.bodyAsText()
+                    val bars = parseTencentKlinePayload(
+                        rawJson = raw,
+                        tencentCode = tencentIndexCode,
+                        periodKey = "day",
+                        fqPrefix = ""
+                    )
+                    if (bars.isNotEmpty()) return@runSafe bars
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                }
+            }
+
+            // 备用源：东方财富 push2his
+            try {
+                val response: EastmoneyKlineResponse = httpClient.get(URL_KLINE) {
+                    header(HttpHeaders.Connection, "close")
+                    parameter("fields1", "f1,f2,f3,f4,f5,f6")
+                    parameter("fields2", "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61")
+                    parameter("klt", 101)
+                    parameter("fqt", 0)
+                    parameter("end", "20500101")
+                    parameter("lmt", limit)
+                    parameter("secid", secId)
+                }.body()
+                val rawLines = response.data?.klines.orEmpty()
+                if (rawLines.isNotEmpty()) {
+                    return@runSafe rawLines.mapNotNull(::parseKlineCsv).withMovingAverages()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+            }
+
+            if (lastError != null) throw lastError
+            error("暂无基准指数 $secId 日线数据")
         }
     }
 
@@ -244,6 +378,136 @@ class StockApiServiceImpl(
                 .mapNotNull { it.toSearchCandidateOrNull() }
                 .distinctBy { it.secId }
         }
+    }
+
+    private suspend fun fetchTencentKlines(
+        symbol: String,
+        klt: Int,
+        limit: Int,
+        secIdHint: String,
+        fqt: Int
+    ): List<CandleBar> {
+        val periodKey = when (klt) {
+            102 -> "week"
+            103 -> "month"
+            else -> "day"
+        }
+        val fqPrefix = when (fqt) {
+            1 -> "qfq"
+            2 -> "hfq"
+            else -> ""
+        }
+        val candidates = candidateTencentCodes(symbol, secIdHint)
+        var lastError: Exception? = null
+        for (code in candidates) {
+            val param = "$code,$periodKey,,,$limit,$fqPrefix"
+            repeat(2) { attempt ->
+                try {
+                    val raw = httpClient.get(URL_TENCENT_FQKLINE) {
+                        headers.remove(HttpHeaders.Referrer)
+                        header(HttpHeaders.Referrer, "https://gu.qq.com/")
+                        if (attempt > 0) header(HttpHeaders.Connection, "close")
+                        parameter("param", param)
+                    }.bodyAsText()
+                    val bars = parseTencentKlinePayload(
+                        rawJson = raw,
+                        tencentCode = code,
+                        periodKey = periodKey,
+                        fqPrefix = fqPrefix
+                    )
+                    if (bars.isNotEmpty()) return bars
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e
+                    if (attempt == 0) delay(180L)
+                }
+            }
+        }
+        if (lastError != null) throw lastError
+        return emptyList()
+    }
+
+    private suspend fun fetchSinaKlines(
+        symbol: String,
+        klt: Int,
+        limit: Int,
+        secIdHint: String
+    ): List<CandleBar> {
+        val aShareCodes = candidateTencentCodes(symbol, secIdHint)
+            .filter { it.startsWith("sh") || it.startsWith("sz") || it.startsWith("bj") }
+        if (aShareCodes.isEmpty()) return emptyList()
+
+        // 周K / 月K 拉取更多日线后在本地精准聚合成完整周期 K 线
+        val requestLen = when (klt) {
+            102 -> (limit * 5).coerceIn(300, 1023)
+            103 -> 1023
+            else -> limit.coerceIn(60, 500)
+        }
+        var lastError: Exception? = null
+        for (code in aShareCodes) {
+            try {
+                val raw = httpClient.get(URL_SINA_KLINE) {
+                    headers.remove(HttpHeaders.Referrer)
+                    header(HttpHeaders.Referrer, "https://finance.sina.com.cn/")
+                    header(HttpHeaders.Connection, "close")
+                    parameter("symbol", code)
+                    parameter("scale", 240)
+                    parameter("ma", "no")
+                    parameter("datalen", requestLen)
+                }.bodyAsText()
+                val daily = parseSinaKlinePayload(raw)
+                if (daily.isNotEmpty()) {
+                    return when (klt) {
+                        102 -> aggregateBarsByPeriod(daily, isMonthly = false).takeLast(limit)
+                        103 -> aggregateBarsByPeriod(daily, isMonthly = true).takeLast(limit)
+                        else -> daily.takeLast(limit)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        if (lastError != null) throw lastError
+        return emptyList()
+    }
+
+    private suspend fun fetchTencentMinuteTrends(symbol: String, secIdHint: String): TrendSeries? {
+        for (code in candidateTencentCodes(symbol, secIdHint)) {
+            repeat(2) { attempt ->
+                val raw = runCatching {
+                    httpClient.get(URL_TENCENT_MINUTE) {
+                        headers.remove(HttpHeaders.Referrer)
+                        header(HttpHeaders.Referrer, "https://gu.qq.com/")
+                        if (attempt > 0) header(HttpHeaders.Connection, "close")
+                        parameter("code", code)
+                    }.bodyAsText()
+                }.getOrNull() ?: return@repeat
+                val parsed = parseTencentMinutePayload(raw, code)
+                if (parsed != null && parsed.points.isNotEmpty()) return parsed
+            }
+        }
+        return null
+    }
+
+    private suspend fun fetchTencentFiveDayTrends(symbol: String, secIdHint: String): TrendSeries? {
+        for (code in candidateTencentCodes(symbol, secIdHint)) {
+            repeat(2) { attempt ->
+                val raw = runCatching {
+                    httpClient.get(URL_TENCENT_FIVE_DAY) {
+                        headers.remove(HttpHeaders.Referrer)
+                        header(HttpHeaders.Referrer, "https://gu.qq.com/")
+                        if (attempt > 0) header(HttpHeaders.Connection, "close")
+                        parameter("code", code)
+                    }.bodyAsText()
+                }.getOrNull() ?: return@repeat
+                val parsed = parseTencentFiveDayPayload(raw, code)
+                if (parsed != null && parsed.points.isNotEmpty()) return parsed
+            }
+        }
+        return null
     }
 
     private suspend inline fun <T> runSafe(crossinline block: suspend () -> T): ApiResult<T> =
@@ -264,5 +528,328 @@ class StockApiServiceImpl(
         const val URL_TRENDS = "https://push2his.eastmoney.com/api/qt/stock/trends2/get"
         const val URL_KLINE = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
         const val URL_SUGGEST = "https://searchadapter.eastmoney.com/api/suggest/get"
+
+        const val URL_TENCENT_FQKLINE = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
+        const val URL_TENCENT_INDEX_KLINE = "https://web.ifzq.gtimg.cn/appstock/app/kline/kline"
+        const val URL_TENCENT_MINUTE = "https://web.ifzq.gtimg.cn/appstock/app/minute/query"
+        const val URL_TENCENT_FIVE_DAY = "https://web.ifzq.gtimg.cn/appstock/app/day/query"
+        const val URL_SINA_KLINE = "https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData"
     }
+}
+
+private val tencentJson = Json {
+    ignoreUnknownKeys = true
+    isLenient = true
+}
+
+internal fun secIdToTencentCode(secId: String): String? {
+    val clean = secId.trim()
+    if (!clean.contains('.')) return null
+    val market = clean.substringBefore('.')
+    val code = clean.substringAfter('.')
+    return when (market) {
+        "1" -> "sh$code"
+        "0" -> if (code.startsWith("8") || code.startsWith("4") || code.startsWith("92")) "bj$code" else "sz$code"
+        "116" -> "hk${code.padStart(5, '0')}"
+        "105" -> "us${code.uppercase(Locale.US)}.OQ"
+        "106" -> "us${code.uppercase(Locale.US)}.N"
+        "107" -> "us${code.uppercase(Locale.US)}.AM"
+        else -> null
+    }
+}
+
+internal fun candidateTencentCodes(symbol: String, secIdHint: String = ""): List<String> = buildList {
+    secIdToTencentCode(secIdHint)?.let { add(it) }
+    val raw = symbol.trim()
+    if (raw.isEmpty()) return@buildList
+    val lower = raw.lowercase(Locale.US)
+    if (lower.startsWith("sh") || lower.startsWith("sz") || lower.startsWith("bj") ||
+        lower.startsWith("hk") || lower.startsWith("us")
+    ) {
+        add(raw)
+        return@buildList
+    }
+    if (raw.all { it.isDigit() }) {
+        when {
+            raw.length == 6 && raw.startsWith("6") -> add("sh$raw")
+            raw.length == 6 && (raw.startsWith("0") || raw.startsWith("3")) -> add("sz$raw")
+            raw.length == 6 && (raw.startsWith("8") || raw.startsWith("4") || raw.startsWith("9")) -> {
+                add("bj$raw")
+                add("sz$raw")
+            }
+            raw.length <= 5 -> add("hk${raw.padStart(5, '0')}")
+            else -> {
+                add("sh$raw")
+                add("sz$raw")
+            }
+        }
+    } else {
+        val upper = raw.uppercase(Locale.US)
+        add("us$upper.OQ")
+        add("us$upper.N")
+        add("us$upper.AM")
+        add("us$upper")
+    }
+}.distinct()
+
+internal fun parseTencentKlinePayload(
+    rawJson: String,
+    tencentCode: String,
+    periodKey: String,
+    fqPrefix: String
+): List<CandleBar> {
+    val root = runCatching { tencentJson.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return emptyList()
+    val dataObj = root["data"] as? JsonObject ?: return emptyList()
+    val stockObj = (dataObj[tencentCode] as? JsonObject)
+        ?: dataObj.values.firstOrNull { it is JsonObject }?.jsonObject
+        ?: return emptyList()
+
+    val candidateKeys = buildList {
+        if (fqPrefix.isNotBlank()) add("$fqPrefix$periodKey")
+        add(periodKey)
+        add("qfq$periodKey")
+    }.distinct()
+
+    val rows: JsonArray = candidateKeys.firstNotNullOfOrNull { key ->
+        (stockObj[key] as? JsonArray)?.takeIf { it.isNotEmpty() }
+    } ?: return emptyList()
+
+    val initialPrevClose = (stockObj["prec"] as? JsonPrimitive)?.content?.toDoubleOrNull()
+
+    val rawBars = rows.mapNotNull { elem ->
+        val arr = elem as? JsonArray ?: return@mapNotNull null
+        if (arr.size < 6) return@mapNotNull null
+        val date = (arr[0] as? JsonPrimitive)?.content?.trim().orEmpty()
+        val open = (arr[1] as? JsonPrimitive)?.content?.toDoubleOrNull() ?: return@mapNotNull null
+        val close = (arr[2] as? JsonPrimitive)?.content?.toDoubleOrNull() ?: return@mapNotNull null
+        val high = (arr[3] as? JsonPrimitive)?.content?.toDoubleOrNull() ?: return@mapNotNull null
+        val low = (arr[4] as? JsonPrimitive)?.content?.toDoubleOrNull() ?: return@mapNotNull null
+        val vol = (arr[5] as? JsonPrimitive)?.content?.toDoubleOrNull()?.toLong() ?: 0L
+        if (date.isBlank() || close <= 0.0) return@mapNotNull null
+        CandleBar(
+            date = date,
+            open = open,
+            high = high,
+            low = low,
+            close = close,
+            volume = vol,
+            turnover = Double.NaN,
+            amplitude = Double.NaN,
+            changeRate = Double.NaN,
+            changeAmount = Double.NaN,
+            turnoverRate = Double.NaN
+        )
+    }
+
+    if (rawBars.isEmpty()) return emptyList()
+
+    // 按日期去重并升序排列，再根据前一根收盘价精确补全涨跌额、涨跌幅、振幅及 MA5/10/20/60
+    val sorted = rawBars.associateBy { it.date }.values.sortedBy { it.date }
+    val enriched = sorted.mapIndexed { idx, bar ->
+        val prevClose = if (idx == 0) {
+            initialPrevClose?.takeIf { it > 0.0 } ?: bar.open
+        } else {
+            sorted[idx - 1].close
+        }
+        val delta = bar.close - prevClose
+        val pct = if (prevClose > 0.0) (delta / prevClose) * 100.0 else Double.NaN
+        val amp = if (prevClose > 0.0) ((bar.high - bar.low) / prevClose) * 100.0 else Double.NaN
+        bar.copy(
+            changeAmount = delta,
+            changeRate = pct,
+            amplitude = amp
+        )
+    }
+
+    return enriched.withMovingAverages()
+}
+
+internal fun parseTencentMinutePayload(rawJson: String, tencentCode: String): TrendSeries? {
+    val root = runCatching { tencentJson.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return null
+    val dataObj = root["data"] as? JsonObject ?: return null
+    val stockObj = (dataObj[tencentCode] as? JsonObject) ?: return null
+    val innerData = stockObj["data"] as? JsonObject ?: return null
+    val lines = innerData["data"] as? JsonArray ?: return null
+    if (lines.isEmpty()) return null
+
+    val qtObj = stockObj["qt"] as? JsonObject
+    val qtArr = qtObj?.get(tencentCode) as? JsonArray
+    val preCloseFromQt = (qtArr?.getOrNull(4) as? JsonPrimitive)?.content?.toDoubleOrNull()
+    val dateStr = (innerData["date"] as? JsonPrimitive)?.content.orEmpty()
+    val formattedDate = if (dateStr.length == 8) {
+        "${dateStr.substring(0, 4)}-${dateStr.substring(4, 6)}-${dateStr.substring(6, 8)}"
+    } else ""
+
+    var prevCumVol = 0L
+    val points = lines.mapNotNull { elem ->
+        val text = (elem as? JsonPrimitive)?.content?.trim() ?: return@mapNotNull null
+        val parts = text.split(' ')
+        if (parts.size < 3) return@mapNotNull null
+        val hhmm = parts[0]
+        val timeText = if (hhmm.length == 4) {
+            val hm = "${hhmm.substring(0, 2)}:${hhmm.substring(2, 4)}"
+            if (formattedDate.isNotBlank()) "$formattedDate $hm" else hm
+        } else hhmm
+        val price = parts[1].toDoubleOrNull() ?: return@mapNotNull null
+        val cumVol = parts[2].toDoubleOrNull()?.toLong() ?: prevCumVol
+        val cumTurnover = parts.getOrNull(3)?.toDoubleOrNull() ?: 0.0
+        val barVol = (cumVol - prevCumVol).coerceAtLeast(0L)
+        prevCumVol = cumVol
+        val avgPrice = if (cumVol > 0L && cumTurnover > 0.0 && (tencentCode.startsWith("sh") || tencentCode.startsWith("sz") || tencentCode.startsWith("bj"))) {
+            (cumTurnover / (cumVol * 100.0)).takeIf { it > price * 0.5 && it < price * 1.5 } ?: price
+        } else {
+            price
+        }
+        TrendPoint(time = timeText, price = price, avgPrice = avgPrice, volume = barVol)
+    }
+    if (points.isEmpty()) return null
+    val preClose = preCloseFromQt?.takeIf { it > 0.0 } ?: points.first().price
+    return TrendSeries(preClose = preClose, points = points)
+}
+
+internal fun parseTencentFiveDayPayload(rawJson: String, tencentCode: String): TrendSeries? {
+    val root = runCatching { tencentJson.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return null
+    val dataObj = root["data"] as? JsonObject ?: return null
+    val stockObj = (dataObj[tencentCode] as? JsonObject)
+        ?: dataObj.values.firstOrNull { it is JsonObject }?.jsonObject
+        ?: return null
+    val daysArr = stockObj["data"] as? JsonArray ?: return null
+    if (daysArr.isEmpty()) return null
+
+    val dayObjects = daysArr.mapNotNull { it as? JsonObject }
+        .sortedBy { (it["date"] as? JsonPrimitive)?.content.orEmpty() }
+    if (dayObjects.isEmpty()) return null
+
+    val isAShare = tencentCode.startsWith("sh") || tencentCode.startsWith("sz") || tencentCode.startsWith("bj")
+    val firstDayPreClose = (dayObjects.first()["prec"] as? JsonPrimitive)?.content?.toDoubleOrNull()
+    val allPoints = mutableListOf<TrendPoint>()
+
+    for (dayObj in dayObjects) {
+        val dateStr = (dayObj["date"] as? JsonPrimitive)?.content.orEmpty()
+        val formattedDate = if (dateStr.length == 8) {
+            "${dateStr.substring(0, 4)}-${dateStr.substring(4, 6)}-${dateStr.substring(6, 8)}"
+        } else dateStr
+        val lines = dayObj["data"] as? JsonArray ?: continue
+        var prevCumVol = 0L
+        for (elem in lines) {
+            val text = (elem as? JsonPrimitive)?.content?.trim() ?: continue
+            val parts = text.split(' ')
+            if (parts.size < 3) continue
+            val hhmm = parts[0]
+            val timeText = if (hhmm.length == 4) {
+                val hm = "${hhmm.substring(0, 2)}:${hhmm.substring(2, 4)}"
+                if (formattedDate.isNotBlank()) "$formattedDate $hm" else hm
+            } else hhmm
+            val price = parts[1].toDoubleOrNull() ?: continue
+            val cumVol = parts[2].toDoubleOrNull()?.toLong() ?: prevCumVol
+            val cumTurnover = parts.getOrNull(3)?.toDoubleOrNull() ?: 0.0
+            val barVol = (cumVol - prevCumVol).coerceAtLeast(0L)
+            prevCumVol = cumVol
+            val avgPrice = if (isAShare && cumVol > 0L && cumTurnover > 0.0) {
+                (cumTurnover / (cumVol * 100.0)).takeIf { it > price * 0.5 && it < price * 1.5 } ?: price
+            } else {
+                price
+            }
+            allPoints += TrendPoint(time = timeText, price = price, avgPrice = avgPrice, volume = barVol)
+        }
+    }
+    if (allPoints.isEmpty()) return null
+    val preClose = firstDayPreClose?.takeIf { it > 0.0 } ?: allPoints.first().price
+    return TrendSeries(preClose = preClose, points = allPoints)
+}
+
+internal fun parseSinaKlinePayload(rawJson: String): List<CandleBar> {
+    val arr = runCatching { tencentJson.parseToJsonElement(rawJson).jsonArray }.getOrNull() ?: return emptyList()
+    val rawBars = arr.mapNotNull { elem ->
+        val obj = elem as? JsonObject ?: return@mapNotNull null
+        val date = (obj["day"] as? JsonPrimitive)?.content?.trim().orEmpty()
+        val open = (obj["open"] as? JsonPrimitive)?.content?.toDoubleOrNull() ?: return@mapNotNull null
+        val high = (obj["high"] as? JsonPrimitive)?.content?.toDoubleOrNull() ?: return@mapNotNull null
+        val low = (obj["low"] as? JsonPrimitive)?.content?.toDoubleOrNull() ?: return@mapNotNull null
+        val close = (obj["close"] as? JsonPrimitive)?.content?.toDoubleOrNull() ?: return@mapNotNull null
+        // 新浪财经 volume 单位为股，换算为手(/100) 与腾讯/东财统一
+        val volLots = ((obj["volume"] as? JsonPrimitive)?.content?.toDoubleOrNull()?.toLong() ?: 0L) / 100L
+        if (date.isBlank() || close <= 0.0) return@mapNotNull null
+        CandleBar(
+            date = date,
+            open = open,
+            high = high,
+            low = low,
+            close = close,
+            volume = volLots,
+            turnover = Double.NaN,
+            amplitude = Double.NaN,
+            changeRate = Double.NaN,
+            changeAmount = Double.NaN,
+            turnoverRate = Double.NaN
+        )
+    }
+    return enrichCandleDerivedMetrics(rawBars)
+}
+
+internal fun aggregateBarsByPeriod(
+    dailyBars: List<CandleBar>,
+    isMonthly: Boolean
+): List<CandleBar> {
+    if (dailyBars.isEmpty()) return emptyList()
+    val sorted = dailyBars.associateBy { it.date }.values.sortedBy { it.date }
+    val weekFields = WeekFields.ISO
+    val grouped = linkedMapOf<String, MutableList<CandleBar>>()
+
+    for (bar in sorted) {
+        val bucketKey = if (isMonthly) {
+            bar.date.take(7)
+        } else {
+            val d = runCatching { LocalDate.parse(bar.date.take(10)) }.getOrNull()
+            if (d != null) {
+                "${d.get(weekFields.weekBasedYear())}-W${d.get(weekFields.weekOfWeekBasedYear())}"
+            } else {
+                bar.date
+            }
+        }
+        grouped.getOrPut(bucketKey) { mutableListOf() }.add(bar)
+    }
+
+    val aggregated = grouped.values.map { chunk ->
+        val first = chunk.first()
+        val last = chunk.last()
+        CandleBar(
+            date = last.date,
+            open = first.open,
+            high = chunk.maxOf { it.high },
+            low = chunk.minOf { it.low },
+            close = last.close,
+            volume = chunk.sumOf { it.volume },
+            turnover = Double.NaN,
+            amplitude = Double.NaN,
+            changeRate = Double.NaN,
+            changeAmount = Double.NaN,
+            turnoverRate = Double.NaN
+        )
+    }
+    return enrichCandleDerivedMetrics(aggregated)
+}
+
+private fun enrichCandleDerivedMetrics(
+    rawBars: List<CandleBar>,
+    initialPrevClose: Double? = null
+): List<CandleBar> {
+    if (rawBars.isEmpty()) return emptyList()
+    val sorted = rawBars.associateBy { it.date }.values.sortedBy { it.date }
+    val enriched = sorted.mapIndexed { idx, bar ->
+        val prevClose = if (idx == 0) {
+            initialPrevClose?.takeIf { it > 0.0 } ?: bar.open
+        } else {
+            sorted[idx - 1].close
+        }
+        val delta = bar.close - prevClose
+        val pct = if (prevClose > 0.0) (delta / prevClose) * 100.0 else Double.NaN
+        val amp = if (prevClose > 0.0) ((bar.high - bar.low) / prevClose) * 100.0 else Double.NaN
+        bar.copy(
+            changeAmount = delta,
+            changeRate = pct,
+            amplitude = amp
+        )
+    }
+    return enriched.withMovingAverages()
 }

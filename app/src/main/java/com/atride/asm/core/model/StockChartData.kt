@@ -45,7 +45,8 @@ data class CandleBar(
     val turnoverRate: Double,
     val ma5: Double = Double.NaN,
     val ma10: Double = Double.NaN,
-    val ma20: Double = Double.NaN
+    val ma20: Double = Double.NaN,
+    val ma60: Double = Double.NaN
 )
 
 /**
@@ -81,7 +82,8 @@ fun List<CandleBar>.withMovingAverages(): List<CandleBar> {
         bar.copy(
             ma5 = maAt(index, 5),
             ma10 = maAt(index, 10),
-            ma20 = maAt(index, 20)
+            ma20 = maAt(index, 20),
+            ma60 = maAt(index, 60)
         )
     }
 }

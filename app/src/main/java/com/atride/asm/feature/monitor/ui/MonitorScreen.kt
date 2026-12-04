@@ -2,11 +2,14 @@ package com.atride.asm.feature.monitor.ui
 
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,32 +22,29 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.getValue
 import com.atride.asm.core.adaptive.AppWindowInfo
 import com.atride.asm.core.adaptive.rememberAppWindowInfo
 import com.atride.asm.core.model.EventType
@@ -59,19 +59,36 @@ import com.atride.asm.feature.monitor.model.MonitorFeedTab
 import com.atride.asm.feature.monitor.model.MonitorUiEffect
 import com.atride.asm.feature.monitor.model.MonitorUiIntent
 import com.atride.asm.feature.monitor.model.MonitorUiState
+import com.atride.asm.ui.DevicePreviews
+import com.atride.asm.ui.PreviewFixtures
+import com.atride.asm.ui.StockMonitorAdaptiveThemePreview
+import com.atride.asm.ui.StockMonitorPreview
+import com.atride.asm.ui.ThemePreviews
+import com.atride.asm.ui.component.FintechHairline
+import com.atride.asm.ui.component.FintechSegmentedTabs
+import com.atride.asm.ui.component.FintechShimmerRowSkeleton
+import com.atride.asm.ui.component.FintechTableColumnHeader
+import com.atride.asm.ui.component.MarketBoardTag
+import com.atride.asm.ui.component.PercentChangePill
 import com.atride.asm.ui.component.StockSearchDialog
+import com.atride.asm.ui.component.TickFlashPriceText
+import com.atride.asm.ui.component.fintechRowClickable
 import com.atride.asm.ui.theme.AiAccent
 import com.atride.asm.ui.theme.AiAccentContainer
 import com.atride.asm.ui.theme.AppIcons
+import com.atride.asm.ui.theme.BadgeTextStyle
 import com.atride.asm.ui.theme.BrandPrimary
-import com.atride.asm.ui.theme.PriceDisplayStyle
-import com.atride.asm.ui.theme.SmallPriceStyle
-import com.atride.asm.ui.theme.StockGreenContainer
-import com.atride.asm.ui.theme.StockGreenDown
-import com.atride.asm.ui.theme.StockRedContainer
-import com.atride.asm.ui.theme.StockRedUp
-import com.atride.asm.ui.theme.SuccessGreen
+import com.atride.asm.ui.theme.BrandPrimaryContainer
+import com.atride.asm.ui.theme.CodeTextStyle
+import com.atride.asm.ui.theme.FintechTheme
+import com.atride.asm.ui.theme.LocalThemeModeController
+import com.atride.asm.ui.theme.NumericStyle
+import com.atride.asm.ui.theme.RowPriceStyle
+import com.atride.asm.ui.theme.StockNameStyle
+import com.atride.asm.ui.theme.WarningAmber
 import org.koin.androidx.compose.koinViewModel
+import java.util.Locale
+import kotlin.math.abs
 
 @Composable
 fun MonitorScreen(
@@ -120,74 +137,75 @@ fun MonitorContent(
     windowInfo: AppWindowInfo,
     onIntent: (MonitorUiIntent) -> Unit
 ) {
+    val colors = FintechTheme.colors
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(colors.bgCanvas)
     ) {
-        // Top Header
-        MonitorHeader(
+        MonitorTerminalHeader(
             selectedMarket = state.selectedMarket,
-            connectionStatus = state.marketOverview?.connectionStatus ?: "连接中",
+            isMarketOpen = state.marketOverview?.isMarketOpen ?: false,
             onMarketSelect = { onIntent(MonitorUiIntent.SelectMarket(it)) },
             onSearchClick = { onIntent(MonitorUiIntent.OpenSearchDialog) },
             onRefresh = { onIntent(MonitorUiIntent.Refresh) }
         )
 
-        // 断点来自官方 WindowSizeClass：窄窗口单栏可切发现/全市场榜单，宽窗口左栏指数+发现、右栏全市场榜单
         if (windowInfo.isCompactWidth) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(bottom = 16.dp)
             ) {
-                item {
-                    state.marketOverview?.let { overview ->
-                        MarketIndicesCard(overview = overview)
-                    }
-                }
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        MonitorFeedTab.entries.forEach { tab ->
-                            FilterChip(
-                                selected = state.activeFeedTab == tab,
-                                onClick = { onIntent(MonitorUiIntent.SelectFeedTab(tab)) },
-                                label = { Text(tab.label) }
-                            )
-                        }
+                state.marketOverview?.let { overview ->
+                    item(key = "index_ticker_bar") {
+                        IndexTickerBar(
+                            overview = overview,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                        )
                     }
                 }
 
+                item(key = "feed_tabs") {
+                    FintechSegmentedTabs(
+                        items = MonitorFeedTab.entries,
+                        selected = state.activeFeedTab,
+                        labelOf = { it.label },
+                        onSelect = { onIntent(MonitorUiIntent.SelectFeedTab(it)) }
+                    )
+                }
+
                 if (state.activeFeedTab == MonitorFeedTab.EVENTS) {
-                    items(state.events, key = { it.id }) { event ->
-                        MarketEventCard(
-                            event = event,
-                            onCardClick = { onIntent(MonitorUiIntent.EventClicked(event.id)) },
-                            onCreateTask = { onIntent(MonitorUiIntent.CreateTaskFromEvent(event.stockSymbol)) }
-                        )
+                    if (state.events.isEmpty()) {
+                        item(key = "events_empty") {
+                            EmptyMonitorHint("暂无新的异动或规则触发")
+                        }
+                    } else {
+                        itemsIndexed(state.events, key = { _, it -> it.id }) { idx, event ->
+                            FinancialWireEventRow(
+                                event = event,
+                                isLast = idx == state.events.lastIndex,
+                                onRowClick = { onIntent(MonitorUiIntent.EventClicked(event.id)) },
+                                onCreateTask = { onIntent(MonitorUiIntent.CreateTaskFromEvent(event.stockSymbol)) }
+                            )
+                        }
                     }
                 } else {
-                    item {
-                        RankTypeFilterRow(
+                    item(key = "rank_filter") {
+                        RankTypeFilterStrip(
                             selectedRankType = state.selectedRankType,
                             onSelect = { onIntent(MonitorUiIntent.SelectRankType(it)) }
                         )
+                        FintechTableColumnHeader(
+                            leftLabel = "名称 / ${rankMetricHeaderLabel(state.selectedRankType)}",
+                            priceLabel = "最新价",
+                            changeLabel = "涨跌幅"
+                        )
                     }
                     when {
-                        state.isRankingLoading && state.rankingStocks.isEmpty() -> item {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(160.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                            }
+                        state.isRankingLoading && state.rankingStocks.isEmpty() -> item(key = "rank_shimmer") {
+                            FintechShimmerRowSkeleton(rowCount = 8)
                         }
-                        state.rankingError != null && state.rankingStocks.isEmpty() -> item {
+                        state.rankingError != null && state.rankingStocks.isEmpty() -> item(key = "rank_error") {
                             RankingErrorBlock(
                                 message = state.rankingError,
                                 onRetry = { onIntent(MonitorUiIntent.SelectRankType(state.selectedRankType)) }
@@ -197,99 +215,108 @@ fun MonitorContent(
                             items = state.rankingStocks,
                             key = { _, stock -> stock.secId.ifBlank { stock.symbol } }
                         ) { index, stock ->
-                            MarketRankStockCard(
+                            MarketRankStockRow(
                                 rank = index + 1,
                                 stock = stock,
                                 rankType = state.selectedRankType,
                                 onClick = { onIntent(MonitorUiIntent.StockClicked(stock)) }
                             )
+                            if (index < state.rankingStocks.lastIndex) {
+                                FintechHairline(modifier = Modifier.padding(horizontal = 16.dp))
+                            }
                         }
                     }
                 }
             }
         } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                // Left Pane: Market Overview + AI Event Stream
+            // 宽屏双栏精密布局（无 Card 阴影，0.5.dp 纵向极细分割线分隔左右盘面）
+            Row(modifier = Modifier.fillMaxSize()) {
                 LazyColumn(
                     modifier = Modifier
-                        .weight(0.48f)
+                        .weight(0.46f)
                         .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    contentPadding = PaddingValues(bottom = 16.dp)
                 ) {
-                    item {
-                        state.marketOverview?.let { overview ->
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                MarketIndicesCard(overview = overview)
-                                MarketBreadthCard(overview = overview)
-                            }
+                    state.marketOverview?.let { overview ->
+                        item(key = "wide_index_bar") {
+                            IndexTickerBar(
+                                overview = overview,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                            )
                         }
                     }
-                    item {
-                        Text(
-                            text = "AI 盯盘发现与规则触发",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
+                    item(key = "wide_events_title") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "7×24 AI 盯盘电报",
+                                style = StockNameStyle.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                text = "${state.events.size} 条",
+                                style = CodeTextStyle,
+                                color = colors.textMuted
+                            )
+                        }
+                        FintechHairline()
                     }
-                    items(state.events, key = { it.id }) { event ->
-                        MarketEventCard(
+                    itemsIndexed(state.events, key = { _, it -> it.id }) { idx, event ->
+                        FinancialWireEventRow(
                             event = event,
-                            onCardClick = { onIntent(MonitorUiIntent.EventClicked(event.id)) },
+                            isLast = idx == state.events.lastIndex,
+                            onRowClick = { onIntent(MonitorUiIntent.EventClicked(event.id)) },
                             onCreateTask = { onIntent(MonitorUiIntent.CreateTaskFromEvent(event.stockSymbol)) }
                         )
                     }
                 }
 
-                // Right Pane: Full Market Real-time Rankings
+                VerticalDivider(thickness = 0.5.dp, color = colors.hairline)
+
                 Column(
                     modifier = Modifier
-                        .weight(0.52f)
+                        .weight(0.54f)
                         .fillMaxHeight()
                 ) {
-                    Text(
-                        text = "${state.selectedMarket.displayName}全市场实时榜单",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    RankTypeFilterRow(
+                    RankTypeFilterStrip(
                         selectedRankType = state.selectedRankType,
                         onSelect = { onIntent(MonitorUiIntent.SelectRankType(it)) }
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    FintechTableColumnHeader(
+                        leftLabel = "${state.selectedMarket.displayName} · ${rankMetricHeaderLabel(state.selectedRankType)}",
+                        priceLabel = "最新价",
+                        changeLabel = "涨跌幅"
+                    )
 
                     when {
-                        state.isRankingLoading && state.rankingStocks.isEmpty() -> Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator()
+                        state.isRankingLoading && state.rankingStocks.isEmpty() -> {
+                            FintechShimmerRowSkeleton(rowCount = 8)
                         }
-                        state.rankingError != null && state.rankingStocks.isEmpty() -> RankingErrorBlock(
-                            message = state.rankingError,
-                            onRetry = { onIntent(MonitorUiIntent.SelectRankType(state.selectedRankType)) }
-                        )
-                        else -> LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        state.rankingError != null && state.rankingStocks.isEmpty() -> {
+                            RankingErrorBlock(
+                                message = state.rankingError,
+                                onRetry = { onIntent(MonitorUiIntent.SelectRankType(state.selectedRankType)) }
+                            )
+                        }
+                        else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                             itemsIndexed(
                                 items = state.rankingStocks,
                                 key = { _, stock -> stock.secId.ifBlank { stock.symbol } }
                             ) { index, stock ->
-                                MarketRankStockCard(
+                                MarketRankStockRow(
                                     rank = index + 1,
                                     stock = stock,
                                     rankType = state.selectedRankType,
                                     onClick = { onIntent(MonitorUiIntent.StockClicked(stock)) }
                                 )
+                                if (index < state.rankingStocks.lastIndex) {
+                                    FintechHairline(modifier = Modifier.padding(horizontal = 16.dp))
+                                }
                             }
                         }
                     }
@@ -299,489 +326,732 @@ fun MonitorContent(
     }
 }
 
+private fun rankMetricHeaderLabel(rankType: MarketRankType): String = when (rankType) {
+    MarketRankType.TOP_GAINERS, MarketRankType.TOP_TURNOVER -> "成交额"
+    MarketRankType.VOLUME_RATIO -> "量比"
+    MarketRankType.TURNOVER_RATE -> "换手率"
+}
+
+/**
+ * 单行专业行情顶栏（富途 / 雪球极简范式）：
+ * 左侧大字市场切换（A股 / 港股 / 美股），右侧紧凑状态灯 + 日夜切换 + 搜索 + 刷新，
+ * 消灭多层叠加标题栏，把首屏黄金空间留给大盘指数与实时行情。
+ */
 @Composable
-fun MonitorHeader(
+private fun MonitorTerminalHeader(
     selectedMarket: MarketType,
-    connectionStatus: String,
+    isMarketOpen: Boolean,
     onMarketSelect: (MarketType) -> Unit,
     onSearchClick: () -> Unit,
     onRefresh: () -> Unit
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth()
+    val colors = FintechTheme.colors
+    val themeController = LocalThemeModeController.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.bgCanvas)
+            .statusBarsPadding()
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .height(48.dp)
+                .padding(start = 16.dp, end = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                modifier = Modifier.fillMaxHeight()
             ) {
-                Column {
-                    Text(
-                        text = "市场盯盘",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(top = 2.dp)
+                MarketType.entries.forEach { market ->
+                    val active = market == selectedMarket
+                    val interactionSource = remember { MutableInteractionSource() }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null
+                            ) { onMarketSelect(market) }
                     ) {
-                        Icon(
-                            imageVector = AppIcons.CheckCircle,
-                            contentDescription = null,
-                            tint = SuccessGreen,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = connectionStatus,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline
+                            text = market.displayName,
+                            style = NumericStyle.copy(
+                                fontSize = if (active) 18.sp else 15.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (active) colors.textPrimary else colors.textMuted,
+                            maxLines = 1
                         )
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onSearchClick) {
-                        Icon(
-                            imageVector = AppIcons.Search,
-                            contentDescription = "搜索全市场股票",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    IconButton(onClick = onRefresh) {
-                        Icon(
-                            imageVector = AppIcons.Refresh,
-                            contentDescription = "刷新",
-                            tint = MaterialTheme.colorScheme.primary
+                        Box(
+                            modifier = Modifier
+                                .width(18.dp)
+                                .height(2.5.dp)
+                                .clip(RoundedCornerShape(1.5.dp))
+                                .background(if (active) colors.stockUp else Color.Transparent)
                         )
                     }
                 }
             }
 
-            // Market Selector Chips
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                MarketType.entries.forEach { market ->
-                    FilterChip(
-                        selected = selectedMarket == market,
-                        onClick = { onMarketSelect(market) },
-                        label = { Text(market.displayName) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (isMarketOpen) colors.stockDown else colors.textMuted)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(colors.bgSurface)
+                        .border(0.5.dp, colors.hairline, RoundedCornerShape(5.dp))
+                        .clickable(onClick = themeController.onToggle)
+                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (themeController.isDark) "日间" else "暗黑",
+                        style = BadgeTextStyle.copy(fontSize = 10.sp),
+                        color = colors.textSecondary
+                    )
+                }
+                IconButton(onClick = onSearchClick, modifier = Modifier.size(38.dp)) {
+                    Icon(
+                        imageVector = AppIcons.Search,
+                        contentDescription = "搜索全市场股票",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(onClick = onRefresh, modifier = Modifier.size(38.dp)) {
+                    Icon(
+                        imageVector = AppIcons.Refresh,
+                        contentDescription = "刷新",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
         }
+        FintechHairline()
     }
 }
 
+/**
+ * DESIGN.md Section 4.A — 顶部大盘指数精简条 (Index Ticker Bar) + 涨跌分布温度条
+ * 单一 BgSurface 微浮层圆角容器 (10.dp) + 0.5.dp 极细描边，三等分核心指数 + 0.5.dp 纵向分割线，零阴影。
+ */
 @Composable
-private fun RankTypeFilterRow(
-    selectedRankType: MarketRankType,
-    onSelect: (MarketRankType) -> Unit
+private fun IndexTickerBar(
+    overview: MarketOverview,
+    modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = Modifier
+    val colors = FintechTheme.colors
+    val isRedUp = overview.marketType.isRedUp()
+    val indices = overview.indices.take(3)
+    val totalStocks = (overview.upCount + overview.flatCount + overview.downCount).coerceAtLeast(1)
+    val upRatio = (overview.upCount.toFloat() / totalStocks).coerceIn(0.02f, 0.96f)
+    val flatRatio = (overview.flatCount.toFloat() / totalStocks).coerceIn(0.01f, 0.2f)
+    val downRatio = (overview.downCount.toFloat() / totalStocks).coerceIn(0.02f, 0.96f)
+
+    Column(
+        modifier = modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.bgSurface)
+            .border(0.5.dp, colors.hairline, RoundedCornerShape(10.dp))
+            .padding(vertical = 11.dp)
     ) {
-        MarketRankType.entries.forEach { type ->
-            FilterChip(
-                selected = selectedRankType == type,
-                onClick = { onSelect(type) },
-                label = { Text(type.label) }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            indices.forEachIndexed { idx, index ->
+                IndexTickerItem(
+                    index = index,
+                    isRedUp = isRedUp,
+                    modifier = Modifier.weight(1f)
+                )
+                if (idx < indices.lastIndex) {
+                    VerticalDivider(
+                        thickness = 0.5.dp,
+                        color = colors.hairline,
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .padding(vertical = 3.dp)
+                    )
+                }
+            }
+        }
+
+        // 视觉化涨跌家数分布条（一眼读取盘面温度）
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .height(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(upRatio)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(1.5.dp))
+                    .background(if (isRedUp) colors.stockUp else colors.stockDown)
+            )
+            Box(
+                modifier = Modifier
+                    .weight(flatRatio)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(1.5.dp))
+                    .background(colors.stockFlat.copy(alpha = 0.45f))
+            )
+            Box(
+                modifier = Modifier
+                    .weight(downRatio)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(1.5.dp))
+                    .background(if (isRedUp) colors.stockDown else colors.stockUp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(7.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "涨 ${overview.upCount}",
+                    style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                    color = if (isRedUp) colors.stockUp else colors.stockDown
+                )
+                Text(
+                    text = "平 ${overview.flatCount}",
+                    style = CodeTextStyle.copy(fontSize = 11.sp),
+                    color = colors.textMuted
+                )
+                Text(
+                    text = "跌 ${overview.downCount}",
+                    style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                    color = if (isRedUp) colors.stockDown else colors.stockUp
+                )
+            }
+            Text(
+                text = "${overview.totalTurnover} · ${overview.lastUpdateTime}",
+                style = CodeTextStyle.copy(fontSize = 11.sp),
+                color = colors.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
 
 @Composable
-private fun MarketRankStockCard(
+private fun IndexTickerItem(
+    index: MarketIndex,
+    isRedUp: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val colors = FintechTheme.colors
+    val isFlat = abs(index.changeRate) < 0.005
+    val isUp = index.changeRate > 0.0
+    val semanticColor = when {
+        isFlat -> colors.stockFlat
+        isRedUp -> if (isUp) colors.stockUp else colors.stockDown
+        else -> if (isUp) colors.stockDown else colors.stockUp
+    }
+    val deltaText = when {
+        isFlat -> "0.00"
+        index.changeAmount >= 0 -> String.format(Locale.US, "+%.2f", index.changeAmount)
+        else -> String.format(Locale.US, "%.2f", index.changeAmount)
+    }
+    val pctText = when {
+        isFlat -> "0.00%"
+        isUp -> String.format(Locale.US, "+%.2f%%", index.changeRate)
+        else -> String.format(Locale.US, "%.2f%%", index.changeRate)
+    }
+
+    Column(
+        modifier = modifier.padding(horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = index.name,
+            style = CodeTextStyle.copy(fontSize = 11.sp),
+            color = colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        TickFlashPriceText(
+            price = index.current,
+            formattedText = String.format(Locale.US, "%.2f", index.current),
+            baseColor = semanticColor,
+            isRedUp = isRedUp,
+            style = NumericStyle.copy(
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.3).sp
+            )
+        )
+        Text(
+            text = "$deltaText  $pctText",
+            style = NumericStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
+            color = semanticColor.copy(alpha = 0.92f),
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun RankTypeFilterStrip(
+    selectedRankType: MarketRankType,
+    onSelect: (MarketRankType) -> Unit
+) {
+    val colors = FintechTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        MarketRankType.entries.forEach { type ->
+            val selected = selectedRankType == type
+            val interactionSource = remember { MutableInteractionSource() }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .height(27.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(if (selected) colors.bgInteractive else Color.Transparent)
+                    .then(
+                        if (selected) Modifier.border(0.5.dp, colors.hairline, RoundedCornerShape(5.dp))
+                        else Modifier
+                    )
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null
+                    ) { onSelect(type) }
+                    .padding(horizontal = 10.dp)
+            ) {
+                Text(
+                    text = type.label,
+                    style = NumericStyle.copy(
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                    ),
+                    color = if (selected) colors.textPrimary else colors.textSecondary,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 扁平精密全市场榜单行（64.dp 固定高度、16.dp 水平留白、定宽右对齐价格 + 74.dp 涨跌幅胶囊、零阴影卡片）。
+ */
+@Composable
+private fun MarketRankStockRow(
     rank: Int,
     stock: Stock,
     rankType: MarketRankType,
     onClick: () -> Unit
 ) {
+    val colors = FintechTheme.colors
     val isRedUp = stock.market.isRedUp()
-    val isUp = stock.changeRate >= 0
-    val trendColor = if (isRedUp) {
-        if (isUp) StockRedUp else StockGreenDown
-    } else {
-        if (isUp) StockGreenDown else StockRedUp
-    }
-    val badgeBg = if (isRedUp) {
-        if (isUp) StockRedContainer else StockGreenContainer
-    } else {
-        if (isUp) StockGreenContainer else StockRedContainer
-    }
 
     val focusMetric = when (rankType) {
-        MarketRankType.TOP_GAINERS -> "成交额 ${String.format("%.2f亿", stock.turnover)}"
-        MarketRankType.TOP_TURNOVER -> "成交额 ${String.format("%.2f亿", stock.turnover)}"
+        MarketRankType.TOP_GAINERS, MarketRankType.TOP_TURNOVER ->
+            String.format(Locale.US, "额 %.2f亿", stock.turnover)
         MarketRankType.VOLUME_RATIO ->
-            "量比 ${if (stock.volumeRatio.isNaN()) "—" else String.format("%.2f", stock.volumeRatio)}"
+            "量比 ${if (stock.volumeRatio.isNaN()) "—" else String.format(Locale.US, "%.2f", stock.volumeRatio)}"
         MarketRankType.TURNOVER_RATE ->
-            "换手 ${if (stock.turnoverRate.isNaN()) "—" else String.format("%.2f%%", stock.turnoverRate)}"
+            "换手 ${if (stock.turnoverRate.isNaN()) "—" else String.format(Locale.US, "%.2f%%", stock.turnoverRate)}"
     }
 
-    Card(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(10.dp)
+            .height(64.dp)
+            .fintechRowClickable(onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        Text(
+            text = String.format(Locale.US, "%02d", rank),
+            style = NumericStyle.copy(
+                fontSize = 11.sp,
+                fontWeight = if (rank <= 3) FontWeight.Bold else FontWeight.Normal
+            ),
+            color = if (rank <= 3) WarningAmber else colors.textMuted,
+            modifier = Modifier.width(22.dp)
+        )
+
+        Column(
+            modifier = Modifier.weight(1.25f),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            Text(
+                text = stock.name,
+                style = StockNameStyle,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Surface(
-                    color = if (rank <= 3) BrandPrimary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(6.dp)
-                ) {
-                    Text(
-                        text = rank.toString(),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = if (rank <= 3) BrandPrimary else MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Column {
-                    Text(
-                        text = stock.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "${stock.symbol} · $focusMetric",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                }
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
+                MarketBoardTag(symbol = stock.symbol, market = stock.market)
                 Text(
-                    text = String.format("%.2f", stock.currentPrice),
-                    style = PriceDisplayStyle,
-                    color = MaterialTheme.colorScheme.onSurface
+                    text = stock.symbol,
+                    style = CodeTextStyle,
+                    color = colors.textSecondary,
+                    maxLines = 1
                 )
-                Spacer(modifier = Modifier.width(10.dp))
-                Surface(
-                    color = badgeBg,
-                    shape = RoundedCornerShape(6.dp)
-                ) {
-                    Text(
-                        text = (if (isUp) "+" else "") + String.format("%.2f%%", stock.changeRate),
-                        color = trendColor,
-                        style = SmallPriceStyle,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                    )
-                }
+                Text(
+                    text = focusMetric,
+                    style = CodeTextStyle.copy(fontSize = 11.sp),
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
+
+        Spacer(modifier = Modifier.width(8.dp))
+
+        TickFlashPriceText(
+            price = stock.currentPrice,
+            formattedText = String.format(Locale.US, "%.2f", stock.currentPrice),
+            baseColor = colors.textPrimary,
+            isRedUp = isRedUp,
+            style = RowPriceStyle,
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(68.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        PercentChangePill(
+            changeRatePct = stock.changeRate,
+            isRedUp = isRedUp
+        )
     }
 }
 
 @Composable
 private fun RankingErrorBlock(message: String, onRetry: () -> Unit) {
+    val colors = FintechTheme.colors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "榜单加载失败：$message",
+            style = CodeTextStyle,
+            color = colors.textSecondary
+        )
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(colors.bgInteractive)
+                .border(0.5.dp, colors.hairline, RoundedCornerShape(6.dp))
+                .clickable(onClick = onRetry)
+                .padding(horizontal = 16.dp, vertical = 7.dp)
+        ) {
+            Text(
+                text = "重新加载",
+                style = CodeTextStyle.copy(fontWeight = FontWeight.Medium),
+                color = colors.textPrimary
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyMonitorHint(text: String) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(140.dp),
+            .padding(vertical = 48.dp),
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = "榜单加载失败：$message",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.outline
-            )
-            TextButton(onClick = onRetry) { Text("重试") }
-        }
-    }
-}
-
-@Composable
-fun MarketIndicesCard(overview: MarketOverview) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(12.dp)
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "核心指数",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = "更新时间 ${overview.lastUpdateTime}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.outline
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                overview.indices.forEach { index ->
-                    IndexColumnItem(
-                        index = index,
-                        isRedUp = overview.marketType.isRedUp(),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun IndexColumnItem(
-    index: MarketIndex,
-    isRedUp: Boolean,
-    modifier: Modifier = Modifier
-) {
-    val isUp = index.changeRate >= 0
-    val color: Color = if (isRedUp) {
-        if (isUp) StockRedUp else StockGreenDown
-    } else {
-        if (isUp) StockGreenDown else StockRedUp
-    }
-
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
         Text(
-            text = index.name,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = String.format("%.2f", index.current),
-            style = PriceDisplayStyle,
-            color = color
-        )
-        Text(
-            text = (if (isUp) "+" else "") + String.format("%.2f%%", index.changeRate),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = color
+            text = text,
+            style = CodeTextStyle,
+            color = FintechTheme.colors.textMuted
         )
     }
 }
 
+/**
+ * 7×24 财经电报时间轴行（财联社 / 富途要闻极简范式）：
+ * 左侧固定时间轴轨道（时间戳 + 语义状态圆点 + 0.5.dp 极细竖线），
+ * 右侧标的标签 + 事实标题 + 2.dp 竖轨 AI 解读，完全摆脱传统安卓卡片感。
+ */
 @Composable
-fun MarketBreadthCard(overview: MarketOverview) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(12.dp)
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Text(
-                text = "全市场统计",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(text = "上涨家数: ${overview.upCount}", color = StockRedUp, style = MaterialTheme.typography.bodyMedium)
-                Text(text = "平盘: ${overview.flatCount}", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.bodyMedium)
-                Text(text = "下跌家数: ${overview.downCount}", color = StockGreenDown, style = MaterialTheme.typography.bodyMedium)
-            }
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "两市预估成交额: ${overview.totalTurnover}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline
-            )
-        }
-    }
-}
-
-@Composable
-fun MarketEventCard(
+private fun FinancialWireEventRow(
     event: MarketEvent,
-    onCardClick: () -> Unit,
+    isLast: Boolean,
+    onRowClick: () -> Unit,
     onCreateTask: () -> Unit
 ) {
-    Card(
+    val colors = FintechTheme.colors
+    val dotColor = when (event.eventType) {
+        EventType.MARKET_ANOMALY -> colors.stockUp
+        EventType.AI_INSIGHT -> AiAccent
+        EventType.RULE_TRIGGER -> WarningAmber
+        EventType.NEWS_EVENT -> BrandPrimary
+    }
+
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onCardClick),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(12.dp)
+            .height(IntrinsicSize.Min)
+            .fintechRowClickable(onClick = onRowClick)
+            .padding(horizontal = 16.dp)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        // 左侧 7×24 时间轴轨道
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .width(42.dp)
+                .fillMaxHeight()
+                .padding(top = 14.dp)
+        ) {
+            Text(
+                text = event.timestamp.takeLast(5).ifBlank { event.timestamp },
+                style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                color = colors.textMuted,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            if (!isLast) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .width(0.5.dp)
+                        .weight(1f)
+                        .background(colors.hairline)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(8.dp))
+
+        // 右侧电报正文
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(top = 12.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                EventTypeBadge(type = event.eventType)
-                Text(
-                    text = event.timestamp,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.outline
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    EventTypeBadge(type = event.eventType)
+                    MarketBoardTag(symbol = event.stockSymbol)
+                    Text(
+                        text = event.stockName,
+                        style = StockNameStyle.copy(fontSize = 14.sp),
+                        color = colors.textPrimary,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = event.stockSymbol,
+                        style = CodeTextStyle.copy(fontSize = 11.sp),
+                        color = colors.textMuted,
+                        maxLines = 1
+                    )
+                }
             }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = event.stockName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = event.stockSymbol,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.outline
-                )
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
 
             Text(
                 text = event.factSummary,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
+                style = NumericStyle.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    lineHeight = 20.sp
+                ),
+                color = colors.textPrimary
             )
 
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(AiAccentContainer.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
-                    .padding(8.dp)
+                    .height(IntrinsicSize.Min)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(colors.bgSurface)
+                    .border(0.5.dp, colors.hairline, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column {
+                Box(
+                    modifier = Modifier
+                        .width(2.dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(AiAccent)
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
-                        text = "AI 解读：${event.aiExplanation}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = event.aiExplanation,
+                        style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                        color = colors.textSecondary
                     )
                     if (event.dataSourceTime.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "依据行情时段: ${event.dataSourceTime} | 生成: ${event.analysisGeneratedTime}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline
+                            text = "行情 ${event.dataSourceTime} · AI ${event.analysisGeneratedTime}",
+                            style = CodeTextStyle.copy(fontSize = 10.sp),
+                            color = colors.textMuted
                         )
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
-                    onClick = onCreateTask,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier.height(32.dp)
-                ) {
-                    Icon(imageVector = AppIcons.AddAlert, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(text = "设为监控", style = MaterialTheme.typography.labelSmall)
-                }
-                Spacer(modifier = Modifier.width(8.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clickable(onClick = onCardClick)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(colors.bgInteractive)
+                        .clickable(onClick = onCreateTask)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.AddAlert,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = "设为监控",
+                        style = BadgeTextStyle.copy(fontSize = 10.sp),
+                        color = colors.textPrimary
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable(onClick = onRowClick)
                 ) {
                     Text(
-                        text = "详情",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = BrandPrimary,
-                        fontWeight = FontWeight.Bold
+                        text = "盘口详情",
+                        style = BadgeTextStyle.copy(fontSize = 11.sp),
+                        color = BrandPrimary
                     )
                     Icon(
                         imageVector = AppIcons.KeyboardArrowRight,
                         contentDescription = null,
                         tint = BrandPrimary,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                 }
+            }
+
+            if (!isLast) {
+                Spacer(modifier = Modifier.height(2.dp))
+                FintechHairline()
             }
         }
     }
 }
 
 @Composable
-fun EventTypeBadge(type: EventType) {
-    val bgColor: Color
-    val textColor: Color
-    when (type) {
-        EventType.RULE_TRIGGER -> {
-            bgColor = MaterialTheme.colorScheme.primaryContainer
-            textColor = MaterialTheme.colorScheme.primary
-        }
-        EventType.AI_INSIGHT -> {
-            bgColor = AiAccentContainer
-            textColor = AiAccent
-        }
-        EventType.MARKET_ANOMALY -> {
-            bgColor = Color(0xFFFFEBEE)
-            textColor = StockRedUp
-        }
-        EventType.NEWS_EVENT -> {
-            bgColor = Color(0xFFE8F0FE)
-            textColor = BrandPrimary
-        }
+private fun EventTypeBadge(type: EventType) {
+    val colors = FintechTheme.colors
+    val (bgColor, textColor) = when (type) {
+        EventType.RULE_TRIGGER -> Color(0x24F5A623) to WarningAmber
+        EventType.AI_INSIGHT -> AiAccentContainer to AiAccent
+        EventType.MARKET_ANOMALY -> colors.stockUpPillBg to colors.stockUp
+        EventType.NEWS_EVENT -> BrandPrimaryContainer to BrandPrimary
     }
 
-    Surface(
-        color = bgColor,
-        shape = RoundedCornerShape(4.dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .clip(RoundedCornerShape(3.dp))
+            .background(bgColor)
+            .padding(horizontal = 5.dp, vertical = 2.dp)
     ) {
         Text(
             text = type.label,
             color = textColor,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            style = BadgeTextStyle.copy(fontSize = 10.sp)
+        )
+    }
+}
+
+@DevicePreviews
+@Composable
+private fun MonitorScreenDevicePreview() {
+    StockMonitorPreview {
+        MonitorContent(
+            state = PreviewFixtures.monitorState,
+            windowInfo = rememberAppWindowInfo(),
+            onIntent = {}
+        )
+    }
+}
+
+@ThemePreviews
+@Composable
+private fun MonitorScreenThemePreview() {
+    StockMonitorAdaptiveThemePreview {
+        MonitorContent(
+            state = PreviewFixtures.monitorState,
+            windowInfo = rememberAppWindowInfo(),
+            onIntent = {}
+        )
+    }
+}
+
+@ThemePreviews
+@Composable
+private fun MonitorRankingTabPreview() {
+    StockMonitorAdaptiveThemePreview {
+        MonitorContent(
+            state = PreviewFixtures.monitorState.copy(activeFeedTab = MonitorFeedTab.RANKING),
+            windowInfo = rememberAppWindowInfo(),
+            onIntent = {}
         )
     }
 }

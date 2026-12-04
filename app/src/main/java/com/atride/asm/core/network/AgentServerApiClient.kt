@@ -290,13 +290,20 @@ class AgentServerApiClient(
     }
 
     suspend fun checkHealth(): ApiResult<ServerHealthDto> = runSafe {
-        val baseUrl = configStore.currentConfig().normalizedAgentServerUrl
+        val cfg = configStore.currentConfig()
+        val baseUrl = cfg.normalizedAgentServerUrl
         val resp = httpClient.get("$baseUrl/health") {
             timeout {
                 connectTimeoutMillis = 5_000
                 requestTimeoutMillis = 8_000
             }
             headers.remove(HttpHeaders.Referrer)
+            if (cfg.apiKey.isNotBlank()) {
+                header("X-DeepSeek-Api-Key", cfg.apiKey.trim())
+                header("X-DeepSeek-Base-Url", cfg.normalizedBaseUrl)
+                header("X-DeepSeek-Model", cfg.normalizedModel)
+                header("X-DeepSeek-Thinking", cfg.enableThinking.toString())
+            }
         }
         val body = resp.bodyAsText()
         if (!resp.status.isSuccess()) error("Agent Server 状态异常 (HTTP ${resp.status.value})")
@@ -480,13 +487,20 @@ class AgentServerApiClient(
     // -------------------------------------------------------------------------
 
     suspend fun getActivePortfolioDashboard(portfolioId: String? = null): ApiResult<PortfolioDashboard> = runSafe {
-        val baseUrl = configStore.currentConfig().normalizedAgentServerUrl
+        val cfg = configStore.currentConfig()
+        val baseUrl = cfg.normalizedAgentServerUrl
         val resp = httpClient.get("$baseUrl/api/v1/portfolios/active/dashboard") {
             timeout {
                 connectTimeoutMillis = 6_000
                 requestTimeoutMillis = 12_000
             }
             headers.remove(HttpHeaders.Referrer)
+            if (cfg.apiKey.isNotBlank()) {
+                header("X-DeepSeek-Api-Key", cfg.apiKey.trim())
+                header("X-DeepSeek-Base-Url", cfg.normalizedBaseUrl)
+                header("X-DeepSeek-Model", cfg.normalizedModel)
+                header("X-DeepSeek-Thinking", cfg.enableThinking.toString())
+            }
             if (!portfolioId.isNullOrBlank()) parameter("portfolioId", portfolioId)
         }
         val raw = resp.bodyAsText()
@@ -570,7 +584,7 @@ class AgentServerApiClient(
         val resp = httpClient.post("$baseUrl/api/v1/portfolios/$portfolioId/refresh-valuation") {
             timeout {
                 connectTimeoutMillis = 8_000
-                requestTimeoutMillis = 35_000
+                requestTimeoutMillis = 45_000
             }
             headers.remove(HttpHeaders.Referrer)
         }

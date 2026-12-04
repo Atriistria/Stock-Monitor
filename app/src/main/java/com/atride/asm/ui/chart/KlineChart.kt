@@ -2,10 +2,13 @@ package com.atride.asm.ui.chart
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,122 +18,306 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.atride.asm.core.model.CandleBar
+import com.atride.asm.ui.ComponentThemePreviews
+import com.atride.asm.ui.PreviewFixtures
+import com.atride.asm.ui.StockMonitorAdaptiveThemePreview
+import com.atride.asm.ui.component.FintechHairline
 import com.atride.asm.ui.theme.AiAccent
+import com.atride.asm.ui.theme.BadgeTextStyle
 import com.atride.asm.ui.theme.BrandPrimary
-import com.atride.asm.ui.theme.StockGreenDown
-import com.atride.asm.ui.theme.StockRedUp
-import com.atride.asm.ui.theme.WarningAmber
+import com.atride.asm.ui.theme.CodeTextStyle
+import com.atride.asm.ui.theme.FintechTheme
+import com.atride.asm.ui.theme.MarketTagSz
+import com.atride.asm.ui.theme.NumericStyle
+import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
+enum class KlineSubIndicator(val label: String) {
+    VOL("成交量"),
+    MACD("MACD"),
+    KDJ("KDJ"),
+    RSI("RSI")
+}
+
+internal class KlineIndicators(
+    val volMa5: DoubleArray,
+    val volMa10: DoubleArray,
+    val macdDif: DoubleArray,
+    val macdDea: DoubleArray,
+    val macdHist: DoubleArray,
+    val kdjK: DoubleArray,
+    val kdjD: DoubleArray,
+    val kdjJ: DoubleArray,
+    val rsi6: DoubleArray,
+    val rsi12: DoubleArray,
+    val rsi24: DoubleArray
+)
+
+internal fun computeKlineIndicators(candles: List<CandleBar>): KlineIndicators {
+    val n = candles.size
+    val volMa5 = DoubleArray(n) { Double.NaN }
+    val volMa10 = DoubleArray(n) { Double.NaN }
+    val macdDif = DoubleArray(n) { Double.NaN }
+    val macdDea = DoubleArray(n) { Double.NaN }
+    val macdHist = DoubleArray(n) { Double.NaN }
+    val kdjK = DoubleArray(n) { Double.NaN }
+    val kdjD = DoubleArray(n) { Double.NaN }
+    val kdjJ = DoubleArray(n) { Double.NaN }
+    val rsi6 = DoubleArray(n) { Double.NaN }
+    val rsi12 = DoubleArray(n) { Double.NaN }
+    val rsi24 = DoubleArray(n) { Double.NaN }
+
+    if (n == 0) {
+        return KlineIndicators(volMa5, volMa10, macdDif, macdDea, macdHist, kdjK, kdjD, kdjJ, rsi6, rsi12, rsi24)
+    }
+
+    // 1. 成交量均线 VOL MA5 / MA10
+    val volPrefix = DoubleArray(n + 1)
+    for (i in 0 until n) volPrefix[i + 1] = volPrefix[i] + candles[i].volume.toDouble()
+    for (i in 0 until n) {
+        if (i + 1 >= 5) volMa5[i] = (volPrefix[i + 1] - volPrefix[i + 1 - 5]) / 5.0
+        if (i + 1 >= 10) volMa10[i] = (volPrefix[i + 1] - volPrefix[i + 1 - 10]) / 10.0
+    }
+
+    // 2. MACD(12, 26, 9) — A 股标准口径 MACD = (DIF - DEA) * 2
+    var ema12 = candles[0].close
+    var ema26 = candles[0].close
+    var dea = 0.0
+    for (i in 0 until n) {
+        val c = candles[i].close
+        if (i > 0) {
+            ema12 = ema12 * (11.0 / 13.0) + c * (2.0 / 13.0)
+            ema26 = ema26 * (25.0 / 27.0) + c * (2.0 / 27.0)
+        }
+        val dif = ema12 - ema26
+        dea = if (i == 0) dif else (dea * (8.0 / 10.0) + dif * (2.0 / 10.0))
+        macdDif[i] = dif
+        macdDea[i] = dea
+        macdHist[i] = (dif - dea) * 2.0
+    }
+
+    // 3. KDJ(9, 3, 3) — A 股标准口径（初值 50）
+    var k = 50.0
+    var d = 50.0
+    for (i in 0 until n) {
+        val winStart = (i - 8).coerceAtLeast(0)
+        var high9 = Double.NEGATIVE_INFINITY
+        var low9 = Double.POSITIVE_INFINITY
+        for (j in winStart..i) {
+            if (candles[j].high > high9) high9 = candles[j].high
+            if (candles[j].low < low9) low9 = candles[j].low
+        }
+        val rsv = if (high9 > low9) ((candles[i].close - low9) / (high9 - low9)) * 100.0 else 50.0
+        k = (2.0 / 3.0) * k + (1.0 / 3.0) * rsv
+        d = (2.0 / 3.0) * d + (1.0 / 3.0) * k
+        val jVal = 3.0 * k - 2.0 * d
+        kdjK[i] = k
+        kdjD[i] = d
+        kdjJ[i] = jVal
+    }
+
+    // 4. RSI(6, 12, 24) — Wilder 平滑
+    fun fillRsi(period: Int, target: DoubleArray) {
+        var avgGain = 0.0
+        var avgLoss = 0.0
+        for (i in 1 until n) {
+            val diff = candles[i].close - candles[i - 1].close
+            val gain = if (diff > 0.0) diff else 0.0
+            val loss = if (diff < 0.0) -diff else 0.0
+            when {
+                i < period -> {
+                    avgGain += gain
+                    avgLoss += loss
+                }
+                i == period -> {
+                    avgGain = (avgGain + gain) / period
+                    avgLoss = (avgLoss + loss) / period
+                    target[i] = if (avgLoss == 0.0) 100.0 else 100.0 - 100.0 / (1.0 + avgGain / avgLoss)
+                }
+                else -> {
+                    avgGain = (avgGain * (period - 1) + gain) / period
+                    avgLoss = (avgLoss * (period - 1) + loss) / period
+                    target[i] = if (avgLoss == 0.0) 100.0 else 100.0 - 100.0 / (1.0 + avgGain / avgLoss)
+                }
+            }
+        }
+    }
+    fillRsi(6, rsi6)
+    fillRsi(12, rsi12)
+    fillRsi(24, rsi24)
+
+    return KlineIndicators(volMa5, volMa10, macdDif, macdDea, macdHist, kdjK, kdjD, kdjJ, rsi6, rsi12, rsi24)
+}
+
 /**
- * 纯 Compose Canvas 实现的交互式 K 线图（蜡烛主图 + MA5/10/20 均线 + 成交量副图 + 拖拽/缩放/十字光标）。
- *
- * 完整绘制流程（6 步）：
- * 1. **视口切片**：并不一次画完上百根历史 K 线，而是维护「一屏看几根 [visibleCount]」与「当前起点 [startIndex]」，
- *    切出 `visibleCandles = candles.subList(start, end)` 进行绘制；拖动/缩放只改这两个整数并重组。
- * 2. **坐标映射**：扫描 `visibleCandles` 得到最高价 `maxPrice` 与最低价 `minPrice`，
- *    套用倒置公式 `y = top + (maxPrice - price) / (maxPrice - minPrice) * mainHeight` 把价格转成屏幕像素 Y。
- * 3. **画每根蜡烛**：平分宽度得到格子宽 `slotWidth` 与中心 `centerX`，画一根 `high -> low` 细影线 + 一个 `open <-> close` 实体矩形。
- * 4. **叠画 MA 均线**：分别把可见区间内非 NaN 的 MA5 / MA10 / MA20 连成折线 Path 绘制。
- * 5. **画成交量副图**：在下方 24% 高度对齐同一套 `centerX` 与 `bodyWidth` 绘制成交量柱子。
- * 6. **手势交互**：单指横向拖动平移历史（纵向滑动放行给外层滚动）、双指捏合调整 `visibleCount`、点击激活十字光标查单日 OHLC。
+ * 专业证券终端级交互式 K 线图（同花顺 / 富途 / 雪球范式）：
+ * - 主图：红绿蜡烛 + MA5/MA10/MA20/MA60 四均线 + 可视区最高/最低点箭头标注 + 最新收盘虚线价签；
+ * - 副图：一键切换 成交量(VOL含均量线) / MACD / KDJ / RSI 四大专业指标；
+ * - 交互：浮点无级双指捏合缩放（以两指中心为锚点）+ 单指像素级平滑左右拖动历史 + 点击/长按拖动十字光标 +
+ *   自动避让手指的悬浮 OHLCV 详情浮窗 + 单手快捷「− / + / 最新」缩放按钮。
  */
 @Composable
 fun KlineChart(
     candles: List<CandleBar>,
     isRedUp: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onScrubCandleChange: (CandleBar?) -> Unit = {}
 ) {
+    val colors = FintechTheme.colors
     if (candles.isEmpty()) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Text(
                 text = "暂无 K 线数据",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.outline
+                style = CodeTextStyle,
+                color = colors.textMuted
             )
         }
         return
     }
 
-    // 默认一屏看 48 根，贴靠最右侧最新交易日
-    var visibleCount by remember(candles.size) {
-        mutableIntStateOf(minOf(48, candles.size).coerceAtLeast(10))
+    val indicators = remember(candles) { computeKlineIndicators(candles) }
+    var activeIndicator by remember { mutableStateOf(KlineSubIndicator.VOL) }
+
+    val minVisibleF = minOf(14, candles.size).toFloat().coerceAtLeast(1f)
+    val maxVisibleF = minOf(180, candles.size).toFloat().coerceAtLeast(minVisibleF)
+    val defaultVisibleF = minOf(52, candles.size).toFloat().coerceIn(minVisibleF, maxVisibleF)
+
+    var visibleCountF by remember(candles) { mutableFloatStateOf(defaultVisibleF) }
+    var rightEdgeF by remember(candles) { mutableFloatStateOf(candles.size.toFloat()) }
+    var selectedGlobalIndex by remember(candles) { mutableStateOf<Int?>(null) }
+
+    val visCount = visibleCountF.roundToInt().coerceIn(minVisibleF.toInt(), maxVisibleF.toInt())
+    val endExclusive = rightEdgeF.roundToInt().coerceIn(visCount, candles.size)
+    val startIdx = (endExclusive - visCount).coerceAtLeast(0)
+    val visibleCandles = candles.subList(startIdx, endExclusive)
+
+    val scrubbedCandle = selectedGlobalIndex?.let { idx ->
+        if (idx in startIdx until endExclusive) candles[idx] else null
     }
-    var startIndex by remember(candles.size) {
-        mutableIntStateOf((candles.size - minOf(48, candles.size)).coerceAtLeast(0))
+    val activeGlobalIdx = scrubbedCandle?.let { selectedGlobalIndex } ?: (endExclusive - 1)
+    val activeCandle = candles[activeGlobalIdx]
+    val prevCandleClose = if (activeGlobalIdx > 0) candles[activeGlobalIdx - 1].close else activeCandle.open
+
+    LaunchedEffect(scrubbedCandle) {
+        onScrubCandleChange(scrubbedCandle)
     }
-    var selectedOffset by remember(candles) { mutableStateOf<Int?>(null) }
+    DisposableEffect(Unit) {
+        onDispose { onScrubCandleChange(null) }
+    }
 
-    val safeVisibleCount = visibleCount.coerceIn(minOf(15, candles.size), minOf(120, candles.size))
-    val maxStart = (candles.size - safeVisibleCount).coerceAtLeast(0)
-    val safeStart = startIndex.coerceIn(0, maxStart)
-    val visibleCandles = candles.subList(safeStart, (safeStart + safeVisibleCount).coerceAtMost(candles.size))
-
-    val activeCandle = selectedOffset?.let { visibleCandles.getOrNull(it) } ?: visibleCandles.last()
-
-    val upColor = if (isRedUp) StockRedUp else StockGreenDown
-    val downColor = if (isRedUp) StockGreenDown else StockRedUp
-    val ma5Color = WarningAmber
+    val upColor = if (isRedUp) colors.stockUp else colors.stockDown
+    val downColor = if (isRedUp) colors.stockDown else colors.stockUp
+    val ma5Color = colors.avgPriceLine
     val ma10Color = BrandPrimary
     val ma20Color = AiAccent
-    val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
-    val crosshairColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-    val maPath = remember { Path() }
+    val ma60Color = MarketTagSz
+    val hairlineColor = colors.hairline
+    val crosshairColor = colors.textSecondary.copy(alpha = 0.85f)
+    val axisTextColor = colors.textMuted
+    val calloutTextColor = colors.textPrimary
+    val latestLineColor = if (activeCandle.close >= activeCandle.open) upColor else downColor
+    val tagBgColor = colors.bgInteractive
+    val canvasBg = colors.bgCanvas
 
-    // 扫描当前视口内所有高/低点与均线，动态计算上下天花板/地板价格并留 4% 呼吸边距
-    val rawMax = visibleCandles.maxOf { bar ->
-        listOf(bar.high, bar.ma5, bar.ma10, bar.ma20)
-            .filterNot { it.isNaN() }
-            .max()
+    val textMeasurer = rememberTextMeasurer()
+    val axisStyle = remember(axisTextColor) {
+        CodeTextStyle.copy(fontSize = 9.sp, color = axisTextColor)
     }
-    val rawMin = visibleCandles.minOf { bar ->
-        listOf(bar.low, bar.ma5, bar.ma10, bar.ma20)
-            .filterNot { it.isNaN() }
-            .min()
+    val calloutStyle = remember(calloutTextColor) {
+        CodeTextStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.Medium, color = calloutTextColor)
     }
-    val rawRange = (rawMax - rawMin).coerceAtLeast(rawMax * 0.005).coerceAtLeast(0.01)
-    val maxPrice = rawMax + rawRange * 0.04
-    val minPrice = rawMin - rawRange * 0.04
+    val pillLabelStyle = remember {
+        BadgeTextStyle.copy(fontSize = 9.sp, color = Color.White)
+    }
+
+    val linePath = remember { Path() }
+
+    // 扫描可见区最高/最低（含 MA 均线）
+    var rawMax = Double.NEGATIVE_INFINITY
+    var rawMin = Double.POSITIVE_INFINITY
+    var peakLocalIdx = 0
+    var peakPrice = Double.NEGATIVE_INFINITY
+    var troughLocalIdx = 0
+    var troughPrice = Double.POSITIVE_INFINITY
+
+    visibleCandles.forEachIndexed { localIdx, bar ->
+        if (bar.high > peakPrice) {
+            peakPrice = bar.high
+            peakLocalIdx = localIdx
+        }
+        if (bar.low < troughPrice) {
+            troughPrice = bar.low
+            troughLocalIdx = localIdx
+        }
+        val hiCandidates = listOf(bar.high, bar.ma5, bar.ma10, bar.ma20, bar.ma60)
+        for (v in hiCandidates) {
+            if (!v.isNaN() && v > rawMax) rawMax = v
+        }
+        val loCandidates = listOf(bar.low, bar.ma5, bar.ma10, bar.ma20, bar.ma60)
+        for (v in loCandidates) {
+            if (!v.isNaN() && v < rawMin) rawMin = v
+        }
+    }
+    if (!rawMax.isFinite() || !rawMin.isFinite()) {
+        rawMax = 1.0
+        rawMin = 0.0
+    }
+    val rawRange = (rawMax - rawMin).coerceAtLeast(rawMax * 0.006).coerceAtLeast(0.01)
+    val maxPrice = rawMax + rawRange * 0.09
+    val minPrice = rawMin - rawRange * 0.09
     val priceRange = (maxPrice - minPrice).coerceAtLeast(0.01)
 
+    val isZoomedOrPanned = abs(visibleCountF - defaultVisibleF) > 1.5f || endExclusive < candles.size
+
     Column(modifier = modifier) {
-        // 顶部均线图例 + 十字光标精确 OHLC 信息栏
-        KlineLegendBar(
-            candle = activeCandle,
-            isCrosshairActive = selectedOffset != null,
-            upColor = upColor,
-            downColor = downColor,
-            ma5Color = ma5Color,
-            ma10Color = ma10Color,
-            ma20Color = ma20Color
-        )
+        // 1. 顶部四均线实时读数条 (MA5 / MA10 / MA20 / MA60)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("MA5 ${fmtMa(activeCandle.ma5)}", style = CodeTextStyle.copy(fontSize = 10.sp), color = ma5Color, maxLines = 1)
+            Text("MA10 ${fmtMa(activeCandle.ma10)}", style = CodeTextStyle.copy(fontSize = 10.sp), color = ma10Color, maxLines = 1)
+            Text("MA20 ${fmtMa(activeCandle.ma20)}", style = CodeTextStyle.copy(fontSize = 10.sp), color = ma20Color, maxLines = 1)
+            Text("MA60 ${fmtMa(activeCandle.ma60)}", style = CodeTextStyle.copy(fontSize = 10.sp), color = ma60Color, maxLines = 1)
+        }
 
-        Spacer(modifier = Modifier.height(6.dp))
-
+        // 2. 主图 + 副图联动画布（支持无级双指缩放 + 平滑平移 + 十字光标 + 避让悬浮窗）
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -139,47 +326,69 @@ fun KlineChart(
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
-                    // 点击激活/移动/收起十字光标
-                    .pointerInput(visibleCandles.size, safeStart) {
-                        detectTapGestures(
-                            onTap = { offset ->
-                                val slotWidth = size.width / visibleCandles.size.coerceAtLeast(1)
-                                val idx = (offset.x / slotWidth).toInt().coerceIn(0, visibleCandles.lastIndex)
-                                selectedOffset = if (selectedOffset == idx) null else idx
-                            }
-                        )
-                    }
-                    // 单指横向拖拽看历史 + 双指捏合缩放看多/少根数
-                    .pointerInput(candles.size) {
+                    .pointerInput(candles) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
+                            val downTime = System.currentTimeMillis()
                             val startX = down.position.x
                             val startY = down.position.y
-                            var horizontalLocked = false
-                            var dragAccumulatorPx = 0f
                             var prevSingleX = startX
+                            var horizontalLocked = false
+                            var movedBeyondSlop = false
+                            var multiTouchUsed = false
+                            var scrubbingCrosshair = selectedGlobalIndex != null
 
                             while (true) {
                                 val event = awaitPointerEvent()
-                                val pressedCount = event.changes.count { it.pressed }
-                                if (pressedCount == 0) break
-
-                                if (pressedCount >= 2) {
-                                    // 双指缩放：张开放大(减少 visibleCount)，捏合缩小(增大 visibleCount)
-                                    val zoom = event.calculateZoom()
-                                    if (zoom != 1f) {
-                                        event.changes.forEach { it.consume() }
-                                        val oldCount = visibleCount
-                                        val newCount = (oldCount / zoom).roundToInt()
-                                            .coerceIn(minOf(15, candles.size), minOf(120, candles.size))
-                                        if (newCount != oldCount) {
-                                            val centerIdx = startIndex + oldCount / 2
-                                            visibleCount = newCount
-                                            startIndex = (centerIdx - newCount / 2)
-                                                .coerceIn(0, (candles.size - newCount).coerceAtLeast(0))
-                                            selectedOffset = null
-                                        }
+                                val pressedChanges = event.changes.filter { it.pressed }
+                                if (pressedChanges.isEmpty()) {
+                                    // 单击切换十字光标开关
+                                    if (!movedBeyondSlop && !multiTouchUsed) {
+                                        val curVis = visibleCountF.roundToInt()
+                                            .coerceIn(minVisibleF.toInt(), maxVisibleF.toInt())
+                                        val curEnd = rightEdgeF.roundToInt().coerceIn(curVis, candles.size)
+                                        val curStart = (curEnd - curVis).coerceAtLeast(0)
+                                        val slotW = size.width.toFloat() / curVis.coerceAtLeast(1)
+                                        val tappedLocal = (startX / slotW).toInt().coerceIn(0, curVis - 1)
+                                        val tappedGlobal = curStart + tappedLocal
+                                        selectedGlobalIndex = if (selectedGlobalIndex != null) null else tappedGlobal
                                     }
+                                    break
+                                }
+
+                                // 双指捏合无级缩放（以两指中点为锚点，浮点精度零丢帧）
+                                if (pressedChanges.size >= 2) {
+                                    multiTouchUsed = true
+                                    movedBeyondSlop = true
+                                    scrubbingCrosshair = false
+                                    selectedGlobalIndex = null
+
+                                    val zoom = event.calculateZoom()
+                                    if (zoom.isFinite() && zoom > 0.05f && abs(zoom - 1f) > 0.0005f) {
+                                        event.changes.forEach { it.consume() }
+                                        val centroid = event.calculateCentroid(useCurrent = true)
+                                        val anchorRatio = if (centroid != Offset.Unspecified && size.width > 0) {
+                                            (centroid.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                        } else {
+                                            0.5f
+                                        }
+                                        val anchorIdx = (rightEdgeF - visibleCountF) + anchorRatio * visibleCountF
+                                        val newVisible = (visibleCountF / zoom).coerceIn(minVisibleF, maxVisibleF)
+                                        val newRight = (anchorIdx + (1f - anchorRatio) * newVisible)
+                                            .coerceIn(newVisible, candles.size.toFloat())
+                                        visibleCountF = newVisible
+                                        rightEdgeF = newRight
+                                    } else {
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                    // 防止松开一根手指瞬间跳动
+                                    prevSingleX = pressedChanges.first().position.x
+                                    continue
+                                }
+
+                                // 单指处理：如果刚刚结束双指操作，等待松手再开始新拖拽
+                                if (multiTouchUsed) {
+                                    event.changes.forEach { it.consume() }
                                     continue
                                 }
 
@@ -188,30 +397,46 @@ fun KlineChart(
 
                                 val totalDx = change.position.x - startX
                                 val totalDy = change.position.y - startY
-                                if (!horizontalLocked && (abs(totalDx) > 8f || abs(totalDy) > 8f)) {
-                                    if (abs(totalDx) >= abs(totalDy)) {
+
+                                // 长按 260ms 未明显移动自动激活十字光标查价模式
+                                if (!movedBeyondSlop && !scrubbingCrosshair &&
+                                    (System.currentTimeMillis() - downTime) >= 260L &&
+                                    abs(totalDx) < 12f && abs(totalDy) < 12f
+                                ) {
+                                    scrubbingCrosshair = true
+                                    horizontalLocked = true
+                                    movedBeyondSlop = true
+                                }
+
+                                if (!horizontalLocked && (abs(totalDx) > 7f || abs(totalDy) > 7f)) {
+                                    movedBeyondSlop = true
+                                    if (abs(totalDx) >= abs(totalDy) * 0.85f) {
                                         horizontalLocked = true
                                         prevSingleX = change.position.x
                                     } else {
-                                        // 纵向滑动不消费，放行给详情页外层 verticalScroll
+                                        // 纵向滑动立即交还外层列表滚动
                                         break
                                     }
                                 }
 
                                 if (horizontalLocked) {
                                     change.consume()
-                                    val stepDx = change.position.x - prevSingleX
-                                    prevSingleX = change.position.x
-                                    dragAccumulatorPx += stepDx
+                                    val curVis = visibleCountF.roundToInt()
+                                        .coerceIn(minVisibleF.toInt(), maxVisibleF.toInt())
+                                    val curEnd = rightEdgeF.roundToInt().coerceIn(curVis, candles.size)
+                                    val curStart = (curEnd - curVis).coerceAtLeast(0)
+                                    val slotW = size.width.toFloat() / curVis.coerceAtLeast(1)
 
-                                    val slotWidth = size.width / visibleCount.coerceAtLeast(1)
-                                    val shiftBars = (dragAccumulatorPx / slotWidth).toInt()
-                                    if (shiftBars != 0) {
-                                        // 手指向右滑看更早的历史，startIndex 减小
-                                        startIndex = (startIndex - shiftBars)
-                                            .coerceIn(0, (candles.size - visibleCount).coerceAtLeast(0))
-                                        dragAccumulatorPx -= shiftBars * slotWidth
-                                        selectedOffset = null
+                                    if (scrubbingCrosshair) {
+                                        val localIdx = (change.position.x / slotW).toInt().coerceIn(0, curVis - 1)
+                                        selectedGlobalIndex = curStart + localIdx
+                                    } else {
+                                        val stepDx = change.position.x - prevSingleX
+                                        prevSingleX = change.position.x
+                                        if (slotW > 0.1f) {
+                                            rightEdgeF = (rightEdgeF - stepDx / slotW)
+                                                .coerceIn(visibleCountF, candles.size.toFloat())
+                                        }
                                     }
                                 }
                             }
@@ -220,239 +445,555 @@ fun KlineChart(
             ) {
                 val width = size.width
                 val height = size.height
-                val mainHeight = height * 0.72f
-                val gapHeight = height * 0.04f
-                val volumeTop = mainHeight + gapHeight
-                val volumeHeight = (height - volumeTop).coerceAtLeast(1f)
+                val mainTop = 2.dp.toPx()
+                val mainHeight = height * 0.63f
+                val mainBottom = mainTop + mainHeight
+                val subHeaderHeight = 18.dp.toPx()
+                val subTop = mainBottom + subHeaderHeight
+                val subBottom = height - 16.dp.toPx()
+                val subHeight = (subBottom - subTop).coerceAtLeast(12f)
+                val hairlinePx = 0.5.dp.toPx()
 
                 fun priceToY(price: Double): Float =
-                    ((maxPrice - price) / priceRange * mainHeight).toFloat()
+                    mainTop + ((maxPrice - price) / priceRange * mainHeight).toFloat()
 
-                // 1. 绘制 4 条横向价格网格线
-                for (step in 0..3) {
-                    val y = mainHeight * (step / 3f)
-                    drawLine(gridColor, Offset(0f, y), Offset(width, y), strokeWidth = 0.8.dp.toPx())
+                // --- A. 主图极细参考网格与右侧刻度 ---
+                for (step in 0..2) {
+                    val y = mainTop + mainHeight * (step / 2f)
+                    drawLine(hairlineColor, Offset(0f, y), Offset(width, y), strokeWidth = hairlinePx)
+                    val tickPrice = maxPrice - priceRange * (step / 2.0)
+                    val layout = textMeasurer.measure(fmtP(tickPrice), axisStyle)
+                    val textY = when (step) {
+                        0 -> y + 2.dp.toPx()
+                        2 -> y - layout.size.height - 2.dp.toPx()
+                        else -> y - layout.size.height / 2f
+                    }
+                    drawText(
+                        textLayoutResult = layout,
+                        topLeft = Offset(width - layout.size.width - 6.dp.toPx(), textY)
+                    )
                 }
-                drawLine(gridColor, Offset(0f, volumeTop), Offset(width, volumeTop), strokeWidth = 0.8.dp.toPx())
+                drawLine(hairlineColor, Offset(0f, subTop), Offset(width, subTop), strokeWidth = hairlinePx)
+                drawLine(hairlineColor, Offset(0f, subBottom), Offset(width, subBottom), strokeWidth = hairlinePx)
 
                 val slotWidth = width / visibleCandles.size.coerceAtLeast(1)
-                val bodyWidth = (slotWidth * 0.68f).coerceAtLeast(1.5.dp.toPx())
-                val maxVol = visibleCandles.maxOf { it.volume }.coerceAtLeast(1L)
+                val bodyWidth = (slotWidth * 0.68f).coerceIn(1.5.dp.toPx(), 16.dp.toPx())
+                val wickWidth = (slotWidth * 0.10f).coerceIn(0.9.dp.toPx(), 1.4.dp.toPx())
 
-                // 2. 循环画每根 K 线的上下影线、实体矩形，以及下方对齐的成交量柱子
+                // --- B. 绘制每一根蜡烛（影线 + 实体） ---
                 visibleCandles.forEachIndexed { i, candle ->
                     val centerX = (i + 0.5f) * slotWidth
                     val isCandleUp = candle.close >= candle.open
-                    val color: Color = if (isCandleUp) upColor else downColor
+                    val color = if (isCandleUp) upColor else downColor
 
-                    // 2a. 上下影线 (Highest -> Lowest)
                     drawLine(
                         color = color,
                         start = Offset(centerX, priceToY(candle.high)),
                         end = Offset(centerX, priceToY(candle.low)),
-                        strokeWidth = 1.dp.toPx()
+                        strokeWidth = wickWidth
                     )
 
-                    // 2b. 蜡烛实体 (Open <-> Close)，十字星平盘给至少 1dp 高度保证可见
-                    val topY = priceToY(maxOf(candle.open, candle.close))
-                    val bottomY = priceToY(minOf(candle.open, candle.close))
-                    val bodyHeight = (bottomY - topY).coerceAtLeast(1.dp.toPx())
+                    val topY = priceToY(max(candle.open, candle.close))
+                    val bottomY = priceToY(min(candle.open, candle.close))
+                    val bodyH = (bottomY - topY).coerceAtLeast(1.dp.toPx())
                     drawRect(
                         color = color,
                         topLeft = Offset(centerX - bodyWidth / 2f, topY),
-                        size = Size(bodyWidth, bodyHeight)
-                    )
-
-                    // 2c. 成交量副图柱子
-                    val volBarHeight = (candle.volume.toFloat() / maxVol.toFloat()) * volumeHeight
-                    drawRect(
-                        color = color.copy(alpha = 0.75f),
-                        topLeft = Offset(centerX - bodyWidth / 2f, volumeTop + (volumeHeight - volBarHeight)),
-                        size = Size(bodyWidth, volBarHeight.coerceAtLeast(0.8.dp.toPx()))
+                        size = Size(bodyWidth, bodyH)
                     )
                 }
 
-                // 3. 叠加绘制 MA5 / MA10 / MA20 均线 Path（复用 remembered Path 避免每帧分配）
-                fun drawMaLine(color: Color, selector: (CandleBar) -> Double) {
-                    maPath.reset()
+                // --- C. MA5 / MA10 / MA20 / MA60 均线 ---
+                fun drawMainCurve(color: Color, selector: (CandleBar) -> Double) {
+                    linePath.reset()
                     var started = false
                     visibleCandles.forEachIndexed { i, candle ->
-                        val value = selector(candle)
-                        if (value.isNaN()) return@forEachIndexed
+                        val v = selector(candle)
+                        if (v.isNaN()) return@forEachIndexed
                         val x = (i + 0.5f) * slotWidth
-                        val y = priceToY(value)
+                        val y = priceToY(v)
                         if (!started) {
-                            maPath.moveTo(x, y)
+                            linePath.moveTo(x, y)
                             started = true
                         } else {
-                            maPath.lineTo(x, y)
+                            linePath.lineTo(x, y)
                         }
                     }
                     if (started) {
                         drawPath(
-                            path = maPath,
+                            path = linePath,
                             color = color,
-                            style = Stroke(width = 1.2.dp.toPx(), join = StrokeJoin.Round)
+                            style = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                    }
+                }
+                drawMainCurve(ma5Color) { it.ma5 }
+                drawMainCurve(ma10Color) { it.ma10 }
+                drawMainCurve(ma20Color) { it.ma20 }
+                drawMainCurve(ma60Color) { it.ma60 }
+
+                // --- D. 可视区最高 / 最低价箭头标注（同花顺 / 富途经典视觉） ---
+                fun drawExtremeCallout(localIdx: Int, price: Double, isPeak: Boolean) {
+                    val cx = (localIdx + 0.5f) * slotWidth
+                    val cy = priceToY(price)
+                    val pointLeft = cx > width * 0.55f
+                    val text = if (pointLeft) "${fmtP(price)} →" else "← ${fmtP(price)}"
+                    val layout = textMeasurer.measure(text, calloutStyle)
+                    val tx = if (pointLeft) {
+                        (cx - layout.size.width - 3.dp.toPx()).coerceAtLeast(4.dp.toPx())
+                    } else {
+                        (cx + 3.dp.toPx()).coerceAtMost(width - layout.size.width - 4.dp.toPx())
+                    }
+                    val ty = if (isPeak) {
+                        (cy - layout.size.height - 1.dp.toPx()).coerceAtLeast(mainTop + 1.dp.toPx())
+                    } else {
+                        (cy + 1.dp.toPx()).coerceAtMost(mainBottom - layout.size.height - 1.dp.toPx())
+                    }
+                    drawText(textLayoutResult = layout, topLeft = Offset(tx, ty))
+                }
+                drawExtremeCallout(peakLocalIdx, peakPrice, isPeak = true)
+                if (troughLocalIdx != peakLocalIdx) {
+                    drawExtremeCallout(troughLocalIdx, troughPrice, isPeak = false)
+                }
+
+                // --- E. 最新收盘虚线与右侧价签（仅在最新 K 线可见且未拖查价时显示） ---
+                if (endExclusive == candles.size && scrubbedCandle == null) {
+                    val lastBar = visibleCandles.last()
+                    val lastY = priceToY(lastBar.close).coerceIn(mainTop + 8.dp.toPx(), mainBottom - 8.dp.toPx())
+                    drawLine(
+                        color = latestLineColor.copy(alpha = 0.55f),
+                        start = Offset(0f, lastY),
+                        end = Offset(width, lastY),
+                        strokeWidth = 0.7.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f)
+                    )
+                    val tagLayout = textMeasurer.measure(fmtP(lastBar.close), pillLabelStyle)
+                    val padH = 4.dp.toPx()
+                    val padV = 2.dp.toPx()
+                    val pillW = tagLayout.size.width + padH * 2
+                    val pillH = tagLayout.size.height + padV * 2
+                    drawRoundRect(
+                        color = latestLineColor,
+                        topLeft = Offset(width - pillW - 2.dp.toPx(), lastY - pillH / 2f),
+                        size = Size(pillW, pillH),
+                        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                    )
+                    drawText(
+                        textLayoutResult = tagLayout,
+                        topLeft = Offset(width - pillW - 2.dp.toPx() + padH, lastY - tagLayout.size.height / 2f)
+                    )
+                }
+
+                // --- F. 副图绘制（VOL / MACD / KDJ / RSI） ---
+                fun drawSubCurve(values: DoubleArray, minV: Double, maxV: Double, color: Color) {
+                    val span = (maxV - minV).coerceAtLeast(1e-6)
+                    linePath.reset()
+                    var started = false
+                    for (localIdx in visibleCandles.indices) {
+                        val v = values[startIdx + localIdx]
+                        if (v.isNaN()) continue
+                        val x = (localIdx + 0.5f) * slotWidth
+                        val y = subTop + ((maxV - v) / span * subHeight).toFloat().coerceIn(0f, subHeight)
+                        if (!started) {
+                            linePath.moveTo(x, y)
+                            started = true
+                        } else {
+                            linePath.lineTo(x, y)
+                        }
+                    }
+                    if (started) {
+                        drawPath(
+                            path = linePath,
+                            color = color,
+                            style = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                         )
                     }
                 }
 
-                drawMaLine(ma5Color) { it.ma5 }
-                drawMaLine(ma10Color) { it.ma10 }
-                drawMaLine(ma20Color) { it.ma20 }
-
-                // 4. 绘制激活态十字光标（交叉于选中蜡烛收盘价）
-                selectedOffset?.let { idx ->
-                    visibleCandles.getOrNull(idx)?.let { candle ->
-                        val cx = (idx + 0.5f) * slotWidth
-                        val cy = priceToY(candle.close)
-                        drawLine(
-                            color = crosshairColor,
-                            start = Offset(cx, 0f),
-                            end = Offset(cx, height),
-                            strokeWidth = 0.8.dp.toPx()
-                        )
-                        drawLine(
-                            color = crosshairColor,
-                            start = Offset(0f, cy),
-                            end = Offset(width, cy),
-                            strokeWidth = 0.8.dp.toPx()
-                        )
+                when (activeIndicator) {
+                    KlineSubIndicator.VOL -> {
+                        var maxVol = 1.0
+                        for (i in visibleCandles.indices) {
+                            val gi = startIdx + i
+                            maxVol = max(maxVol, visibleCandles[i].volume.toDouble())
+                            if (!indicators.volMa5[gi].isNaN()) maxVol = max(maxVol, indicators.volMa5[gi])
+                            if (!indicators.volMa10[gi].isNaN()) maxVol = max(maxVol, indicators.volMa10[gi])
+                        }
+                        visibleCandles.forEachIndexed { i, candle ->
+                            val cx = (i + 0.5f) * slotWidth
+                            val barColor = if (candle.close >= candle.open) upColor else downColor
+                            val barH = (candle.volume.toFloat() / maxVol.toFloat()) * subHeight
+                            drawRect(
+                                color = barColor.copy(alpha = 0.72f),
+                                topLeft = Offset(cx - bodyWidth / 2f, subBottom - barH),
+                                size = Size(bodyWidth, barH.coerceAtLeast(0.8.dp.toPx()))
+                            )
+                        }
+                        drawSubCurve(indicators.volMa5, 0.0, maxVol, ma5Color)
+                        drawSubCurve(indicators.volMa10, 0.0, maxVol, ma10Color)
                     }
+
+                    KlineSubIndicator.MACD -> {
+                        var maxAbs = 0.01
+                        for (i in visibleCandles.indices) {
+                            val gi = startIdx + i
+                            val dif = indicators.macdDif[gi]
+                            val dea = indicators.macdDea[gi]
+                            val hist = indicators.macdHist[gi]
+                            if (!dif.isNaN()) maxAbs = max(maxAbs, abs(dif))
+                            if (!dea.isNaN()) maxAbs = max(maxAbs, abs(dea))
+                            if (!hist.isNaN()) maxAbs = max(maxAbs, abs(hist))
+                        }
+                        maxAbs *= 1.12
+                        val zeroY = subTop + subHeight / 2f
+                        drawLine(
+                            color = hairlineColor,
+                            start = Offset(0f, zeroY),
+                            end = Offset(width, zeroY),
+                            strokeWidth = hairlinePx,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f), 0f)
+                        )
+                        val barW = (bodyWidth * 0.55f).coerceAtLeast(1.2.dp.toPx())
+                        for (i in visibleCandles.indices) {
+                            val hist = indicators.macdHist[startIdx + i]
+                            if (hist.isNaN()) continue
+                            val cx = (i + 0.5f) * slotWidth
+                            val barH = (abs(hist) / maxAbs * (subHeight / 2f)).toFloat()
+                            val isPos = hist >= 0.0
+                            drawRect(
+                                color = (if (isPos) upColor else downColor).copy(alpha = 0.8f),
+                                topLeft = Offset(cx - barW / 2f, if (isPos) zeroY - barH else zeroY),
+                                size = Size(barW, barH.coerceAtLeast(0.8.dp.toPx()))
+                            )
+                        }
+                        drawSubCurve(indicators.macdDif, -maxAbs, maxAbs, ma5Color)
+                        drawSubCurve(indicators.macdDea, -maxAbs, maxAbs, ma10Color)
+                    }
+
+                    KlineSubIndicator.KDJ -> {
+                        var lo = 0.0
+                        var hi = 100.0
+                        for (i in visibleCandles.indices) {
+                            val jv = indicators.kdjJ[startIdx + i]
+                            if (!jv.isNaN()) {
+                                lo = min(lo, jv)
+                                hi = max(hi, jv)
+                            }
+                        }
+                        val span = (hi - lo).coerceAtLeast(10.0)
+                        for (level in listOf(20.0, 50.0, 80.0)) {
+                            val ly = subTop + ((hi - level) / span * subHeight).toFloat()
+                            drawLine(
+                                color = hairlineColor,
+                                start = Offset(0f, ly),
+                                end = Offset(width, ly),
+                                strokeWidth = hairlinePx,
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 5f), 0f)
+                            )
+                        }
+                        drawSubCurve(indicators.kdjK, lo, hi, ma5Color)
+                        drawSubCurve(indicators.kdjD, lo, hi, ma10Color)
+                        drawSubCurve(indicators.kdjJ, lo, hi, ma20Color)
+                    }
+
+                    KlineSubIndicator.RSI -> {
+                        for (level in listOf(30.0, 70.0)) {
+                            val ly = subTop + ((100.0 - level) / 100.0 * subHeight).toFloat()
+                            drawLine(
+                                color = hairlineColor,
+                                start = Offset(0f, ly),
+                                end = Offset(width, ly),
+                                strokeWidth = hairlinePx,
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 5f), 0f)
+                            )
+                        }
+                        drawSubCurve(indicators.rsi6, 0.0, 100.0, ma5Color)
+                        drawSubCurve(indicators.rsi12, 0.0, 100.0, ma10Color)
+                        drawSubCurve(indicators.rsi24, 0.0, 100.0, ma20Color)
+                    }
+                }
+
+                // --- G. 副图顶部实时指标读数 ---
+                val subLegend = when (activeIndicator) {
+                    KlineSubIndicator.VOL ->
+                        "VOL ${fmtVol(activeCandle.volume)}   MA5 ${fmtVolDouble(indicators.volMa5[activeGlobalIdx])}   MA10 ${fmtVolDouble(indicators.volMa10[activeGlobalIdx])}"
+                    KlineSubIndicator.MACD ->
+                        "MACD(12,26,9)   DIF ${fmtMa(indicators.macdDif[activeGlobalIdx])}   DEA ${fmtMa(indicators.macdDea[activeGlobalIdx])}   M ${fmtMa(indicators.macdHist[activeGlobalIdx])}"
+                    KlineSubIndicator.KDJ ->
+                        "KDJ(9,3,3)   K ${fmtMa(indicators.kdjK[activeGlobalIdx])}   D ${fmtMa(indicators.kdjD[activeGlobalIdx])}   J ${fmtMa(indicators.kdjJ[activeGlobalIdx])}"
+                    KlineSubIndicator.RSI ->
+                        "RSI   6:${fmtMa(indicators.rsi6[activeGlobalIdx])}   12:${fmtMa(indicators.rsi12[activeGlobalIdx])}   24:${fmtMa(indicators.rsi24[activeGlobalIdx])}"
+                }
+                val subLegendLayout = textMeasurer.measure(subLegend, axisStyle)
+                drawText(
+                    textLayoutResult = subLegendLayout,
+                    topLeft = Offset(8.dp.toPx(), mainBottom + (subHeaderHeight - subLegendLayout.size.height) / 2f)
+                )
+
+                // --- H. 底部日期起止刻度 ---
+                val leftDateLayout = textMeasurer.measure(visibleCandles.first().date, axisStyle)
+                val rightDateLayout = textMeasurer.measure(visibleCandles.last().date, axisStyle)
+                val dateY = subBottom + 2.dp.toPx()
+                drawText(leftDateLayout, topLeft = Offset(6.dp.toPx(), dateY))
+                drawText(rightDateLayout, topLeft = Offset(width - rightDateLayout.size.width - 6.dp.toPx(), dateY))
+                if (visibleCandles.size >= 10) {
+                    val midDate = visibleCandles[visibleCandles.size / 2].date
+                    val midLayout = textMeasurer.measure(midDate, axisStyle)
+                    drawText(midLayout, topLeft = Offset((width - midLayout.size.width) / 2f, dateY))
+                }
+
+                // --- I. 十字光标 + 右轴价签 + 底部日期签 ---
+                scrubbedCandle?.let { bar ->
+                    val localIdx = (activeGlobalIdx - startIdx).coerceIn(0, visibleCandles.lastIndex)
+                    val cx = (localIdx + 0.5f) * slotWidth
+                    val cy = priceToY(bar.close).coerceIn(mainTop, mainBottom)
+
+                    drawLine(crosshairColor, Offset(cx, mainTop), Offset(cx, subBottom), strokeWidth = 0.8.dp.toPx())
+                    drawLine(crosshairColor, Offset(0f, cy), Offset(width, cy), strokeWidth = 0.8.dp.toPx())
+                    drawCircle(color = canvasBg, radius = 4.dp.toPx(), center = Offset(cx, cy))
+                    drawCircle(color = crosshairColor, radius = 2.5.dp.toPx(), center = Offset(cx, cy))
+
+                    // 右侧价格轴十字价签
+                    val pLayout = textMeasurer.measure(fmtP(bar.close), calloutStyle)
+                    val padH = 4.dp.toPx()
+                    val padV = 2.dp.toPx()
+                    val pW = pLayout.size.width + padH * 2
+                    val pH = pLayout.size.height + padV * 2
+                    val pTop = (cy - pH / 2f).coerceIn(mainTop, mainBottom - pH)
+                    drawRoundRect(
+                        color = tagBgColor,
+                        topLeft = Offset(width - pW - 2.dp.toPx(), pTop),
+                        size = Size(pW, pH),
+                        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                    )
+                    drawText(pLayout, topLeft = Offset(width - pW - 2.dp.toPx() + padH, pTop + padV))
+
+                    // 底部日期轴十字日期签
+                    val dLayout = textMeasurer.measure(bar.date, calloutStyle)
+                    val dW = dLayout.size.width + padH * 2
+                    val dH = dLayout.size.height + 2.dp.toPx()
+                    val dLeft = (cx - dW / 2f).coerceIn(2.dp.toPx(), width - dW - 2.dp.toPx())
+                    drawRoundRect(
+                        color = tagBgColor,
+                        topLeft = Offset(dLeft, subBottom + 1.dp.toPx()),
+                        size = Size(dW, dH),
+                        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                    )
+                    drawText(dLayout, topLeft = Offset(dLeft + padH, subBottom + 2.dp.toPx()))
                 }
             }
 
-            // 左侧最高/最低价格刻度
-            Column(
-                modifier = Modifier
-                    .height(152.dp)
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = String.format("%.2f", maxPrice),
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.outline
-                )
-                Text(
-                    text = String.format("%.2f", minPrice),
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.outline
+            // 自动避让手指的悬浮 OHLCV 详情浮窗（查价激活时显示）
+            scrubbedCandle?.let { bar ->
+                val localIdx = (activeGlobalIdx - startIdx).coerceIn(0, visibleCandles.lastIndex)
+                val alignRight = localIdx < visibleCandles.size / 2
+                KlineCrosshairTooltip(
+                    candle = bar,
+                    prevClose = prevCandleClose,
+                    upColor = upColor,
+                    downColor = downColor,
+                    modifier = Modifier
+                        .align(if (alignRight) Alignment.TopEnd else Alignment.TopStart)
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
                 )
             }
         }
 
-        // 底部日期区间 & 手势提示
+        // 3. 底部专业副图切换 + 单手快捷缩放工具栏
+        FintechHairline()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
+                .height(34.dp)
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = visibleCandles.first().date,
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.outline
-            )
-            Text(
-                text = "左滑看历史 · 双指缩放(${visibleCandles.size}根) · 点击查OHLC",
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.outline
-            )
-            Text(
-                text = visibleCandles.last().date,
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.outline
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                KlineSubIndicator.entries.forEach { ind ->
+                    val selected = ind == activeIndicator
+                    val interaction = remember { MutableInteractionSource() }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (selected) colors.bgInteractive else Color.Transparent)
+                            .clickable(interactionSource = interaction, indication = null) {
+                                activeIndicator = ind
+                            }
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = ind.label,
+                            style = BadgeTextStyle.copy(
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                            ),
+                            color = if (selected) colors.textPrimary else colors.textMuted
+                        )
+                    }
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isZoomedOrPanned) {
+                    ZoomMicroButton(
+                        label = "最新",
+                        onClick = {
+                            visibleCountF = defaultVisibleF
+                            rightEdgeF = candles.size.toFloat()
+                            selectedGlobalIndex = null
+                        }
+                    )
+                }
+                ZoomMicroButton(
+                    label = "−",
+                    enabled = visibleCountF < maxVisibleF - 0.5f,
+                    onClick = {
+                        val next = (visibleCountF * 1.32f).coerceIn(minVisibleF, maxVisibleF)
+                        visibleCountF = next
+                        rightEdgeF = rightEdgeF.coerceIn(next, candles.size.toFloat())
+                        selectedGlobalIndex = null
+                    }
+                )
+                ZoomMicroButton(
+                    label = "+",
+                    enabled = visibleCountF > minVisibleF + 0.5f,
+                    onClick = {
+                        val next = (visibleCountF / 1.32f).coerceIn(minVisibleF, maxVisibleF)
+                        visibleCountF = next
+                        rightEdgeF = rightEdgeF.coerceIn(next, candles.size.toFloat())
+                        selectedGlobalIndex = null
+                    }
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun KlineLegendBar(
-    candle: CandleBar,
-    isCrosshairActive: Boolean,
-    upColor: Color,
-    downColor: Color,
-    ma5Color: Color,
-    ma10Color: Color,
-    ma20Color: Color
+private fun ZoomMicroButton(
+    label: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit
 ) {
-    Column(
+    val colors = FintechTheme.colors
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
-            .fillMaxWidth()
-            .background(
-                if (isCrosshairActive) MaterialTheme.colorScheme.surfaceVariant
-                else Color.Transparent,
-                RoundedCornerShape(6.dp)
-            )
-            .padding(horizontal = 6.dp, vertical = 3.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+            .height(24.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(colors.bgSurface)
+            .border(0.5.dp, colors.hairline, RoundedCornerShape(4.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 8.dp)
     ) {
-        if (isCrosshairActive) {
-            val pctColor = if (candle.changeRate.isNaN() || candle.changeRate >= 0) upColor else downColor
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = candle.date,
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "开${fmtP(candle.open)} 高${fmtP(candle.high)} 低${fmtP(candle.low)} 收${fmtP(candle.close)}",
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-                Text(
-                    text = if (candle.changeRate.isNaN()) "—" else String.format("%+.2f%%", candle.changeRate),
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    color = pctColor
-                )
-            }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = "MA5:${fmtMa(candle.ma5)}",
-                fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace,
-                color = ma5Color
-            )
-            Text(
-                text = "MA10:${fmtMa(candle.ma10)}",
-                fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace,
-                color = ma10Color
-            )
-            Text(
-                text = "MA20:${fmtMa(candle.ma20)}",
-                fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace,
-                color = ma20Color
-            )
-            if (isCrosshairActive && !candle.turnoverRate.isNaN()) {
-                Text(
-                    text = "换手:${String.format("%.2f%%", candle.turnoverRate)}",
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.outline
-                )
-            }
-        }
+        Text(
+            text = label,
+            style = NumericStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+            color = if (enabled) colors.textPrimary else colors.textMuted
+        )
     }
 }
 
-private fun fmtP(v: Double): String = String.format("%.2f", v)
-private fun fmtMa(v: Double): String = if (v.isNaN()) "—" else String.format("%.2f", v)
+@Composable
+private fun KlineCrosshairTooltip(
+    candle: CandleBar,
+    prevClose: Double,
+    upColor: Color,
+    downColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val colors = FintechTheme.colors
+    fun priceColor(v: Double): Color = when {
+        prevClose <= 0.0 -> colors.textPrimary
+        v > prevClose + 1e-6 -> upColor
+        v < prevClose - 1e-6 -> downColor
+        else -> colors.textPrimary
+    }
+
+    val pctColor = when {
+        candle.changeRate.isNaN() -> colors.textPrimary
+        candle.changeRate > 0.005 -> upColor
+        candle.changeRate < -0.005 -> downColor
+        else -> colors.stockFlat
+    }
+
+    Column(
+        modifier = modifier
+            .width(136.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(colors.bgSurface.copy(alpha = 0.94f))
+            .border(0.5.dp, colors.hairline, RoundedCornerShape(6.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(
+            text = candle.date,
+            style = CodeTextStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+            color = colors.textPrimary
+        )
+        FintechHairline()
+        TooltipMetricRow("开盘", fmtP(candle.open), priceColor(candle.open))
+        TooltipMetricRow("最高", fmtP(candle.high), priceColor(candle.high))
+        TooltipMetricRow("最低", fmtP(candle.low), priceColor(candle.low))
+        TooltipMetricRow("收盘", fmtP(candle.close), priceColor(candle.close))
+        TooltipMetricRow(
+            label = "涨幅",
+            value = if (candle.changeRate.isNaN()) "—" else String.format(Locale.US, "%+.2f%%", candle.changeRate),
+            valueColor = pctColor
+        )
+        if (!candle.amplitude.isNaN()) {
+            TooltipMetricRow("振幅", String.format(Locale.US, "%.2f%%", candle.amplitude), colors.textSecondary)
+        }
+        TooltipMetricRow("成交", fmtVol(candle.volume), colors.textSecondary)
+    }
+}
+
+@Composable
+private fun TooltipMetricRow(label: String, value: String, valueColor: Color) {
+    val colors = FintechTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(text = label, style = CodeTextStyle.copy(fontSize = 10.sp), color = colors.textMuted)
+        Text(
+            text = value,
+            style = NumericStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
+            color = valueColor
+        )
+    }
+}
+
+private fun fmtP(v: Double): String = String.format(Locale.US, "%.2f", v)
+private fun fmtMa(v: Double): String = if (v.isNaN()) "—" else String.format(Locale.US, "%.2f", v)
+
+private fun fmtVol(v: Long): String = when {
+    v <= 0L -> "—"
+    v >= 100_000_000L -> String.format(Locale.US, "%.2f亿", v / 100_000_000.0)
+    v >= 10_000L -> String.format(Locale.US, "%.1f万", v / 10_000.0)
+    else -> v.toString()
+}
+
+private fun fmtVolDouble(v: Double): String = if (v.isNaN() || v <= 0.0) "—" else fmtVol(v.toLong())
+
+@ComponentThemePreviews
+@Composable
+private fun KlineChartPreview() {
+    StockMonitorAdaptiveThemePreview(fillWidth = true) {
+        KlineChart(
+            candles = PreviewFixtures.dailyCandles,
+            isRedUp = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(340.dp)
+        )
+    }
+}

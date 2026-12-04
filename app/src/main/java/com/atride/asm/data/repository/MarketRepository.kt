@@ -117,7 +117,7 @@ class MarketRepositoryImpl(
                 ChartPeriod.TIMELINE, ChartPeriod.FIVE_DAY -> 101
             }
             val secIdHint = watchlistRepository.findStock(symbol)?.secId.orEmpty()
-            apiService.getKlines(symbol, klt = klt, limit = 120, secIdHint = secIdHint)
+            apiService.getKlines(symbol, klt = klt, limit = 260, secIdHint = secIdHint)
         }
 
     override suspend fun refreshMarketOverview(marketType: MarketType) = withContext(Dispatchers.IO) {

@@ -414,6 +414,46 @@ data class StrategyHypothesisItem(
 )
 
 @Serializable
+data class SelfReviewTradeNoteItem(
+    val symbol: String = "",
+    val stockName: String = "",
+    val category: String = "HOLDING",
+    val verdict: String = "",
+    val analysis: String = "",
+    val improvement: String = ""
+)
+
+@Serializable
+data class SelfReviewHypothesisVerdictItem(
+    val hypothesis: String = "",
+    val verdict: String = "INCONCLUSIVE",
+    val evidence: String = ""
+)
+
+@Serializable
+data class PortfolioSelfReviewItem(
+    val id: String = "",
+    val portfolioId: String = "",
+    val tradeDate: String = "",
+    val triggerSource: String = "POST_CLOSE_AUTO",
+    val selfScore: Int = 60,
+    val headline: String = "",
+    val pnlAttribution: String = "",
+    val whatWorkedWell: List<String> = emptyList(),
+    val mistakesAndBlindSpots: List<String> = emptyList(),
+    val tradeReflections: List<SelfReviewTradeNoteItem> = emptyList(),
+    val hypothesisVerdicts: List<SelfReviewHypothesisVerdictItem> = emptyList(),
+    val nextSessionRules: List<String> = emptyList(),
+    val cumulativeReturnPct: Double = 0.0,
+    val excessReturnPct: Double? = null,
+    val openPositionCount: Int = 0,
+    val completedTradeCount: Int = 0,
+    val modelId: String = "",
+    val promptVersion: String = "",
+    val createdAt: String = ""
+)
+
+@Serializable
 data class ArenaPortfolioComparisonItem(
     val portfolioId: String,
     val name: String,
@@ -455,6 +495,7 @@ data class PortfolioDashboard(
     val recentEvaluations: List<DecisionEvaluationItem> = emptyList(),
     val recentAutonomousCycles: List<AutonomousCycleItem> = emptyList(),
     val strategyHypotheses: List<StrategyHypothesisItem> = emptyList(),
+    val selfReviews: List<PortfolioSelfReviewItem> = emptyList(),
     val arenaComparison: List<ArenaPortfolioComparisonItem> = emptyList(),
     val scheduler: SchedulerStatusInfo = SchedulerStatusInfo()
 )

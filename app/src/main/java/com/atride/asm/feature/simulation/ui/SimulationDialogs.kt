@@ -1,9 +1,12 @@
 package com.atride.asm.feature.simulation.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -15,12 +18,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,6 +28,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -41,7 +41,15 @@ import com.atride.asm.core.model.PaperPortfolio
 import com.atride.asm.core.model.PaperRiskConfig
 import com.atride.asm.core.model.PortfolioMode
 import com.atride.asm.core.model.PromptProfileId
-import com.atride.asm.ui.theme.StockRedUp
+import com.atride.asm.ui.ComponentThemePreviews
+import com.atride.asm.ui.PreviewFixtures
+import com.atride.asm.ui.StockMonitorAdaptiveThemePreview
+import com.atride.asm.ui.component.FintechHairline
+import com.atride.asm.ui.theme.BrandPrimary
+import com.atride.asm.ui.theme.CodeTextStyle
+import com.atride.asm.ui.theme.FintechTheme
+import com.atride.asm.ui.theme.NumericStyle
+import com.atride.asm.ui.theme.StockNameStyle
 import com.atride.asm.ui.theme.WarningAmber
 import java.util.Locale
 
@@ -50,6 +58,7 @@ fun CreatePortfolioDialog(
     onDismiss: () -> Unit,
     onCreate: (name: String, initialCash: Double, promptProfileId: PromptProfileId, customDirective: String) -> Unit
 ) {
+    val colors = FintechTheme.colors
     var selectedProfile by remember { mutableStateOf(PromptProfileId.DEFENSIVE_CONSERVATIVE) }
     var name by remember { mutableStateOf("对照实验 - ${PromptProfileId.DEFENSIVE_CONSERVATIVE.uiLabel}") }
     var cashText by remember { mutableStateOf("50000") }
@@ -57,7 +66,14 @@ fun CreatePortfolioDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("新建多策略对照实验账户", fontWeight = FontWeight.Bold) },
+        containerColor = colors.bgSurface,
+        title = {
+            Text(
+                text = "新建多策略对照实验账户",
+                style = StockNameStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary
+            )
+        },
         text = {
             Column(
                 modifier = Modifier
@@ -66,27 +82,45 @@ fun CreatePortfolioDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "新建的账户将与现有账户在相同行情、相同初始资金和相同 2026 A 股费用规则下完全独立记账、同场对照。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "新建账户与现有账户在相同行情、相同初始本金与相同 2026 A 股费用规则下独立记账、同场对照。",
+                    style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
+                    color = colors.textSecondary
                 )
 
-                Text("选择 Prompt 策略版本", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = "选择 Prompt 策略版本",
+                    style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary
+                )
                 PromptProfileId.entries.forEach { profile ->
                     val selected = profile == selectedProfile
-                    Surface(
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            selectedProfile = profile
-                            name = "对照实验 - ${profile.uiLabel}"
-                        }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) colors.bgInteractive else colors.bgCanvas)
+                            .border(
+                                width = 0.5.dp,
+                                color = if (selected) BrandPrimary else colors.hairline,
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            .clickable {
+                                selectedProfile = profile
+                                name = "对照实验 - ${profile.uiLabel}"
+                            }
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(profile.uiLabel, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-                            Text(profile.shortDesc, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        Text(
+                            text = profile.uiLabel,
+                            style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                            color = if (selected) BrandPrimary else colors.textPrimary
+                        )
+                        Text(
+                            text = profile.shortDesc,
+                            style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 15.sp),
+                            color = colors.textSecondary
+                        )
                     }
                 }
 
@@ -100,7 +134,7 @@ fun CreatePortfolioDialog(
                 OutlinedTextField(
                     value = cashText,
                     onValueChange = { cashText = it },
-                    label = { Text("初始虚拟本金（CNY，建议与对照账户保持一致，如 50000）") },
+                    label = { Text("初始虚拟本金（CNY，建议 50000）") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -108,7 +142,7 @@ fun CreatePortfolioDialog(
                 OutlinedTextField(
                     value = customDirective,
                     onValueChange = { customDirective = it },
-                    label = { Text("可选补充实验指令（留空则使用标准模板）") },
+                    label = { Text("可选补充实验指令（留空用标准模板）") },
                     minLines = 2,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth()
@@ -118,6 +152,8 @@ fun CreatePortfolioDialog(
         confirmButton = {
             Button(
                 enabled = name.isNotBlank() && (cashText.toDoubleOrNull() ?: 0.0) >= 1_000.0,
+                colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
+                shape = RoundedCornerShape(6.dp),
                 onClick = {
                     val cash = (cashText.toDoubleOrNull() ?: 50_000.0).coerceIn(1_000.0, 10_000_000.0)
                     onCreate(name.trim(), cash, selectedProfile, customDirective.trim())
@@ -127,7 +163,7 @@ fun CreatePortfolioDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
+            TextButton(onClick = onDismiss) { Text("取消", color = colors.textSecondary) }
         }
     )
 }
@@ -139,6 +175,7 @@ fun PortfolioSettingsDialog(
     onSave: (String, PortfolioMode, PromptProfileId, String, PaperRiskConfig, FeeAndSlippageConfig) -> Unit,
     onOpenReset: () -> Unit
 ) {
+    val colors = FintechTheme.colors
     var name by remember(portfolio.id) { mutableStateOf(portfolio.name) }
     var mode by remember(portfolio.id) { mutableStateOf(portfolio.mode) }
     var promptProfileId by remember(portfolio.id) { mutableStateOf(portfolio.promptProfileId) }
@@ -174,8 +211,13 @@ fun PortfolioSettingsDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = colors.bgSurface,
         title = {
-            Text("模拟账户风控与费率设置", fontWeight = FontWeight.Bold)
+            Text(
+                text = "模拟账户风控与费率设置",
+                style = StockNameStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary
+            )
         },
         text = {
             Column(
@@ -185,9 +227,9 @@ fun PortfolioSettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "所有修改仅对后续新模拟委托生效，绝不回写历史成交。V1 固定为 1x 现金账户（禁止杠杆）。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "所有修改仅对后续新委托生效，绝不回写历史成交。V1 固定 1x 现金账户。",
+                    style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
+                    color = colors.textSecondary
                 )
 
                 OutlinedTextField(
@@ -198,31 +240,61 @@ fun PortfolioSettingsDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Text("运行模式", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = "运行模式",
+                    style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PortfolioMode.entries.forEach { m ->
-                        FilterChip(
-                            selected = mode == m,
-                            onClick = { mode = m },
-                            label = { Text(m.uiLabel) }
-                        )
+                        val active = mode == m
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (active) colors.bgInteractive else colors.bgCanvas)
+                                .border(0.5.dp, if (active) BrandPrimary else colors.hairline, RoundedCornerShape(6.dp))
+                                .clickable { mode = m }
+                        ) {
+                            Text(
+                                text = m.uiLabel,
+                                style = NumericStyle.copy(fontSize = 12.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
+                                color = if (active) BrandPrimary else colors.textSecondary
+                            )
+                        }
                     }
                 }
 
-                HorizontalDivider()
-                Text("AI Prompt 策略版本", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                FintechHairline()
+                Text(
+                    text = "AI Prompt 策略版本",
+                    style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary
+                )
                 PromptProfileId.entries.forEach { p ->
                     val sel = p == promptProfileId
-                    Surface(
-                        color = if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { promptProfileId = p }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (sel) colors.bgInteractive else colors.bgCanvas)
+                            .border(0.5.dp, if (sel) BrandPrimary else colors.hairline, RoundedCornerShape(8.dp))
+                            .clickable { promptProfileId = p }
+                            .padding(9.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Column(modifier = Modifier.padding(8.dp)) {
-                            Text(p.uiLabel, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                            Text(p.shortDesc, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        Text(
+                            text = p.uiLabel,
+                            style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                            color = if (sel) BrandPrimary else colors.textPrimary
+                        )
+                        Text(
+                            text = p.shortDesc,
+                            style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 15.sp),
+                            color = colors.textSecondary
+                        )
                     }
                 }
                 OutlinedTextField(
@@ -234,9 +306,12 @@ fun PortfolioSettingsDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                HorizontalDivider()
-                Text("风控仓位参数", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-
+                FintechHairline()
+                Text(
+                    text = "风控仓位参数",
+                    style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     NumberField("单股上限(%)", maxSinglePct, { maxSinglePct = it }, Modifier.weight(1f))
                     NumberField("总仓上限(%)", maxTotalPct, { maxTotalPct = it }, Modifier.weight(1f))
@@ -246,32 +321,47 @@ fun PortfolioSettingsDialog(
                     NumberField("最大持仓只数", maxHoldings, { maxHoldings = it }, Modifier.weight(1f))
                 }
 
-                HorizontalDivider()
-                Text("撮合滑点与费用假设", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                FintechHairline()
+                Text(
+                    text = "撮合滑点与费用假设",
+                    style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NumberField("滑点(bps, 10=0.1%)", slippageBps, { slippageBps = it }, Modifier.weight(1f))
+                    NumberField("滑点(bps)", slippageBps, { slippageBps = it }, Modifier.weight(1f))
                     NumberField("佣金(万分之)", commissionWan, { commissionWan = it }, Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     NumberField("最低佣金(元)", minComm, { minComm = it }, Modifier.weight(1f))
-                    NumberField("卖出印花税(%)", stampPct, { stampPct = it }, Modifier.weight(1f))
+                    NumberField("印花税(%)", stampPct, { stampPct = it }, Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     NumberField("日成交量参与率上限(%)", participationPct, { participationPct = it }, Modifier.weight(1f))
                 }
 
-                HorizontalDivider()
-                OutlinedButton(
-                    onClick = onOpenReset,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StockRedUp),
-                    modifier = Modifier.fillMaxWidth()
+                FintechHairline()
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(colors.stockUpPillBg)
+                        .border(0.5.dp, colors.stockUp.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                        .clickable(onClick = onOpenReset)
                 ) {
-                    Text("重置模拟账户（归档历史并重新初始化本金）")
+                    Text(
+                        text = "重置模拟账户（归档历史并重设本金）",
+                        style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                        color = colors.stockUp
+                    )
                 }
             }
         },
         confirmButton = {
             Button(
+                colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
+                shape = RoundedCornerShape(6.dp),
                 onClick = {
                     val single = ((maxSinglePct.toDoubleOrNull() ?: 100.0) / 100.0).coerceIn(0.05, 1.0)
                     val total = ((maxTotalPct.toDoubleOrNull() ?: 100.0) / 100.0).coerceIn(0.10, 1.0)
@@ -309,7 +399,7 @@ fun PortfolioSettingsDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
+            TextButton(onClick = onDismiss) { Text("取消", color = colors.textSecondary) }
         }
     )
 }
@@ -320,32 +410,41 @@ fun ResetPortfolioDialog(
     onDismiss: () -> Unit,
     onConfirmReset: (Double, String) -> Unit
 ) {
+    val colors = FintechTheme.colors
     var initialCashText by remember { mutableStateOf("50000") }
     var newName by remember { mutableStateOf(currentPortfolio.name) }
     var confirmed by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = colors.bgSurface,
         title = {
-            Text("确认重置模拟账户", fontWeight = FontWeight.Bold, color = StockRedUp)
+            Text(
+                text = "确认重置模拟账户",
+                style = StockNameStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+                color = colors.stockUp
+            )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Surface(
-                    color = WarningAmber.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0x22F5A623))
+                        .border(0.5.dp, WarningAmber.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                        .padding(10.dp)
                 ) {
                     Text(
-                        text = "重置将会：① 自动撤销当前全部待执行模拟委托；② 将原账户（${currentPortfolio.id}）归档为 RESET 状态（历史订单与成交保留不覆盖）；③ 创建一个全新初始资金的虚拟账户。",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(10.dp)
+                        text = "重置将：① 自动撤销全部待执行委托；② 将原账户（${currentPortfolio.id}）归档为 RESET（历史保留不覆盖）；③ 创建全新初始资金模拟账户。",
+                        style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                        color = WarningAmber
                     )
                 }
                 OutlinedTextField(
                     value = initialCashText,
                     onValueChange = { initialCashText = it },
-                    label = { Text("新账户初始虚拟资金（CNY，1,000 ~ 10,000,000）") },
+                    label = { Text("新账户初始资金（1,000 ~ 10,000,000）") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -364,7 +463,8 @@ fun ResetPortfolioDialog(
                     Checkbox(checked = confirmed, onCheckedChange = { confirmed = it })
                     Text(
                         text = "我已了解重置影响，确认创建全新模拟账户",
-                        style = MaterialTheme.typography.bodySmall
+                        style = NumericStyle.copy(fontSize = 12.sp),
+                        color = colors.textPrimary
                     )
                 }
             }
@@ -372,7 +472,8 @@ fun ResetPortfolioDialog(
         confirmButton = {
             Button(
                 enabled = confirmed && (initialCashText.toDoubleOrNull() ?: 0.0) >= 1_000.0,
-                colors = ButtonDefaults.buttonColors(containerColor = StockRedUp),
+                colors = ButtonDefaults.buttonColors(containerColor = colors.stockUp),
+                shape = RoundedCornerShape(6.dp),
                 onClick = {
                     val cash = (initialCashText.toDoubleOrNull() ?: 10_000.0).coerceIn(1_000.0, 10_000_000.0)
                     onConfirmReset(cash, newName.trim())
@@ -382,7 +483,7 @@ fun ResetPortfolioDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
+            TextButton(onClick = onDismiss) { Text("取消", color = colors.textSecondary) }
         }
     )
 }
@@ -393,13 +494,16 @@ fun OrderDetailDialog(
     onDismiss: () -> Unit,
     onCancelOrder: (String) -> Unit
 ) {
+    val colors = FintechTheme.colors
     val ord = detail.order
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = colors.bgSurface,
         title = {
             Text(
                 text = "${ord.side.uiLabel} ${ord.stockName} (${ord.symbol})",
-                fontWeight = FontWeight.Bold
+                style = StockNameStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary
             )
         },
         text = {
@@ -415,9 +519,9 @@ fun OrderDetailDialog(
                     else -> "下一开盘模拟"
                 }
                 Text(
-                    text = "当前状态：${ord.status.uiLabel} · 委托方式：$orderTypeLabel(${ord.orderType})",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold
+                    text = "状态：${ord.status.uiLabel} · 方式：$orderTypeLabel(${ord.orderType})",
+                    style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary
                 )
                 Text(
                     text = "委托数量：${ord.requestedQuantity} 股（已成 ${ord.filledQuantity} 股，剩余 ${ord.remainingQuantity} 股）\n" +
@@ -425,56 +529,66 @@ fun OrderDetailDialog(
                         (ord.limitPrice?.let { " · 限价：¥${fmt2(it)}" } ?: "") +
                         (ord.executedPrice?.let { " · 成交均价：¥${fmt2(it)}" } ?: "") + "\n" +
                         "决策日：${ord.decisionDate} · 生效日：${ord.effectiveTradeDate} · 有效期至：${ord.expireDate}\n" +
-                        "规则版本：${ord.executionRuleVersion} · 费用版本：${ord.feeConfigVersion}\n" +
-                        "关联决策：${ord.decisionId}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 18.sp
+                        "规则：${ord.executionRuleVersion} · 费率：${ord.feeConfigVersion}\n" +
+                        "决策 ID：${ord.decisionId}",
+                    style = CodeTextStyle.copy(fontSize = 11.sp, lineHeight = 18.sp),
+                    color = colors.textSecondary
                 )
                 if (!ord.rejectReason.isNullOrBlank()) {
-                    Surface(
-                        color = WarningAmber.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0x22F5A623))
+                            .border(0.5.dp, WarningAmber.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                            .padding(8.dp)
                     ) {
                         Text(
                             text = "原因说明：${ord.rejectReason}",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(8.dp)
+                            style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                            color = WarningAmber
                         )
                     }
                 }
 
                 if (detail.events.isNotEmpty()) {
-                    HorizontalDivider()
-                    Text("状态流转追踪", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    FintechHairline()
+                    Text(
+                        text = "状态流转追踪",
+                        style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                        color = colors.textPrimary
+                    )
                     detail.events.forEach { ev ->
                         Column(modifier = Modifier.padding(vertical = 2.dp)) {
                             Text(
                                 text = "${ev.fromStatus?.uiLabel ?: "新建"} → ${ev.toStatus.uiLabel}  (${ev.createdAt.take(19)})",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold
+                                style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary
                             )
                             Text(
                                 text = ev.reason,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                style = NumericStyle.copy(fontSize = 11.sp),
+                                color = colors.textSecondary
                             )
                         }
                     }
                 }
 
                 if (detail.fills.isNotEmpty()) {
-                    HorizontalDivider()
-                    Text("成交凭证", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    FintechHairline()
+                    Text(
+                        text = "成交凭证",
+                        style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                        color = colors.textPrimary
+                    )
                     detail.fills.forEach { fill ->
                         Text(
                             text = "${fill.tradeDate} 成交 ${fill.filledQuantity} 股 @ ¥${fmt2(fill.fillPrice)}，" +
-                                "成交额 ¥${fmt2(fill.grossAmount)}，总费用 ¥${fmt2(fill.totalFees)}" +
-                                "（佣金 ¥${fmt2(fill.commission)} / 印花税 ¥${fmt2(fill.stampDuty)} / 过户费 ¥${fmt2(fill.transferFee)}）\n" +
-                                "行情快照：${fill.marketDataSnapshotId}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                "金额 ¥${fmt2(fill.grossAmount)}，费用 ¥${fmt2(fill.totalFees)}" +
+                                "（佣 ¥${fmt2(fill.commission)} / 税 ¥${fmt2(fill.stampDuty)} / 过 ¥${fmt2(fill.transferFee)}）\n" +
+                                "快照：${fill.marketDataSnapshotId}",
+                            style = CodeTextStyle.copy(fontSize = 11.sp, lineHeight = 17.sp),
+                            color = colors.textSecondary
                         )
                     }
                 }
@@ -484,18 +598,19 @@ fun OrderDetailDialog(
             val cancellable = ord.status == PaperOrderStatus.PENDING || ord.status == PaperOrderStatus.PARTIALLY_FILLED
             if (cancellable) {
                 Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = StockRedUp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.stockUp),
+                    shape = RoundedCornerShape(6.dp),
                     onClick = { onCancelOrder(ord.id) }
                 ) {
                     Text(if (ord.status == PaperOrderStatus.PARTIALLY_FILLED) "撤销余单" else "撤销委托")
                 }
             } else {
-                TextButton(onClick = onDismiss) { Text("关闭") }
+                TextButton(onClick = onDismiss) { Text("关闭", color = colors.textPrimary) }
             }
         },
         dismissButton = {
             if (ord.status == PaperOrderStatus.PENDING || ord.status == PaperOrderStatus.PARTIALLY_FILLED) {
-                TextButton(onClick = onDismiss) { Text("关闭") }
+                TextButton(onClick = onDismiss) { Text("关闭", color = colors.textSecondary) }
             }
         }
     )
@@ -519,3 +634,51 @@ private fun NumberField(
 }
 
 private fun fmt2(v: Double): String = String.format(Locale.US, "%.2f", v)
+
+@ComponentThemePreviews
+@Composable
+private fun CreatePortfolioDialogPreview() {
+    StockMonitorAdaptiveThemePreview {
+        CreatePortfolioDialog(
+            onDismiss = {},
+            onCreate = { _, _, _, _ -> }
+        )
+    }
+}
+
+@ComponentThemePreviews
+@Composable
+private fun PortfolioSettingsDialogPreview() {
+    StockMonitorAdaptiveThemePreview {
+        PortfolioSettingsDialog(
+            portfolio = PreviewFixtures.samplePortfolio,
+            onDismiss = {},
+            onSave = { _, _, _, _, _, _ -> },
+            onOpenReset = {}
+        )
+    }
+}
+
+@ComponentThemePreviews
+@Composable
+private fun ResetPortfolioDialogPreview() {
+    StockMonitorAdaptiveThemePreview {
+        ResetPortfolioDialog(
+            currentPortfolio = PreviewFixtures.samplePortfolio,
+            onDismiss = {},
+            onConfirmReset = { _, _ -> }
+        )
+    }
+}
+
+@ComponentThemePreviews
+@Composable
+private fun OrderDetailDialogPreview() {
+    StockMonitorAdaptiveThemePreview {
+        OrderDetailDialog(
+            detail = PreviewFixtures.sampleOrderDetail,
+            onDismiss = {},
+            onCancelOrder = {}
+        )
+    }
+}
