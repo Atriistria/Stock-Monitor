@@ -1,6 +1,7 @@
 package com.atride.asm.server.scheduler
 
 import com.atride.asm.server.agent.LlmRuntimeOverride
+import com.atride.asm.server.agent.PortfolioSelfReviewAgent
 import com.atride.asm.server.agent.StockResearchAgentRunner
 import com.atride.asm.server.analytics.PortfolioAnalyticsService
 import com.atride.asm.server.config.ServerConfig
@@ -46,6 +47,7 @@ class DailyMarketScheduler(
     private val paperTradingEngine: PaperTradingEngine,
     private val analyticsService: PortfolioAnalyticsService,
     private val autonomousCoordinator: AutonomousTradingCoordinator? = null,
+    private val selfReviewAgent: PortfolioSelfReviewAgent? = null,
     private val clockProvider: () -> ZonedDateTime = { AShareTradingCalendar.nowShanghai() }
 ) {
     private val logger = LoggerFactory.getLogger(DailyMarketScheduler::class.java)
@@ -67,7 +69,96 @@ class DailyMarketScheduler(
     private var lastValuationDate: String? = null
 
     @Volatile
-    private var lastSchedulerNote: String = "调度器已就绪（按 Asia/Shanghai 交易日历全自动盯单撮合与盘后运行）"
+    private var lastSelfReviewDate: String? = null
+
+    @Volatile
+    private var lastMorningPatrolDate: String? = null
+
+    @Volatile
+    private var lastAfternoonPatrolDate: String? = null
+
+    @Volatile
+    private var cachedSyncedApiKey: String? = null
+
+    @Volatile
+    private var cachedSyncedBaseUrl: String? = null
+
+    @Volatile
+    private var cachedSyncedModel: String? = null
+
+    @Volatile
+    private var cachedSyncedThinking: Boolean? = null
+
+    @Volatile
+    private var lastSchedulerNote: String = "调度器已就绪（09:35开盘撮合 · 10:00早盘巡检 · 14:30尾盘巡检 · 15:10盘后复盘与研究）"
+
+    /**
+     * 当客户端携带了有效 X-DeepSeek-Api-Key 时，同步落库到本地 H2，
+     * 使 10:00 / 14:30 / 15:10 无人值守自动巡检在未配置 Termux 环境变量时也能全自动执行。
+     */
+    fun syncClientLlmOverrideIfAllowed(override: LlmRuntimeOverride) {
+        if (!config.allowClientKeyOverride) return
+        val key = override.apiKey?.trim()?.takeIf { it.isNotBlank() } ?: return
+        val baseUrl = override.baseUrl?.trim()?.takeIf { it.isNotBlank() }
+        val model = override.modelId?.trim()?.takeIf { it.isNotBlank() }
+        val thinking = override.enableThinking
+
+        if (cachedSyncedApiKey == key &&
+            cachedSyncedBaseUrl == baseUrl &&
+            cachedSyncedModel == model &&
+            cachedSyncedThinking == thinking
+        ) {
+            return
+        }
+        paperRepo.setKv(KV_RUNTIME_API_KEY, key)
+        if (baseUrl != null) paperRepo.setKv(KV_RUNTIME_BASE_URL, baseUrl)
+        if (model != null) paperRepo.setKv(KV_RUNTIME_MODEL, model)
+        if (thinking != null) paperRepo.setKv(KV_RUNTIME_THINKING, thinking.toString())
+
+        cachedSyncedApiKey = key
+        cachedSyncedBaseUrl = baseUrl
+        cachedSyncedModel = model
+        cachedSyncedThinking = thinking
+        logger.info("已同步 App 端 DeepSeek 运行配置至本地调度器（model=${model ?: config.deepSeekModel}），无人值守自动巡检已就绪")
+    }
+
+    fun resolveUnattendedLlmOverride(): LlmRuntimeOverride? {
+        if (config.deepSeekApiKey.isNotBlank()) {
+            return LlmRuntimeOverride()
+        }
+        if (!config.allowClientKeyOverride) return null
+        val key = cachedSyncedApiKey ?: paperRepo.getKv(KV_RUNTIME_API_KEY)?.trim()?.takeIf { it.isNotBlank() }?.also {
+            cachedSyncedApiKey = it
+        } ?: return null
+        val baseUrl = cachedSyncedBaseUrl ?: paperRepo.getKv(KV_RUNTIME_BASE_URL)?.trim()?.takeIf { it.isNotBlank() }?.also {
+            cachedSyncedBaseUrl = it
+        }
+        val model = cachedSyncedModel ?: paperRepo.getKv(KV_RUNTIME_MODEL)?.trim()?.takeIf { it.isNotBlank() }?.also {
+            cachedSyncedModel = it
+        }
+        val thinking = cachedSyncedThinking ?: paperRepo.getKv(KV_RUNTIME_THINKING)?.let {
+            it.equals("true", ignoreCase = true)
+        }?.also {
+            cachedSyncedThinking = it
+        }
+        return LlmRuntimeOverride(
+            apiKey = key,
+            baseUrl = baseUrl,
+            modelId = model,
+            enableThinking = thinking
+        )
+    }
+
+    fun hasEffectiveApiKey(): Boolean = resolveUnattendedLlmOverride() != null
+
+    private fun hasRanToday(kvKey: String, memVal: String?, todayStr: String): Boolean {
+        if (memVal == todayStr) return true
+        return paperRepo.getKv(kvKey) == todayStr
+    }
+
+    private fun markRanToday(kvKey: String, todayStr: String) {
+        paperRepo.setKv(kvKey, todayStr)
+    }
 
     fun start(enabled: Boolean = true) {
         if (!enabled || loopJob?.isActive == true) return
@@ -103,7 +194,7 @@ class DailyMarketScheduler(
         }
 
         // 1. 09:35 后自动为全部活跃实验账户撮合上一交易日创建的开盘待执行委托
-        if (!time.isBefore(OPEN_SETTLEMENT_TIME) && lastOpenSettlementDate != todayStr) {
+        if (!time.isBefore(OPEN_SETTLEMENT_TIME) && !hasRanToday(KV_SCHED_OPEN_SETTLEMENT, lastOpenSettlementDate, todayStr)) {
             var totalFilled = 0
             var totalExpired = 0
             var totalPending = 0
@@ -114,6 +205,7 @@ class DailyMarketScheduler(
                 totalPending += res.stillPendingCount
             }
             lastOpenSettlementDate = todayStr
+            markRanToday(KV_SCHED_OPEN_SETTLEMENT, todayStr)
             lastSchedulerNote = "$todayStr 开盘结算完成（${activePortfolios.size}个账户）：成交 $totalFilled，过期 $totalExpired，待执行 $totalPending"
             logger.info(lastSchedulerNote)
         }
@@ -137,9 +229,53 @@ class DailyMarketScheduler(
             }
         }
 
-        // 3. 15:10 收盘确认后全自动闭环：盘后终局日线结算（限价单/过期单） -> 收盘估值与决策评估 -> 全账户 AI 自主选股与挂单/持仓巡检
+        // 2.5 早盘 10:00–11:25 全自动持仓巡检 + 自主选股（盘中使用上一已收盘交易日 + 实时盘口价，避免被收盘门禁拦截）
+        if (!time.isBefore(MORNING_PATROL_START) && time.isBefore(MORNING_PATROL_END) &&
+            !hasRanToday(KV_SCHED_MORNING_PATROL, lastMorningPatrolDate, todayStr)
+        ) {
+            val unattendedOverride = resolveUnattendedLlmOverride()
+            if (unattendedOverride != null && autonomousCoordinator != null) {
+                val closedDateStr = AShareTradingCalendar.latestClosedTradingDate(now).toString()
+                val arenaRes = autonomousCoordinator.runArenaAllPortfoliosAsync(
+                    request = com.atride.asm.server.domain.ArenaRunAllRequest(
+                        maxCandidates = 4,
+                        tradeDate = closedDateStr
+                    ),
+                    override = unattendedOverride,
+                    triggerType = AnalysisTriggerType.DAILY_AUTO
+                )
+                lastMorningPatrolDate = todayStr
+                markRanToday(KV_SCHED_MORNING_PATROL, todayStr)
+                lastSchedulerNote = "$todayStr 10:00 早盘全自动巡检已启动（${arenaRes.startedCycles.size}个组合）"
+                logger.info(lastSchedulerNote)
+            }
+        }
+
+        // 2.6 尾盘 14:30–14:55 全自动持仓巡检 + 自主选股（收盘前半小时黄金窗口，盘中实时价直接撮合调仓/低吸）
+        if (!time.isBefore(AFTERNOON_PATROL_START) && time.isBefore(AFTERNOON_PATROL_END) &&
+            !hasRanToday(KV_SCHED_AFTERNOON_PATROL, lastAfternoonPatrolDate, todayStr)
+        ) {
+            val unattendedOverride = resolveUnattendedLlmOverride()
+            if (unattendedOverride != null && autonomousCoordinator != null) {
+                val closedDateStr = AShareTradingCalendar.latestClosedTradingDate(now).toString()
+                val arenaRes = autonomousCoordinator.runArenaAllPortfoliosAsync(
+                    request = com.atride.asm.server.domain.ArenaRunAllRequest(
+                        maxCandidates = 4,
+                        tradeDate = closedDateStr
+                    ),
+                    override = unattendedOverride,
+                    triggerType = AnalysisTriggerType.DAILY_AUTO
+                )
+                lastAfternoonPatrolDate = todayStr
+                markRanToday(KV_SCHED_AFTERNOON_PATROL, todayStr)
+                lastSchedulerNote = "$todayStr 14:30 尾盘全自动巡检已启动（${arenaRes.startedCycles.size}个组合）"
+                logger.info(lastSchedulerNote)
+            }
+        }
+
+        // 3. 15:10 收盘确认后全自动闭环：盘后终局日线结算 -> 收盘估值与决策评估 -> 自动自我复盘 -> 全账户 AI 自主研究
         if (!time.isBefore(POST_CLOSE_JOB_TIME)) {
-            if (lastPostCloseSettlementDate != todayStr) {
+            if (!hasRanToday(KV_SCHED_POST_CLOSE_SETTLEMENT, lastPostCloseSettlementDate, todayStr)) {
                 var eodFilled = 0
                 var eodExpired = 0
                 for (pf in activePortfolios) {
@@ -152,35 +288,60 @@ class DailyMarketScheduler(
                     eodExpired += res.expiredCount
                 }
                 lastPostCloseSettlementDate = todayStr
+                markRanToday(KV_SCHED_POST_CLOSE_SETTLEMENT, todayStr)
                 if (eodFilled > 0 || eodExpired > 0) {
                     logger.info("$todayStr 盘后终局日线结算完成：成交 $eodFilled，过期 $eodExpired")
                 }
             }
 
-            if (lastValuationDate != todayStr) {
+            if (!hasRanToday(KV_SCHED_VALUATION, lastValuationDate, todayStr)) {
                 for (pf in activePortfolios) {
                     analyticsService.refreshValuationAndSnapshot(pf.id, today)
                 }
                 lastValuationDate = todayStr
+                markRanToday(KV_SCHED_VALUATION, todayStr)
                 logger.info("$todayStr 盘后全部 ${activePortfolios.size} 个账户估值快照与决策评估已刷新")
             }
 
-            if (lastPostCloseBatchDate != todayStr) {
-                if (config.deepSeekApiKey.isNotBlank() && autonomousCoordinator != null) {
+            val unattendedOverride = resolveUnattendedLlmOverride()
+
+            // 盘后自动自我复盘：在启动新一轮 AI 选股前，先让每个账户复盘今日盈亏并沉淀次日纪律回流至记忆
+            if (!hasRanToday(KV_SCHED_SELF_REVIEW, lastSelfReviewDate, todayStr)) {
+                if (unattendedOverride != null && selfReviewAgent != null) {
+                    var reviewedCount = 0
+                    for (pf in activePortfolios) {
+                        val rec = selfReviewAgent.generateAutoReviewIfNeeded(
+                            portfolioId = pf.id,
+                            tradeDate = todayStr,
+                            triggerSource = "POST_CLOSE_AUTO",
+                            override = unattendedOverride
+                        )
+                        if (rec != null) reviewedCount++
+                    }
+                    lastSelfReviewDate = todayStr
+                    markRanToday(KV_SCHED_SELF_REVIEW, todayStr)
+                    if (reviewedCount > 0) {
+                        logger.info("$todayStr 盘后自动完成 $reviewedCount 个账户的 AI 自我复盘并已注入下一轮决策记忆")
+                    }
+                }
+            }
+
+            if (!hasRanToday(KV_SCHED_POST_CLOSE_BATCH, lastPostCloseBatchDate, todayStr)) {
+                if (unattendedOverride != null && autonomousCoordinator != null) {
                     val arenaRes = autonomousCoordinator.runArenaAllPortfoliosAsync(
-                        com.atride.asm.server.domain.ArenaRunAllRequest(
+                        request = com.atride.asm.server.domain.ArenaRunAllRequest(
                             maxCandidates = 4,
                             tradeDate = todayStr
-                        )
+                        ),
+                        override = unattendedOverride,
+                        triggerType = AnalysisTriggerType.DAILY_AUTO
                     )
                     lastPostCloseBatchDate = todayStr
-                    lastSchedulerNote = "$todayStr 盘后已为 ${arenaRes.startedCycles.size} 个实验账户全自动启动 AI 自主研究"
+                    markRanToday(KV_SCHED_POST_CLOSE_BATCH, todayStr)
+                    lastSchedulerNote = "$todayStr 15:10 盘后已为 ${arenaRes.startedCycles.size} 个实验账户全自动启动 AI 自主研究"
                     logger.info(lastSchedulerNote)
-                } else {
-                    lastPostCloseBatchDate = todayStr
-                    if (config.deepSeekApiKey.isBlank()) {
-                        lastSchedulerNote = "$todayStr 盘后结算与估值已自动完成（配置 DEEPSEEK_API_KEY 后可开启 15:10 无人值守 AI 选股）"
-                    }
+                } else if (unattendedOverride == null) {
+                    lastSchedulerNote = "$todayStr 盘后结算与估值已自动完成（在 App「AI分析→设置」配置 DeepSeek Key 并打开模拟组合，即可自动启用全天候无人值守选股与复盘）"
                 }
             }
         }
@@ -308,23 +469,41 @@ class DailyMarketScheduler(
         val now = clockProvider().withZoneSameInstant(AShareTradingCalendar.ZONE_SHANGHAI)
         val today = now.toLocalDate()
         val aShareCount = paperRepo.listWatchlist().count { AShareTradingRules.isSupportedAShare(it.symbol) }
+        val effectiveKeyReady = hasEffectiveApiKey()
         return SchedulerStatusResponse(
             enabled = loopJob?.isActive == true,
             nowShanghai = now.format(isoFmt),
             isTradingDayToday = AShareTradingCalendar.isTradingDay(today),
             latestClosedTradeDate = AShareTradingCalendar.latestClosedTradingDate(now).toString(),
             syncedAShareWatchlistCount = aShareCount,
-            hasServerApiKey = config.deepSeekApiKey.isNotBlank(),
-            unattendedLlmAutoRunReady = config.deepSeekApiKey.isNotBlank() && aShareCount > 0,
-            lastOpenSettlementDate = lastOpenSettlementDate,
-            lastPostCloseBatchDate = lastPostCloseBatchDate,
-            lastValuationDate = lastValuationDate,
+            hasServerApiKey = effectiveKeyReady,
+            unattendedLlmAutoRunReady = effectiveKeyReady,
+            lastOpenSettlementDate = lastOpenSettlementDate ?: paperRepo.getKv(KV_SCHED_OPEN_SETTLEMENT),
+            lastPostCloseBatchDate = lastPostCloseBatchDate ?: paperRepo.getKv(KV_SCHED_POST_CLOSE_BATCH),
+            lastValuationDate = lastValuationDate ?: paperRepo.getKv(KV_SCHED_VALUATION),
             lastSchedulerNote = lastSchedulerNote
         )
     }
 
     companion object {
         private val OPEN_SETTLEMENT_TIME: LocalTime = LocalTime.of(9, 35)
+        private val MORNING_PATROL_START: LocalTime = LocalTime.of(10, 0)
+        private val MORNING_PATROL_END: LocalTime = LocalTime.of(11, 25)
+        private val AFTERNOON_PATROL_START: LocalTime = LocalTime.of(14, 30)
+        private val AFTERNOON_PATROL_END: LocalTime = LocalTime.of(14, 55)
         private val POST_CLOSE_JOB_TIME: LocalTime = LocalTime.of(15, 10)
+
+        private const val KV_RUNTIME_API_KEY = "runtime_llm_api_key"
+        private const val KV_RUNTIME_BASE_URL = "runtime_llm_base_url"
+        private const val KV_RUNTIME_MODEL = "runtime_llm_model"
+        private const val KV_RUNTIME_THINKING = "runtime_llm_thinking"
+
+        private const val KV_SCHED_OPEN_SETTLEMENT = "sched_open_settlement"
+        private const val KV_SCHED_MORNING_PATROL = "sched_morning_patrol"
+        private const val KV_SCHED_AFTERNOON_PATROL = "sched_afternoon_patrol"
+        private const val KV_SCHED_POST_CLOSE_SETTLEMENT = "sched_post_close_settlement"
+        private const val KV_SCHED_VALUATION = "sched_valuation"
+        private const val KV_SCHED_SELF_REVIEW = "sched_self_review"
+        private const val KV_SCHED_POST_CLOSE_BATCH = "sched_post_close_batch"
     }
 }

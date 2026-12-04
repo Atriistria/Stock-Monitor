@@ -227,6 +227,15 @@ data class HypothesisFeedbackItem(
 )
 
 @Serializable
+data class SelfReviewMemoryItem(
+    val tradeDate: String,
+    val selfScore: Int,
+    val headline: String,
+    val mistakesAndBlindSpots: List<String> = emptyList(),
+    val nextSessionRules: List<String> = emptyList()
+)
+
+@Serializable
 data class PerformanceFeedbackSnapshot(
     val portfolioId: String,
     val promptProfileId: String,
@@ -238,7 +247,8 @@ data class PerformanceFeedbackSnapshot(
     val winRatePct: Double? = null,
     val recentClosedFills: List<ClosedFillFeedbackItem> = emptyList(),
     val recentEvaluations: List<EvaluatedDecisionFeedbackItem> = emptyList(),
-    val activeHypotheses: List<HypothesisFeedbackItem> = emptyList()
+    val activeHypotheses: List<HypothesisFeedbackItem> = emptyList(),
+    val recentSelfReviews: List<SelfReviewMemoryItem> = emptyList()
 )
 
 /**

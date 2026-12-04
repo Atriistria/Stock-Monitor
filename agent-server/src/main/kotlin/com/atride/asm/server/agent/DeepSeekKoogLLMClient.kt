@@ -180,11 +180,11 @@ class DeepSeekKoogLLMClient(
                 put("max_tokens", 8192)
             } else {
                 put("temperature", prompt.params.temperature ?: 0.15)
-                put("max_tokens", 2048)
+                put("max_tokens", 4096)
             }
         } else {
             put("temperature", prompt.params.temperature ?: 0.15)
-            put("max_tokens", 2048)
+            put("max_tokens", 4096)
         }
     }
 

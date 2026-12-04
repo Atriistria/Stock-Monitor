@@ -441,6 +441,46 @@ data class StrategyHypothesisRecord(
 )
 
 @Serializable
+data class SelfReviewTradeNote(
+    val symbol: String,
+    val stockName: String = "",
+    val category: String = "HOLDING", // WIN | LOSS | HOLDING | MISSED_ORDER | REJECTED
+    val verdict: String = "",
+    val analysis: String = "",
+    val improvement: String = ""
+)
+
+@Serializable
+data class SelfReviewHypothesisVerdict(
+    val hypothesis: String,
+    val verdict: String = "INCONCLUSIVE", // SUPPORTED | REFUTED | INCONCLUSIVE
+    val evidence: String = ""
+)
+
+@Serializable
+data class PortfolioSelfReviewRecord(
+    val id: String,
+    val portfolioId: String,
+    val tradeDate: String,
+    val triggerSource: String = "POST_CLOSE_AUTO", // POST_CLOSE_AUTO | POST_CYCLE_AUTO
+    val selfScore: Int = 60,
+    val headline: String = "",
+    val pnlAttribution: String = "",
+    val whatWorkedWell: List<String> = emptyList(),
+    val mistakesAndBlindSpots: List<String> = emptyList(),
+    val tradeReflections: List<SelfReviewTradeNote> = emptyList(),
+    val hypothesisVerdicts: List<SelfReviewHypothesisVerdict> = emptyList(),
+    val nextSessionRules: List<String> = emptyList(),
+    val cumulativeReturnPct: Double = 0.0,
+    val excessReturnPct: Double? = null,
+    val openPositionCount: Int = 0,
+    val completedTradeCount: Int = 0,
+    val modelId: String = "",
+    val promptVersion: String = "",
+    val createdAt: String
+)
+
+@Serializable
 data class ArenaPortfolioComparisonItem(
     val portfolioId: String,
     val name: String,
@@ -596,6 +636,7 @@ data class PortfolioDashboardResponse(
     val recentEvaluations: List<DecisionEvaluationRecord> = emptyList(),
     val recentAutonomousCycles: List<AutonomousCycleRecord> = emptyList(),
     val strategyHypotheses: List<StrategyHypothesisRecord> = emptyList(),
+    val selfReviews: List<PortfolioSelfReviewRecord> = emptyList(),
     val arenaComparison: List<ArenaPortfolioComparisonItem> = emptyList(),
     val scheduler: SchedulerStatusResponse
 )

@@ -19,6 +19,12 @@ import com.atride.asm.server.market.MarketDataGateway
 import com.atride.asm.server.storage.AgentRepository
 import com.atride.asm.server.storage.PaperTradingRepository
 import com.atride.asm.server.trading.AShareTradingRules
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -71,7 +77,7 @@ class PortfolioAnalyticsService(
         val positions = paperRepo.listPositions(portfolioId, includeZero = false)
         val latestDecisions = agentRepo.listLatestDecisionsBySymbol()
 
-        // 1. 事务外拉取各持仓最新原始未复权价格（盘中优先用实时现价，盘后/历史用 fqt=0 收盘价）与沪深 300 基准
+        // 1. 事务外并发拉取各持仓最新原始未复权价格（盘中优先用实时现价，盘后/历史用 fqt=0 收盘价）与沪深 300 基准
         val priceMap = mutableMapOf<String, Pair<Double, String>>()
         val delayedNotes = mutableListOf<String>()
         var snapshotQuality = DataQualityStatus.NORMAL
@@ -79,33 +85,61 @@ class PortfolioAnalyticsService(
             delayedNotes += "盘中实时估值（${AShareTradingCalendar.currentSession(nowSh).uiLabel}，15:05 收盘后将自动更新为收盘净值）"
         }
 
-        for (pos in positions) {
-            if (isLiveIntradayMark) {
-                val liveQuote = runCatching { marketGateway.getStockQuote(pos.symbol, pos.secId) }.getOrNull()
-                if (liveQuote != null && liveQuote.currentPrice > 0.0) {
-                    priceMap[pos.symbol] = liveQuote.currentPrice to tradeDateStr
-                    continue
+        val (positionResults, benchBars) = coroutineScope {
+            val sem = Semaphore(6)
+            val benchDeferred = async {
+                withTimeoutOrNull(8_000L) {
+                    runCatching { marketGateway.getBenchmarkBars(limit = 160) }
+                        .getOrDefault(emptyList())
+                        .filter { it.date <= tradeDateStr }
+                }.orEmpty()
+            }
+            val posDeferreds = positions.map { pos ->
+                async {
+                    sem.withPermit {
+                        if (isLiveIntradayMark) {
+                            val liveQuote = withTimeoutOrNull(6_000L) {
+                                runCatching { marketGateway.getStockQuote(pos.symbol, pos.secId) }.getOrNull()
+                            }
+                            if (liveQuote != null && liveQuote.currentPrice > 0.0) {
+                                return@withPermit Triple(pos.symbol, liveQuote.currentPrice to tradeDateStr, null as String?)
+                            }
+                        }
+                        val bars = withTimeoutOrNull(6_000L) {
+                            runCatching { marketGateway.getDailyBars(pos.symbol, limit = 10, fqt = 0, secIdHint = pos.secId) }
+                                .getOrDefault(emptyList())
+                                .filter { it.date <= tradeDateStr }
+                        }.orEmpty()
+                        val latestBar = bars.lastOrNull()
+                        if (latestBar != null && latestBar.close > 0.0) {
+                            val note = if (latestBar.date < tradeDateStr) {
+                                "${pos.symbol} 使用 ${latestBar.date} 收盘价（${tradeDateStr} 暂无数据）"
+                            } else {
+                                null
+                            }
+                            Triple(pos.symbol, latestBar.close to latestBar.date, note)
+                        } else {
+                            Triple(pos.symbol, null, "${pos.symbol} 缺失 ${tradeDateStr} 行情")
+                        }
+                    }
                 }
             }
-            val bars = runCatching { marketGateway.getDailyBars(pos.symbol, limit = 10, fqt = 0, secIdHint = pos.secId) }
-                .getOrDefault(emptyList())
-                .filter { it.date <= tradeDateStr }
-            val latestBar = bars.lastOrNull()
-            if (latestBar != null && latestBar.close > 0.0) {
-                priceMap[pos.symbol] = latestBar.close to latestBar.date
-                if (latestBar.date < tradeDateStr) {
+            posDeferreds.awaitAll() to benchDeferred.await()
+        }
+
+        for ((sym, pricePair, note) in positionResults) {
+            if (pricePair != null) {
+                priceMap[sym] = pricePair
+                if (note != null) {
                     if (snapshotQuality == DataQualityStatus.NORMAL) snapshotQuality = DataQualityStatus.DELAYED
-                    delayedNotes += "${pos.symbol} 使用 ${latestBar.date} 收盘价（${tradeDateStr} 暂无数据）"
+                    delayedNotes += note
                 }
             } else {
                 snapshotQuality = DataQualityStatus.MISSING
-                delayedNotes += "${pos.symbol} 缺失 ${tradeDateStr} 行情"
+                if (note != null) delayedNotes += note
             }
         }
 
-        val benchBars = runCatching { marketGateway.getBenchmarkBars(limit = 160) }
-            .getOrDefault(emptyList())
-            .filter { it.date <= tradeDateStr }
         val benchTodayClose = benchBars.lastOrNull { it.date == tradeDateStr }?.close
             ?: benchBars.lastOrNull()?.close
 
@@ -242,33 +276,72 @@ class PortfolioAnalyticsService(
         val asOfStr = asOfDate.toString()
         val now = nowIso()
         val decisions = agentRepo.listRecentDecisions(limit = 100)
-            .filter { it.validationStatus == DecisionValidationStatus.VALID && it.referencePrice > 0.0 }
+            .filter {
+                it.validationStatus == DecisionValidationStatus.VALID &&
+                    it.referencePrice > 0.0 &&
+                    AShareTradingRules.isSupportedAShare(it.symbol)
+            }
 
         if (decisions.isEmpty()) return 0
 
+        // 预先读取已落库评估，跳过已完成 EVALUATED 以及尚未到期的标的，避免无谓的数十次串行拉取导致超时
+        val existingEvals = paperRepo.listDecisionEvaluations(limit = 500)
+            .associateBy { "${it.decisionId}|${it.horizonTradingDays}" }
+
         val bySymbol = decisions.groupBy { it.symbol }
+        val symbolsNeedingBars = bySymbol.filter { (_, symbolDecisions) ->
+            symbolDecisions.any { dec ->
+                val parsedDecDate = runCatching { LocalDate.parse(dec.decisionDate) }.getOrNull() ?: return@any false
+                if (dec.decisionDate >= asOfStr) return@any false
+                horizons.any { h ->
+                    val existing = existingEvals["${dec.id}|$h"]
+                    if (existing?.evaluationStatus == DecisionEvaluationStatus.EVALUATED) return@any false
+                    val targetDate = AShareTradingCalendar.addTradingDays(parsedDecDate, h).toString()
+                    targetDate <= asOfStr
+                }
+            }
+        }.keys
+
+        val barsBySymbol = coroutineScope {
+            val sem = Semaphore(6)
+            symbolsNeedingBars.map { sym ->
+                async {
+                    sem.withPermit {
+                        val bars = withTimeoutOrNull(6_000L) {
+                            runCatching { marketGateway.getDailyBars(sym, limit = 120, fqt = 0) }
+                                .getOrDefault(emptyList())
+                                .filter { it.date <= asOfStr }
+                                .sortedBy { it.date }
+                        }.orEmpty()
+                        sym to bars
+                    }
+                }
+            }.awaitAll().toMap()
+        }
+
         var updatedCount = 0
 
         for ((symbol, symbolDecisions) in bySymbol) {
-            val rawBars = runCatching { marketGateway.getDailyBars(symbol, limit = 120, fqt = 0) }
-                .getOrDefault(emptyList())
-                .filter { it.date <= asOfStr }
-                .sortedBy { it.date }
+            val rawBars = barsBySymbol[symbol].orEmpty()
 
             for (dec in symbolDecisions) {
                 val parsedDecDate = runCatching { LocalDate.parse(dec.decisionDate) }.getOrNull() ?: continue
                 val postBars = rawBars.filter { it.date > dec.decisionDate }
 
                 for (h in horizons) {
+                    val existing = existingEvals["${dec.id}|$h"]
+                    if (existing?.evaluationStatus == DecisionEvaluationStatus.EVALUATED) continue
+
                     val targetDate = AShareTradingCalendar.addTradingDays(parsedDecDate, h).toString()
                     val evalId = "eval_${dec.id.takeLast(12)}_${h}d"
 
                     if (postBars.size < h) {
-                        val status = if (asOfStr > targetDate && rawBars.isEmpty()) {
+                        val status = if (asOfStr > targetDate && symbol in symbolsNeedingBars && rawBars.isEmpty()) {
                             DecisionEvaluationStatus.DATA_MISSING
                         } else {
                             DecisionEvaluationStatus.PENDING
                         }
+                        if (existing != null && existing.evaluationStatus == status) continue
                         paperRepo.saveDecisionEvaluation(
                             DecisionEvaluationRecord(
                                 id = evalId,

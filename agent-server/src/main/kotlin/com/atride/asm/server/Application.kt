@@ -7,7 +7,9 @@ import com.atride.asm.server.agent.LlmRuntimeOverride
 import com.atride.asm.server.agent.MarketDiscoveryAgent
 import com.atride.asm.server.agent.PaperPortfolioReadPort
 import com.atride.asm.server.agent.PerformanceFeedbackSnapshot
+import com.atride.asm.server.agent.PortfolioSelfReviewAgent
 import com.atride.asm.server.agent.PromptProfileRegistry
+import com.atride.asm.server.agent.SelfReviewMemoryItem
 import com.atride.asm.server.agent.StockResearchAgentRunner
 import com.atride.asm.server.agent.StockResearchToolFactory
 import com.atride.asm.server.analytics.PortfolioAnalyticsService
@@ -142,6 +144,15 @@ fun main() {
                     expectedValidationSignal = h.expectedValidationSignal
                 )
             }
+            val recentSelfReviews = paperRepo.listSelfReviews(pf.id, limit = 2).map { sr ->
+                SelfReviewMemoryItem(
+                    tradeDate = sr.tradeDate,
+                    selfScore = sr.selfScore,
+                    headline = sr.headline,
+                    mistakesAndBlindSpots = sr.mistakesAndBlindSpots,
+                    nextSessionRules = sr.nextSessionRules
+                )
+            }
             return PerformanceFeedbackSnapshot(
                 portfolioId = pf.id,
                 promptProfileId = pf.promptProfileId.name,
@@ -153,7 +164,8 @@ fun main() {
                 winRatePct = review.winRatePct,
                 recentClosedFills = closedFills,
                 recentEvaluations = relevantEvals,
-                activeHypotheses = hypotheses
+                activeHypotheses = hypotheses,
+                recentSelfReviews = recentSelfReviews
             )
         }
     }
@@ -168,6 +180,12 @@ fun main() {
         }
     )
 
+    val selfReviewAgent = PortfolioSelfReviewAgent(
+        config = config,
+        agentRepo = repository,
+        paperRepo = paperRepo,
+        analyticsService = analyticsService
+    )
     val discoveryAgent = MarketDiscoveryAgent(
         config = config,
         marketGateway = marketGateway,
@@ -179,7 +197,8 @@ fun main() {
         paperRepo = paperRepo,
         discoveryAgent = discoveryAgent,
         researchRunner = runner,
-        paperTradingEngine = paperTradingEngine
+        paperTradingEngine = paperTradingEngine,
+        selfReviewAgent = selfReviewAgent
     )
 
     val scheduler = DailyMarketScheduler(
@@ -189,7 +208,8 @@ fun main() {
         runner = runner,
         paperTradingEngine = paperTradingEngine,
         analyticsService = analyticsService,
-        autonomousCoordinator = autonomousCoordinator
+        autonomousCoordinator = autonomousCoordinator,
+        selfReviewAgent = selfReviewAgent
     )
     scheduler.start(enabled = config.schedulerEnabled)
 
@@ -257,13 +277,16 @@ fun Application.configureAgentServer(
         }
     }
 
-    fun extractLlmOverride(call: io.ktor.server.application.ApplicationCall): LlmRuntimeOverride =
-        LlmRuntimeOverride(
+    fun extractLlmOverride(call: io.ktor.server.application.ApplicationCall): LlmRuntimeOverride {
+        val override = LlmRuntimeOverride(
             apiKey = call.request.header("X-DeepSeek-Api-Key"),
             baseUrl = call.request.header("X-DeepSeek-Base-Url"),
             modelId = call.request.header("X-DeepSeek-Model"),
             enableThinking = call.request.header("X-DeepSeek-Thinking")?.let { it.equals("true", ignoreCase = true) }
         )
+        scheduler.syncClientLlmOverrideIfAllowed(override)
+        return override
+    }
 
     fun buildArenaComparison(
         allPortfolios: List<PaperPortfolioRecord>,
@@ -317,6 +340,7 @@ fun Application.configureAgentServer(
         val decisions = repository.listRecentDecisions(limit = 200)
         val evaluations = paperRepo.listDecisionEvaluations(limit = 200)
         val hypotheses = paperRepo.listStrategyHypotheses(pf.id, limit = 20)
+        val selfReviews = paperRepo.listSelfReviews(pf.id, limit = 10)
         val review = analyticsService.buildPerformanceReview(
             portfolio = pf,
             positions = positions,
@@ -336,6 +360,7 @@ fun Application.configureAgentServer(
             recentEvaluations = evaluations,
             recentAutonomousCycles = paperRepo.listAutonomousCycles(pf.id, limit = 10),
             strategyHypotheses = hypotheses,
+            selfReviews = selfReviews,
             arenaComparison = buildArenaComparison(allActive, decisions, evaluations),
             scheduler = scheduler.getStatus()
         )
@@ -343,10 +368,11 @@ fun Application.configureAgentServer(
 
     routing {
         get("/health") {
+            extractLlmOverride(call)
             call.respond(
                 HealthResponse(
                     registeredTools = StockResearchToolFactory.REGISTERED_TOOL_NAMES,
-                    hasServerApiKey = config.deepSeekApiKey.isNotBlank(),
+                    hasServerApiKey = scheduler.hasEffectiveApiKey(),
                     defaultModel = config.deepSeekModel
                 )
             )
@@ -468,11 +494,13 @@ fun Application.configureAgentServer(
         }
 
         get("/api/v1/portfolios/active/dashboard") {
+            extractLlmOverride(call)
             val pfId = call.request.queryParameters["portfolioId"]
             call.respond(buildDashboardFor(pfId))
         }
 
         get("/api/v1/portfolios/{id}/dashboard") {
+            extractLlmOverride(call)
             val pfId = call.parameters["id"].orEmpty()
             call.respond(buildDashboardFor(pfId))
         }
@@ -480,6 +508,11 @@ fun Application.configureAgentServer(
         get("/api/v1/portfolios/{id}/hypotheses") {
             val pfId = call.parameters["id"].orEmpty()
             call.respond(paperRepo.listStrategyHypotheses(pfId, limit = 30))
+        }
+
+        get("/api/v1/portfolios/{id}/self-reviews") {
+            val pfId = call.parameters["id"].orEmpty()
+            call.respond(paperRepo.listSelfReviews(pfId, limit = 20))
         }
 
         get("/api/v1/arena/comparison") {

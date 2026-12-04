@@ -2,6 +2,7 @@ package com.atride.asm.server.scheduler
 
 import com.atride.asm.server.agent.LlmRuntimeOverride
 import com.atride.asm.server.agent.MarketDiscoveryAgent
+import com.atride.asm.server.agent.PortfolioSelfReviewAgent
 import com.atride.asm.server.agent.PromptProfileRegistry
 import com.atride.asm.server.agent.StockResearchAgentRunner
 import com.atride.asm.server.analytics.PortfolioAnalyticsService
@@ -49,6 +50,7 @@ class AutonomousTradingCoordinator(
     private val discoveryAgent: MarketDiscoveryAgent,
     private val researchRunner: StockResearchAgentRunner,
     private val paperTradingEngine: PaperTradingEngine,
+    private val selfReviewAgent: PortfolioSelfReviewAgent? = null,
     private val clockProvider: () -> ZonedDateTime = { AShareTradingCalendar.nowShanghai() }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -100,7 +102,8 @@ class AutonomousTradingCoordinator(
      */
     fun runArenaAllPortfoliosAsync(
         request: ArenaRunAllRequest = ArenaRunAllRequest(),
-        override: LlmRuntimeOverride = LlmRuntimeOverride()
+        override: LlmRuntimeOverride = LlmRuntimeOverride(),
+        triggerType: AnalysisTriggerType = AnalysisTriggerType.USER_MANUAL
     ): ArenaRunAllResponse {
         val now = clockProvider().withZoneSameInstant(AShareTradingCalendar.ZONE_SHANGHAI)
         val tradeDate = request.tradeDate?.trim()?.takeIf { it.isNotBlank() }
@@ -120,7 +123,7 @@ class AutonomousTradingCoordinator(
                     portfolioId = pf.id,
                     maxCandidates = request.maxCandidates.coerceIn(1, 5),
                     tradeDate = tradeDate,
-                    triggerType = AnalysisTriggerType.USER_MANUAL
+                    triggerType = triggerType
                 ),
                 override = override
             )
@@ -471,6 +474,20 @@ class AutonomousTradingCoordinator(
                     summaryMessage = summary
                 )
             )
+
+            // 自主周期完成后，后台自动触发幂等自我复盘（有持仓/成交/挂单且当日未复盘或有新成交时自动更新复盘日记）
+            if (selfReviewAgent != null && finalStatus != AutonomousCycleStatus.FAILED) {
+                scope.launch {
+                    runCatching {
+                        selfReviewAgent.generateAutoReviewIfNeeded(
+                            portfolioId = portfolio.id,
+                            tradeDate = initialCycle.tradeDate,
+                            triggerSource = "POST_CYCLE_AUTO",
+                            override = override
+                        )
+                    }
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

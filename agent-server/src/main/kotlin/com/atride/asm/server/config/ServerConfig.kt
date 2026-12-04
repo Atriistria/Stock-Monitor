@@ -12,8 +12,8 @@ data class ServerConfig(
     val deepSeekModel: String = "deepseek-flash",
     val deepSeekThinking: Boolean = false,
     val allowClientKeyOverride: Boolean = true,
-    val maxToolCalls: Int = 10,
-    val maxIterations: Int = 12,
+    val maxToolCalls: Int = 16,
+    val maxIterations: Int = 20,
     val runTimeoutMs: Long = 120_000L,
     val toolTimeoutMs: Long = 15_000L,
     val maxConcurrentRuns: Int = 2,
@@ -38,8 +38,8 @@ data class ServerConfig(
                 deepSeekModel = prop("DEEPSEEK_MODEL", "deepseek-flash"),
                 deepSeekThinking = prop("DEEPSEEK_THINKING", "false").equals("true", ignoreCase = true),
                 allowClientKeyOverride = prop("ALLOW_CLIENT_KEY_OVERRIDE", "true").equals("true", ignoreCase = true),
-                maxToolCalls = prop("AGENT_MAX_TOOL_CALLS", "10").toIntOrNull()?.coerceIn(1, 30) ?: 10,
-                maxIterations = prop("AGENT_MAX_ITERATIONS", "12").toIntOrNull()?.coerceIn(2, 30) ?: 12,
+                maxToolCalls = prop("AGENT_MAX_TOOL_CALLS", "16").toIntOrNull()?.coerceIn(1, 30) ?: 16,
+                maxIterations = prop("AGENT_MAX_ITERATIONS", "20").toIntOrNull()?.coerceIn(2, 30) ?: 20,
                 runTimeoutMs = prop("AGENT_RUN_TIMEOUT_MS", "120000").toLongOrNull()?.coerceIn(15_000L, 300_000L)
                     ?: 120_000L,
                 toolTimeoutMs = prop("AGENT_TOOL_TIMEOUT_MS", "15000").toLongOrNull()?.coerceIn(3_000L, 60_000L)

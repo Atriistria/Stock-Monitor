@@ -21,6 +21,7 @@ import com.atride.asm.server.domain.PaperPositionRecord
 import com.atride.asm.server.domain.PaperRiskConfig
 import com.atride.asm.server.domain.PortfolioDailySnapshotRecord
 import com.atride.asm.server.domain.PortfolioMode
+import com.atride.asm.server.domain.PortfolioSelfReviewRecord
 import com.atride.asm.server.domain.PortfolioStatus
 import com.atride.asm.server.domain.PromptProfileId
 import com.atride.asm.server.domain.StrategyHypothesisRecord
@@ -321,6 +322,30 @@ class PaperTradingRepository(
                 """.trimIndent()
             )
             st.execute("CREATE INDEX IF NOT EXISTS idx_hypotheses_pf_time ON strategy_hypotheses (portfolio_id, created_at);")
+
+            st.execute(
+                """
+                CREATE TABLE IF NOT EXISTS portfolio_self_reviews (
+                    id VARCHAR(128) PRIMARY KEY,
+                    portfolio_id VARCHAR(128) NOT NULL,
+                    trade_date VARCHAR(32) NOT NULL,
+                    trigger_source VARCHAR(32) NOT NULL,
+                    created_at VARCHAR(64) NOT NULL,
+                    payload_json VARCHAR NOT NULL
+                );
+                """.trimIndent()
+            )
+            st.execute("CREATE INDEX IF NOT EXISTS idx_self_reviews_pf_time ON portfolio_self_reviews (portfolio_id, created_at);")
+
+            st.execute(
+                """
+                CREATE TABLE IF NOT EXISTS server_kv_store (
+                    k VARCHAR(128) PRIMARY KEY,
+                    v VARCHAR NOT NULL,
+                    updated_at VARCHAR(64) NOT NULL
+                );
+                """.trimIndent()
+            )
         }
 
         // 幂等升级：将老版默认 20%/90%/10%/5只 人为仓位限制的活跃账户平滑放宽为「纯资金与交易规则边界」
@@ -351,6 +376,34 @@ class PaperTradingRepository(
                         ps.executeUpdate()
                     }
                 }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Server KV Store (调度幂等检查点 & 同步运行期 LLM 配置)
+    // -------------------------------------------------------------------------
+
+    fun setKv(
+        key: String,
+        value: String,
+        nowIso: String = AShareTradingCalendar.nowShanghai().format(isoFmt)
+    ) = baseRepo.withConnection { conn ->
+        conn.prepareStatement(
+            "MERGE INTO server_kv_store (k, v, updated_at) KEY (k) VALUES (?, ?, ?)"
+        ).use { ps ->
+            ps.setString(1, key)
+            ps.setString(2, value)
+            ps.setString(3, nowIso)
+            ps.executeUpdate()
+        }
+    }
+
+    fun getKv(key: String): String? = baseRepo.withConnection { conn ->
+        conn.prepareStatement("SELECT v FROM server_kv_store WHERE k = ? LIMIT 1").use { ps ->
+            ps.setString(1, key)
+            ps.executeQuery().use { rs ->
+                if (rs.next()) rs.getString("v") else null
             }
         }
     }
@@ -935,6 +988,64 @@ class PaperTradingRepository(
                 }
             }
             list
+        }
+
+    // -------------------------------------------------------------------------
+    // Autonomous AI Self-Review Journal
+    // -------------------------------------------------------------------------
+
+    fun saveSelfReview(record: PortfolioSelfReviewRecord) = baseRepo.withConnection { conn ->
+        conn.prepareStatement(
+            """
+            MERGE INTO portfolio_self_reviews (id, portfolio_id, trade_date, trigger_source, created_at, payload_json)
+            KEY (id) VALUES (?, ?, ?, ?, ?, ?)
+            """.trimIndent()
+        ).use { ps ->
+            ps.setString(1, record.id)
+            ps.setString(2, record.portfolioId)
+            ps.setString(3, record.tradeDate)
+            ps.setString(4, record.triggerSource)
+            ps.setString(5, record.createdAt)
+            ps.setString(6, json.encodeToString(record))
+            ps.executeUpdate()
+        }
+        Unit
+    }
+
+    fun listSelfReviews(portfolioId: String, limit: Int = 15): List<PortfolioSelfReviewRecord> =
+        baseRepo.withConnection { conn ->
+            val list = mutableListOf<PortfolioSelfReviewRecord>()
+            conn.prepareStatement(
+                "SELECT payload_json FROM portfolio_self_reviews WHERE portfolio_id = ? ORDER BY created_at DESC LIMIT ?"
+            ).use { ps ->
+                ps.setString(1, portfolioId)
+                ps.setInt(2, limit.coerceIn(1, 50))
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) {
+                        runCatching { json.decodeFromString<PortfolioSelfReviewRecord>(rs.getString("payload_json")) }
+                            .getOrNull()?.let { list += it }
+                    }
+                }
+            }
+            list
+        }
+
+    fun findLatestSelfReviewForDate(portfolioId: String, tradeDate: String): PortfolioSelfReviewRecord? =
+        baseRepo.withConnection { conn ->
+            conn.prepareStatement(
+                "SELECT payload_json FROM portfolio_self_reviews WHERE portfolio_id = ? AND trade_date = ? ORDER BY created_at DESC LIMIT 1"
+            ).use { ps ->
+                ps.setString(1, portfolioId)
+                ps.setString(2, tradeDate)
+                ps.executeQuery().use { rs ->
+                    if (rs.next()) {
+                        runCatching { json.decodeFromString<PortfolioSelfReviewRecord>(rs.getString("payload_json")) }
+                            .getOrNull()
+                    } else {
+                        null
+                    }
+                }
+            }
         }
 
     // -------------------------------------------------------------------------
