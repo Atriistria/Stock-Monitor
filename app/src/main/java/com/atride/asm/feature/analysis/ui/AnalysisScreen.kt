@@ -42,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,8 +94,11 @@ fun AnalysisScreen(
     val context = LocalContext.current
     val windowInfo = rememberAppWindowInfo()
 
+    var symbolConsumed by rememberSaveable(initialSymbol) { mutableStateOf(false) }
+
     LaunchedEffect(initialSymbol) {
-        if (initialSymbol.isNotBlank()) {
+        if (initialSymbol.isNotBlank() && !symbolConsumed) {
+            symbolConsumed = true
             viewModel.sendIntent(AnalysisUiIntent.OpenWithSymbol(initialSymbol))
         }
     }

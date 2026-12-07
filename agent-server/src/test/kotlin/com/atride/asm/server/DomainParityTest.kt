@@ -106,4 +106,32 @@ class DomainParityTest {
         assertTrue(AShareTradingCalendar.isDailyDataClosed(tradeDay, afterClose))
         assertEquals(tradeDay, AShareTradingCalendar.latestClosedTradingDate(afterClose))
     }
+
+    @Test
+    fun parity_2027HolidaysAndAdjustedWeekends() {
+        // 元旦：2027-01-01 周五休市，01-04 周一开市
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 1, 1)))
+        assertEquals(LocalDate.of(2027, 1, 4), AShareTradingCalendar.nextTradingDay(LocalDate.of(2026, 12, 31)))
+
+        // 春节：2027-02-05(除夕)至02-13休市；01-31(周日)与02-14(周日)虽调休上班但A股照常休市；02-15(周一)开市
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 1, 31)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 2, 5)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 2, 12)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 2, 14)))
+        assertTrue(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 2, 15)))
+        assertEquals(LocalDate.of(2027, 2, 15), AShareTradingCalendar.nextTradingDay(LocalDate.of(2027, 2, 4)))
+
+        // 清明、劳动节、端午、中秋、国庆
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 4, 5)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 5, 3)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 5, 5)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 5, 8))) // 周六调休A股仍休市
+        assertTrue(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 5, 6)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 6, 9)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 9, 15)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 10, 1)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 10, 7)))
+        assertTrue(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 10, 8)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 10, 9))) // 周六调休A股仍休市
+    }
 }

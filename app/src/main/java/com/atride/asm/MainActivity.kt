@@ -37,7 +37,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.atride.asm.core.adaptive.LocalAppWindowInfo
@@ -45,6 +44,7 @@ import com.atride.asm.core.adaptive.rememberComputedAppWindowInfo
 import com.atride.asm.core.navigation.AppNavHost
 import com.atride.asm.core.navigation.AppRoute
 import com.atride.asm.core.navigation.TopLevelDestination
+import com.atride.asm.core.navigation.navigateToTopLevel
 import com.atride.asm.ui.ComponentThemePreviews
 import com.atride.asm.ui.StockMonitorAdaptiveThemePreview
 import com.atride.asm.ui.component.FintechHairline
@@ -119,13 +119,7 @@ fun StockMonitorApp() {
 
     val onSelectDestination = remember(navController) {
         { destination: TopLevelDestination ->
-            navController.navigate(destination.route) {
-                popUpTo(navController.graph.findStartDestination().id) {
-                    saveState = true
-                }
-                launchSingleTop = true
-                restoreState = true
-            }
+            navController.navigateToTopLevel(destination)
         }
     }
 

@@ -27,26 +27,62 @@ object AShareTradingCalendar {
         NON_TRADING_DAY("休市日")
     }
 
+    /**
+     * 2026–2027 年沪深交易所主要法定休市日表（周六/周日由 isTradingDay 自动休市，即便法定调休上班 A 股亦不开市）。
+     * 2027 年依据《国务院办公厅关于2027年部分节假日安排的通知》（国办发明电〔2026〕10号）。
+     */
     private val KNOWN_HOLIDAYS: Set<LocalDate> = setOf(
+        // 2026 元旦
         LocalDate.of(2026, 1, 1),
         LocalDate.of(2026, 1, 2),
+        // 2026 春节
         LocalDate.of(2026, 2, 16),
         LocalDate.of(2026, 2, 17),
         LocalDate.of(2026, 2, 18),
         LocalDate.of(2026, 2, 19),
         LocalDate.of(2026, 2, 20),
         LocalDate.of(2026, 2, 23),
+        // 2026 清明
         LocalDate.of(2026, 4, 6),
+        // 2026 劳动节
         LocalDate.of(2026, 5, 1),
         LocalDate.of(2026, 5, 4),
         LocalDate.of(2026, 5, 5),
+        // 2026 端午
         LocalDate.of(2026, 6, 19),
+        // 2026 中秋
         LocalDate.of(2026, 9, 25),
+        // 2026 国庆
         LocalDate.of(2026, 10, 1),
         LocalDate.of(2026, 10, 2),
         LocalDate.of(2026, 10, 5),
         LocalDate.of(2026, 10, 6),
-        LocalDate.of(2026, 10, 7)
+        LocalDate.of(2026, 10, 7),
+        // 2027 元旦（1月1日周五至1月3日周日）
+        LocalDate.of(2027, 1, 1),
+        // 2027 春节（2月5日除夕周五至2月13日周六；2月14日周日调休上班但A股照常休市）
+        LocalDate.of(2027, 2, 5),
+        LocalDate.of(2027, 2, 8),
+        LocalDate.of(2027, 2, 9),
+        LocalDate.of(2027, 2, 10),
+        LocalDate.of(2027, 2, 11),
+        LocalDate.of(2027, 2, 12),
+        // 2027 清明（4月3日周六至4月5日周一）
+        LocalDate.of(2027, 4, 5),
+        // 2027 劳动节（5月1日周六至5月5日周三；5月8日周六调休上班但A股照常休市）
+        LocalDate.of(2027, 5, 3),
+        LocalDate.of(2027, 5, 4),
+        LocalDate.of(2027, 5, 5),
+        // 2027 端午（6月9日周三）
+        LocalDate.of(2027, 6, 9),
+        // 2027 中秋（9月15日周三）
+        LocalDate.of(2027, 9, 15),
+        // 2027 国庆（10月1日周五至10月7日周四；9月26日周日、10月9日周六调休但A股照常休市）
+        LocalDate.of(2027, 10, 1),
+        LocalDate.of(2027, 10, 4),
+        LocalDate.of(2027, 10, 5),
+        LocalDate.of(2027, 10, 6),
+        LocalDate.of(2027, 10, 7)
     )
 
     fun nowShanghai(): ZonedDateTime = ZonedDateTime.now(ZONE_SHANGHAI)

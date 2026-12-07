@@ -167,4 +167,39 @@ class TechnicalIndicatorCalculatorTest {
         assertEquals(89.42, snap.positionIn20dRangePct!!, 0.0001)
         assertEquals(95.83, snap.positionIn60dRangePct!!, 0.0001)
     }
+
+    @Test
+    fun tradingCalendar_2027HolidaysMatchServerParity() {
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 1, 1)))
+        assertEquals(LocalDate.of(2027, 1, 4), AShareTradingCalendar.nextTradingDay(LocalDate.of(2026, 12, 31)))
+
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 1, 31)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 2, 5)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 2, 12)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 2, 14)))
+        assertTrue(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 2, 15)))
+        assertEquals(LocalDate.of(2027, 2, 15), AShareTradingCalendar.nextTradingDay(LocalDate.of(2027, 2, 4)))
+
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 4, 5)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 5, 3)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 5, 5)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 5, 8)))
+        assertTrue(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 5, 6)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 6, 9)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 9, 15)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 10, 1)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 10, 7)))
+        assertTrue(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 10, 8)))
+        assertFalse(AShareTradingCalendar.isTradingDay(LocalDate.of(2027, 10, 9)))
+    }
+
+    @Test
+    fun formatWireTimeLabel_extractsHourMinuteInsteadOfMinuteSecond() {
+        assertEquals("15:40", com.atride.asm.feature.monitor.ui.formatWireTimeLabel("15:40:15"))
+        assertEquals("09:35", com.atride.asm.feature.monitor.ui.formatWireTimeLabel("2026-12-07 09:35:02"))
+        assertEquals("14:52", com.atride.asm.feature.monitor.ui.formatWireTimeLabel("14:52"))
+        assertEquals("05:00", com.atride.asm.feature.monitor.ui.formatWireTimeLabel("盘后 05:00"))
+        assertEquals("最新", com.atride.asm.feature.monitor.ui.formatWireTimeLabel(""))
+        assertEquals("待刷新", com.atride.asm.feature.monitor.ui.formatWireTimeLabel("待刷新"))
+    }
 }

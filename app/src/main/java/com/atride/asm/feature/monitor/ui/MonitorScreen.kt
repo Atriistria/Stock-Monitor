@@ -841,7 +841,7 @@ private fun FinancialWireEventRow(
                 .padding(top = 14.dp)
         ) {
             Text(
-                text = event.timestamp.takeLast(5).ifBlank { event.timestamp },
+                text = formatWireTimeLabel(event.timestamp),
                 style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
                 color = colors.textMuted,
                 maxLines = 1
@@ -993,6 +993,21 @@ private fun FinancialWireEventRow(
             }
         }
     }
+}
+
+private val WIRE_TIME_HH_MM_REGEX = Regex("""(\d{2}:\d{2})(?::\d{2})?""")
+
+/**
+ * 将电报时间戳统一格式化为 HH:mm：
+ * - "15:40:15" / "2026-12-07 15:40:15" -> "15:40"（避免 takeLast(5) 错截成 "40:15" 分:秒）
+ * - "14:52" -> "14:52"
+ * - "最新" / "待刷新" -> 原样展示
+ */
+internal fun formatWireTimeLabel(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return "最新"
+    return WIRE_TIME_HH_MM_REGEX.find(trimmed)?.groupValues?.getOrNull(1)
+        ?: trimmed.take(5)
 }
 
 @Composable
