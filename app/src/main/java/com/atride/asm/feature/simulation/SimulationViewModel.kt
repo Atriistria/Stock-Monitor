@@ -2,6 +2,8 @@ package com.atride.asm.feature.simulation
 
 import androidx.lifecycle.viewModelScope
 import com.atride.asm.core.model.AnalysisTriggerType
+import com.atride.asm.core.model.PaperPortfolio
+import com.atride.asm.core.model.PortfolioDashboard
 import com.atride.asm.core.model.PortfolioMode
 import com.atride.asm.core.mvi.BaseViewModel
 import com.atride.asm.core.network.ApiResult
@@ -11,6 +13,7 @@ import com.atride.asm.data.repository.WatchlistRepository
 import com.atride.asm.feature.simulation.model.SimulationUiEffect
 import com.atride.asm.feature.simulation.model.SimulationUiIntent
 import com.atride.asm.feature.simulation.model.SimulationUiState
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -21,23 +24,34 @@ class SimulationViewModel(
     private val decisionRepository: DecisionRepository
 ) : BaseViewModel<SimulationUiState, SimulationUiIntent, SimulationUiEffect>(SimulationUiState()) {
 
+    private data class CachedDashboard(
+        val dashboard: PortfolioDashboard,
+        val fetchedAtMs: Long
+    )
+
+    private val dashboardCache = LinkedHashMap<String, CachedDashboard>()
+    private var dashboardRequestJob: Job? = null
+    private var prefetchJob: Job? = null
+
     init {
         viewModelScope.launch {
             syncWatchlistSilently()
-            loadDashboard(showSpinner = true)
+            loadDashboard(showSpinner = true, triggerPrefetch = true)
         }
     }
 
     override suspend fun handleIntent(intent: SimulationUiIntent) {
         when (intent) {
             SimulationUiIntent.Refresh -> {
+                invalidateCache()
                 syncWatchlistSilently()
-                loadDashboard(showSpinner = true, portfolioId = currentState.selectedPortfolioId)
+                loadDashboard(
+                    showSpinner = true,
+                    portfolioId = currentState.selectedPortfolioId,
+                    triggerPrefetch = true
+                )
             }
-            is SimulationUiIntent.SelectPortfolio -> {
-                setState { copy(selectedPortfolioId = intent.portfolioId) }
-                loadDashboard(showSpinner = true, portfolioId = intent.portfolioId)
-            }
+            is SimulationUiIntent.SelectPortfolio -> selectPortfolio(intent.portfolioId)
             is SimulationUiIntent.SelectSubTab -> setState { copy(selectedSubTab = intent.tab) }
             is SimulationUiIntent.SelectEquityRange -> setState { copy(selectedRange = intent.range) }
             is SimulationUiIntent.SelectOrdersSection -> setState { copy(ordersSectionMode = intent.mode) }
@@ -70,19 +84,112 @@ class SimulationViewModel(
         }
     }
 
+    private fun invalidateCache() {
+        prefetchJob?.cancel()
+        dashboardCache.clear()
+    }
+
+    private fun selectPortfolio(portfolioId: String) {
+        val current = currentState
+        if (current.selectedPortfolioId == portfolioId && current.dashboard?.portfolio?.id == portfolioId) {
+            return
+        }
+
+        dashboardRequestJob?.cancel()
+        val cached = dashboardCache[portfolioId]
+        val nowMs = System.currentTimeMillis()
+        if (cached != null) {
+            // 命中内存缓存：0ms 立即切换，零闪烁、零卡顿
+            setState {
+                copy(
+                    selectedPortfolioId = portfolioId,
+                    dashboard = cached.dashboard,
+                    isLoading = false,
+                    isSwitchingPortfolio = false,
+                    errorMessage = null
+                )
+            }
+            if (nowMs - cached.fetchedAtMs >= CACHE_REVALIDATE_MS) {
+                dashboardRequestJob = viewModelScope.launch {
+                    fetchAndApplyDashboard(
+                        portfolioId = portfolioId,
+                        showSpinner = false,
+                        isSwitch = false,
+                        triggerPrefetch = false
+                    )
+                }
+            }
+            return
+        }
+
+        // 未命中缓存：先乐观高亮选中项 + 极细顶部进度条，同时取消旧请求防止连点竞态回跳
+        setState {
+            copy(
+                selectedPortfolioId = portfolioId,
+                isSwitchingPortfolio = true,
+                errorMessage = null
+            )
+        }
+        dashboardRequestJob = viewModelScope.launch {
+            fetchAndApplyDashboard(
+                portfolioId = portfolioId,
+                showSpinner = false,
+                isSwitch = true,
+                triggerPrefetch = false
+            )
+        }
+    }
+
     private suspend fun loadDashboard(
         showSpinner: Boolean,
-        portfolioId: String? = currentState.selectedPortfolioId
+        portfolioId: String? = currentState.selectedPortfolioId,
+        triggerPrefetch: Boolean = true,
+        clearCache: Boolean = true
+    ) {
+        if (clearCache) invalidateCache()
+        dashboardRequestJob?.cancel()
+        fetchAndApplyDashboard(
+            portfolioId = portfolioId,
+            showSpinner = showSpinner,
+            isSwitch = false,
+            triggerPrefetch = triggerPrefetch
+        )
+    }
+
+    private suspend fun fetchAndApplyDashboard(
+        portfolioId: String?,
+        showSpinner: Boolean,
+        isSwitch: Boolean,
+        triggerPrefetch: Boolean
     ) {
         if (showSpinner) setState { copy(isLoading = true, errorMessage = null) }
         when (val res = paperTradingRepository.loadDashboard(portfolioId)) {
-            is ApiResult.Success -> setState {
-                copy(
-                    isLoading = false,
-                    dashboard = res.data,
-                    selectedPortfolioId = res.data.portfolio.id,
-                    errorMessage = null
-                )
+            is ApiResult.Success -> {
+                val data = res.data
+                val nowMs = System.currentTimeMillis()
+                dashboardCache[data.portfolio.id] = CachedDashboard(data, nowMs)
+                // 防止用户快速切走后旧请求覆写当前选中的策略
+                val requestedId = portfolioId?.takeIf { it.isNotBlank() }
+                val activeSelection = currentState.selectedPortfolioId
+                if (requestedId == null || activeSelection == null || activeSelection == requestedId) {
+                    setState {
+                        copy(
+                            isLoading = false,
+                            isSwitchingPortfolio = false,
+                            dashboard = data,
+                            selectedPortfolioId = data.portfolio.id,
+                            errorMessage = null
+                        )
+                    }
+                } else if (isSwitch) {
+                    setState { copy(isSwitchingPortfolio = false) }
+                }
+                if (triggerPrefetch) {
+                    prefetchOtherPortfolios(
+                        allActive = data.allActivePortfolios,
+                        excludeId = data.portfolio.id
+                    )
+                }
             }
             is ApiResult.Error -> {
                 val hint = if (res.message.contains("404")) {
@@ -90,15 +197,55 @@ class SimulationViewModel(
                 } else {
                     "无法连接 Agent 模拟服务（${res.message}）。请确认 Termux 已运行 sh ~/agent-server/start-termux.sh。"
                 }
+                val hasExistingDashboard = currentState.dashboard != null
                 setState {
                     copy(
                         isLoading = false,
-                        errorMessage = hint
+                        isSwitchingPortfolio = false,
+                        selectedPortfolioId = if (isSwitch && hasExistingDashboard) dashboard?.portfolio?.id else selectedPortfolioId,
+                        errorMessage = if (hasExistingDashboard) null else hint
                     )
+                }
+                if (isSwitch && hasExistingDashboard) {
+                    sendEffect(SimulationUiEffect.ShowToast("切换策略失败：${res.message}"))
                 }
             }
             ApiResult.Loading -> Unit
         }
+    }
+
+    /**
+     * 首屏加载后静默预热其余对照策略看板到内存缓存，
+     * 这样进入「复盘」切换任意策略时可实现 0ms 瞬切。
+     */
+    private fun prefetchOtherPortfolios(allActive: List<PaperPortfolio>, excludeId: String) {
+        val candidates = allActive
+            .asSequence()
+            .map { it.id }
+            .filter { it != excludeId }
+            .take(MAX_PREFETCH_PORTFOLIOS)
+            .toList()
+        if (candidates.isEmpty()) return
+
+        prefetchJob?.cancel()
+        prefetchJob = viewModelScope.launch {
+            delay(250L)
+            for (pfId in candidates) {
+                val existing = dashboardCache[pfId]
+                if (existing != null && System.currentTimeMillis() - existing.fetchedAtMs < CACHE_REVALIDATE_MS) {
+                    continue
+                }
+                val res = paperTradingRepository.loadDashboard(pfId)
+                if (res is ApiResult.Success) {
+                    dashboardCache[res.data.portfolio.id] = CachedDashboard(res.data, System.currentTimeMillis())
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val CACHE_REVALIDATE_MS = 20_000L
+        const val MAX_PREFETCH_PORTFOLIOS = 6
     }
 
     private suspend fun switchMode(mode: PortfolioMode) {

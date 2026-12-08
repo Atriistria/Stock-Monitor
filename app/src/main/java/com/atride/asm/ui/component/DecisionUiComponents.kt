@@ -354,12 +354,12 @@ fun DecisionFullAnalysisDialog(
 
                 if (decision.supportingEvidence.isNotEmpty()) {
                     SectionHeader("支持证据")
-                    decision.supportingEvidence.forEach { BulletItem("• $it", colors.textPrimary) }
+                    decision.supportingEvidence.forEach { EvidenceBulletRow(it, colors.textPrimary) }
                 }
 
                 if (decision.contradictingEvidence.isNotEmpty()) {
                     SectionHeader("反向证据与分歧")
-                    decision.contradictingEvidence.forEach { BulletItem("• $it", WarningAmber) }
+                    decision.contradictingEvidence.forEach { EvidenceBulletRow(it, WarningAmber) }
                 }
 
                 if (decision.entryPlan.conditions.isNotEmpty() || decision.entryPlan.limitPrice != null) {
@@ -518,6 +518,148 @@ private fun BulletItem(text: String, color: Color = FintechTheme.colors.textSeco
         style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 17.sp),
         color = color
     )
+}
+
+internal data class FormattedEvidenceItem(
+    val sourceTag: String?,
+    val body: String
+)
+
+private val TOOL_DISPLAY_LABELS = linkedMapOf(
+    "get_market_snapshot" to "行情",
+    "get_daily_bars" to "日K",
+    "get_technical_indicators" to "技术",
+    "get_benchmark_context" to "大盘",
+    "get_decision_history" to "历史",
+    "get_strategy_config" to "策略",
+    "get_paper_position" to "持仓",
+    "get_portfolio_summary" to "账户",
+    "get_performance_feedback" to "复盘"
+)
+
+private val LEADING_TOOL_PREFIX_REGEX = Regex(
+    """^[\[【(]?(get_[a-z_]+)[\]】)]?\s*[:：\-—]\s*""",
+    RegexOption.IGNORE_CASE
+)
+private val INLINE_TOOL_REGEX = Regex("""\b(get_[a-z_]+)\b""", RegexOption.IGNORE_CASE)
+private val TIGHT_OPERATOR_REGEX = Regex("""(?<=[0-9A-Za-z)])([<>])(?=[0-9A-Za-z(])""")
+private val MULTI_SPACE_REGEX = Regex(""" {2,}""")
+
+private val FIELD_REPLACEMENTS: List<Pair<Regex, String>> = listOf(
+    Regex("""\bisSuspended\s*=\s*false\b""", RegexOption.IGNORE_CASE) to "未停牌",
+    Regex("""\bisSuspended\s*=\s*true\b""", RegexOption.IGNORE_CASE) to "停牌",
+    Regex("""\bisLimitUp\s*=\s*true\b""", RegexOption.IGNORE_CASE) to "涨停",
+    Regex("""\bisLimitDown\s*=\s*true\b""", RegexOption.IGNORE_CASE) to "跌停",
+    Regex("""\bisSt\s*=\s*false\b""", RegexOption.IGNORE_CASE) to "非ST",
+    Regex("""\bisSt\s*=\s*true\b""", RegexOption.IGNORE_CASE) to "ST风险",
+    Regex("""\breturn5dPct\s*=\s*|\breturn5d\s*=\s*""", RegexOption.IGNORE_CASE) to "5日涨跌 ",
+    Regex("""\breturn20dPct\s*=\s*|\breturn20d\s*=\s*""", RegexOption.IGNORE_CASE) to "20日涨跌 ",
+    Regex("""\breturn60dPct\s*=\s*|\breturn60d\s*=\s*""", RegexOption.IGNORE_CASE) to "60日涨跌 ",
+    Regex("""\bpositionIn20dRangePct\s*=\s*""", RegexOption.IGNORE_CASE) to "20日区间分位 ",
+    Regex("""\bpositionIn60dRangePct\s*=\s*""", RegexOption.IGNORE_CASE) to "60日区间分位 ",
+    Regex("""\bvolumeVsAvg20\s*=\s*""", RegexOption.IGNORE_CASE) to "20日量比 ",
+    Regex("""\batr14Percent\s*=\s*""", RegexOption.IGNORE_CASE) to "ATR波动率 ",
+    Regex("""\bMACD\s+hist\b""", RegexOption.IGNORE_CASE) to "MACD柱"
+)
+
+/**
+ * 展示层可读化（不修改存储与审计原值）：
+ * 1. 将开头偏技术的工具名（如 get_technical_indicators:）转为简短中文来源标签（如「技术」）；
+ * 2. 将常见英文字段名（如 return5dPct= / isSuspended=false / positionIn60dRangePct=）转为中文；
+ * 3. 在紧密粘连的比较符（如 3994.11<MA20(4009.55)<MA60(4189.31)）前后补空格，消除整串被挤到下一行的留白。
+ */
+internal fun formatEvidenceForDisplay(raw: String): FormattedEvidenceItem {
+    val trimmed = raw.trim()
+    var tag: String? = null
+    var body = trimmed
+
+    val prefixMatch = LEADING_TOOL_PREFIX_REGEX.find(body)
+    if (prefixMatch != null) {
+        val toolKey = prefixMatch.groupValues[1].lowercase(Locale.US)
+        val mapped = TOOL_DISPLAY_LABELS[toolKey]
+        if (mapped != null) {
+            tag = mapped
+            body = body.removeRange(prefixMatch.range).trimStart()
+        }
+    }
+
+    body = INLINE_TOOL_REGEX.replace(body) { m ->
+        TOOL_DISPLAY_LABELS[m.groupValues[1].lowercase(Locale.US)] ?: m.value
+    }
+
+    for ((regex, replacement) in FIELD_REPLACEMENTS) {
+        body = regex.replace(body, replacement)
+    }
+
+    // 中文紧接“未停牌”等替换结果时补顿号或空格，避免粘连（如“交易状态正常未停牌” -> “交易状态正常，未停牌”）
+    body = body.replace(Regex("""([\u4e00-\u9fa5])(未停牌|停牌|非ST)"""), "$1，$2")
+    // 紧密比较符前后补空格，便于系统在符号处优雅断行
+    body = TIGHT_OPERATOR_REGEX.replace(body, " $1 ")
+    body = MULTI_SPACE_REGEX.replace(body, " ").trim()
+
+    return FormattedEvidenceItem(sourceTag = tag, body = body.ifBlank { trimmed })
+}
+
+internal fun formatAnalysisScopeLabel(scope: String): String = when (scope.uppercase(Locale.US)) {
+    "TECHNICAL_ONLY" -> "纯技术面"
+    "FULL" -> "综合面"
+    else -> scope
+}
+
+internal fun formatUnavailableSourceLabel(source: String): String = when (source.lowercase(Locale.US)) {
+    "fundamentals" -> "基本面"
+    "announcements" -> "公告"
+    "news" -> "资讯"
+    "capital_flow" -> "资金流"
+    else -> source
+}
+
+@Composable
+fun EvidenceBulletRow(
+    rawText: String,
+    textColor: Color = FintechTheme.colors.textPrimary,
+    modifier: Modifier = Modifier
+) {
+    val colors = FintechTheme.colors
+    val formatted = remember(rawText) { formatEvidenceForDisplay(rawText) }
+
+    if (formatted.sourceTag != null) {
+        Row(
+            modifier = modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(colors.bgSurface)
+                    .border(0.5.dp, colors.hairline, RoundedCornerShape(3.dp))
+                    .padding(horizontal = 5.dp, vertical = 1.dp)
+            ) {
+                Text(
+                    text = formatted.sourceTag,
+                    style = BadgeTextStyle.copy(fontSize = 10.sp),
+                    color = colors.textSecondary,
+                    maxLines = 1
+                )
+            }
+            Text(
+                text = formatted.body,
+                style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                color = textColor,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    } else {
+        Text(
+            text = "• ${formatted.body}",
+            style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 18.sp),
+            color = textColor,
+            modifier = modifier
+        )
+    }
 }
 
 @Composable

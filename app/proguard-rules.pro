@@ -1,30 +1,18 @@
-# StockMonitor ProGuard / R8 保留规则
-# 支持打 Release / minified 包来测试生产级 Compose 流畅度
+# StockMonitor ProGuard / R8 规则
+# ------------------------------------------------------------------
+# Room 2.8 / Ktor 3.1 / Navigation 2.8 / kotlinx.serialization 1.8 /
+# Coroutines 1.10 均已内置面向 R8 Full Mode 的精准 consumer rules：
+# - kotlinx-serialization-r8.pro 已自动按 @Serializable 保留 Companion / INSTANCE / serializer() / descriptor
+# - ktor.pro 已自动保留 HttpClientEngineContainer 与 volatile 字段
+# - room-runtime 已自动保留 RoomDatabase 构造函数
+# - navigation-common 已自动保留 NavArgs / Navigator
+#
+# 因此无需任何整包 `-keep class ...** { *; }` 规则，放开 R8 死代码裁剪、内联优化与混淆。
+# ------------------------------------------------------------------
 
-# 保留领域模型、路由与 kotlinx.serialization 生成的序列化器
--keepattributes *Annotation*,InnerClasses
--dontnote kotlinx.serialization.AnnotationsKt
-
--keepclassmembers class kotlinx.serialization.json.** {
-    *** Companion;
-}
--keepclasseswithmembers class kotlinx.serialization.json.** {
-    kotlinx.serialization.KSerializer serializer(...);
-}
--keep class kotlinx.serialization.json.** { *; }
--keep class com.atride.asm.core.navigation.** { *; }
--keep class com.atride.asm.core.model.** { *; }
--keep class com.atride.asm.core.indicator.** { *; }
--keep class com.atride.asm.core.network.** { *; }
--keep class com.atride.asm.data.ai.** { *; }
--keep class com.atride.asm.data.decision.** { *; }
--keep class com.atride.asm.data.local.db.** { *; }
--keep,includedescriptorclasses class com.atride.asm.**$$serializer { *; }
-
-# Ktor / OkHttp
+# Ktor / OkHttp / SLF4J 在 JVM 侧的可选依赖（Android 运行时不可达分支）
 -dontwarn io.ktor.**
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn org.slf4j.**
 -dontwarn java.lang.instrument.**
--keep class io.ktor.** { *; }

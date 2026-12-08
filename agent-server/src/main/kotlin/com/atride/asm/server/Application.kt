@@ -61,6 +61,8 @@ import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.routing
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.time.LocalDate
@@ -291,8 +293,12 @@ fun Application.configureAgentServer(
     fun buildArenaComparison(
         allPortfolios: List<PaperPortfolioRecord>,
         allDecisions: List<com.atride.asm.server.domain.StockDecisionRecord>,
-        allEvaluations: List<com.atride.asm.server.domain.DecisionEvaluationRecord>
+        allEvaluations: List<com.atride.asm.server.domain.DecisionEvaluationRecord>,
+        precomputedCurrent: ArenaPortfolioComparisonItem? = null
     ): List<ArenaPortfolioComparisonItem> = allPortfolios.map { pf ->
+        if (precomputedCurrent != null && pf.id == precomputedCurrent.portfolioId) {
+            return@map precomputedCurrent
+        }
         val pos = paperRepo.listPositions(pf.id, includeZero = false)
         val ords = paperRepo.listOrders(pf.id, limit = 150)
         val fills = paperRepo.listFills(pf.id, limit = 200)
@@ -339,7 +345,7 @@ fun Application.configureAgentServer(
         val snapshots = paperRepo.listDailySnapshots(pf.id)
         val decisions = repository.listRecentDecisions(limit = 200)
         val evaluations = paperRepo.listDecisionEvaluations(limit = 200)
-        val hypotheses = paperRepo.listStrategyHypotheses(pf.id, limit = 20)
+        val hypotheses = paperRepo.listStrategyHypotheses(pf.id, limit = 50)
         val selfReviews = paperRepo.listSelfReviews(pf.id, limit = 10)
         val review = analyticsService.buildPerformanceReview(
             portfolio = pf,
@@ -348,6 +354,34 @@ fun Application.configureAgentServer(
             snapshots = snapshots,
             decisions = decisions,
             evaluations = evaluations
+        )
+        val resolvedCurrent = PromptProfileRegistry.resolve(pf.promptProfileId, pf.customStrategyDirective)
+        val currentPosRatio = if (pf.totalAsset > 0.0) {
+            AShareTradingRules.round2((pf.positionMarketValue / pf.totalAsset) * 100.0)
+        } else {
+            0.0
+        }
+        val currentArenaItem = ArenaPortfolioComparisonItem(
+            portfolioId = pf.id,
+            name = pf.name,
+            promptProfileId = pf.promptProfileId,
+            promptVersion = resolvedCurrent.promptVersion,
+            initialCash = pf.initialCash,
+            totalAsset = pf.totalAsset,
+            cashBalance = pf.cashBalance,
+            positionRatioPct = currentPosRatio,
+            cumulativeReturnPct = review.cumulativeReturnPct,
+            maxDrawdownPct = review.maxDrawdownPct,
+            benchmarkReturnPct = review.benchmarkReturnPct,
+            excessReturnPct = review.excessReturnPct,
+            realizedPnlCny = pf.realizedPnl,
+            unrealizedPnlCny = review.unrealizedPnlCny,
+            totalFeesCny = pf.totalFeesPaid,
+            openPositionCount = positions.size,
+            pendingOrderCount = orders.count { it.status == PaperOrderStatus.PENDING },
+            completedTradeCount = review.completedTradeCount,
+            winRatePct = review.winRatePct,
+            hypothesisCount = hypotheses.size
         )
         return PortfolioDashboardResponse(
             portfolio = pf,
@@ -359,9 +393,9 @@ fun Application.configureAgentServer(
             review = review,
             recentEvaluations = evaluations,
             recentAutonomousCycles = paperRepo.listAutonomousCycles(pf.id, limit = 10),
-            strategyHypotheses = hypotheses,
+            strategyHypotheses = hypotheses.take(20),
             selfReviews = selfReviews,
-            arenaComparison = buildArenaComparison(allActive, decisions, evaluations),
+            arenaComparison = buildArenaComparison(allActive, decisions, evaluations, precomputedCurrent = currentArenaItem),
             scheduler = scheduler.getStatus()
         )
     }
@@ -496,13 +530,13 @@ fun Application.configureAgentServer(
         get("/api/v1/portfolios/active/dashboard") {
             extractLlmOverride(call)
             val pfId = call.request.queryParameters["portfolioId"]
-            call.respond(buildDashboardFor(pfId))
+            call.respond(withContext(Dispatchers.IO) { buildDashboardFor(pfId) })
         }
 
         get("/api/v1/portfolios/{id}/dashboard") {
             extractLlmOverride(call)
             val pfId = call.parameters["id"].orEmpty()
-            call.respond(buildDashboardFor(pfId))
+            call.respond(withContext(Dispatchers.IO) { buildDashboardFor(pfId) })
         }
 
         get("/api/v1/portfolios/{id}/hypotheses") {

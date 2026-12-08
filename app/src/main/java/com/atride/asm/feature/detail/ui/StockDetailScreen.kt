@@ -76,11 +76,14 @@ import com.atride.asm.ui.component.DataStatusPill
 import com.atride.asm.ui.component.DecisionActionPill
 import com.atride.asm.ui.component.DecisionFullAnalysisDialog
 import com.atride.asm.ui.component.DecisionHistoryDialog
+import com.atride.asm.ui.component.EvidenceBulletRow
 import com.atride.asm.ui.component.FintechHairline
 import com.atride.asm.ui.component.FintechSegmentedTabs
 import com.atride.asm.ui.component.FintechShimmerRowSkeleton
 import com.atride.asm.ui.component.MarketBoardTag
 import com.atride.asm.ui.component.TickFlashPriceText
+import com.atride.asm.ui.component.formatAnalysisScopeLabel
+import com.atride.asm.ui.component.formatUnavailableSourceLabel
 import com.atride.asm.ui.theme.AiAccent
 import com.atride.asm.ui.theme.AiAccentContainer
 import com.atride.asm.ui.theme.AppIcons
@@ -907,10 +910,12 @@ private fun AiDecisionTerminalSection(
                     }
                 }
 
-                val unavailableText = decision.unavailableSources.joinToString(", ")
+                val unavailableText = decision.unavailableSources
+                    .map(::formatUnavailableSourceLabel)
+                    .joinToString("、")
                 if (unavailableText.isNotBlank() || decision.missingData.isNotEmpty()) {
                     Text(
-                        text = "未纳入数据源（${decision.analysisScope}）：${unavailableText.ifBlank { decision.missingData.joinToString("、") }}",
+                        text = "未纳入数据源（${formatAnalysisScopeLabel(decision.analysisScope)}）：${unavailableText.ifBlank { decision.missingData.joinToString("、") }}",
                         style = CodeTextStyle.copy(fontSize = 10.sp),
                         color = colors.textMuted
                     )
@@ -954,17 +959,16 @@ private fun EvidenceBlock(
     items: List<String>,
     textColor: Color
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = title,
             style = BadgeTextStyle.copy(fontSize = 11.sp),
             color = titleColor
         )
         items.forEach { item ->
-            Text(
-                text = "• $item",
-                style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 18.sp),
-                color = textColor
+            EvidenceBulletRow(
+                rawText = item,
+                textColor = textColor
             )
         }
     }

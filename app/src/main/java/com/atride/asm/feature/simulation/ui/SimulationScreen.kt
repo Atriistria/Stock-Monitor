@@ -8,11 +8,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,12 +31,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -164,6 +167,14 @@ fun SimulationContent(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp)
                 )
             }
+        } else if (state.isSwitchingPortfolio) {
+            LinearProgressIndicator(
+                color = AiAccent,
+                trackColor = colors.bgCanvas,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.5.dp)
+            )
         }
 
         when {
@@ -179,15 +190,21 @@ fun SimulationContent(
             }
 
             else -> {
+                val effectiveSelectedPortfolioId = state.selectedPortfolioId ?: dashboard.portfolio.id
+                val activePortfolios = remember(dashboard) {
+                    dashboard.allActivePortfolios.ifEmpty { listOf(dashboard.portfolio) }
+                }
                 PortfolioSwitcherStrip(
-                    portfolios = dashboard.allActivePortfolios.ifEmpty { listOf(dashboard.portfolio) },
-                    selectedId = dashboard.portfolio.id,
+                    portfolios = activePortfolios,
+                    selectedId = effectiveSelectedPortfolioId,
                     onSelect = { onIntent(SimulationUiIntent.SelectPortfolio(it)) },
                     onCreateNew = { onIntent(SimulationUiIntent.OpenCreatePortfolioDialog) }
                 )
 
-                val pendingCount = dashboard.orders.count {
-                    it.status == PaperOrderStatus.PENDING || it.status == PaperOrderStatus.PARTIALLY_FILLED
+                val pendingCount = remember(dashboard.orders) {
+                    dashboard.orders.count {
+                        it.status == PaperOrderStatus.PENDING || it.status == PaperOrderStatus.PARTIALLY_FILLED
+                    }
                 }
                 FintechSegmentedTabs(
                     items = SimulationSubTab.entries,
@@ -238,7 +255,7 @@ fun SimulationContent(
                         review = dashboard.review,
                         selfReviews = dashboard.selfReviews,
                         arenaComparison = dashboard.arenaComparison,
-                        selectedPortfolioId = dashboard.portfolio.id,
+                        selectedPortfolioId = effectiveSelectedPortfolioId,
                         evaluations = dashboard.recentEvaluations,
                         onSelectPortfolio = { onIntent(SimulationUiIntent.SelectPortfolio(it)) },
                         onCreateNewPortfolio = { onIntent(SimulationUiIntent.OpenCreatePortfolioDialog) },
@@ -1503,6 +1520,16 @@ private fun ReviewTabContent(
     onStockClick: (String) -> Unit
 ) {
     val colors = FintechTheme.colors
+    val groupedEvaluations = remember(evaluations) {
+        evaluations
+            .groupBy { it.decisionId }
+            .entries
+            .take(25)
+            .map { (id, itemsForDecision) ->
+                val sorted = itemsForDecision.sortedBy { it.horizonTradingDays }
+                Triple(id, sorted.first(), sorted)
+            }
+    }
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1653,12 +1680,10 @@ private fun ReviewTabContent(
                 }
             }
         } else {
-            val grouped = evaluations.groupBy { it.decisionId }.entries.take(25)
-            items(grouped, key = { it.key }) { (_, itemsForDecision) ->
-                val head = itemsForDecision.first()
+            items(groupedEvaluations, key = { it.first }) { (_, head, sortedHorizons) ->
                 DecisionEvaluationFlatCard(
                     head = head,
-                    horizons = itemsForDecision.sortedBy { it.horizonTradingDays },
+                    horizons = sortedHorizons,
                     onClick = { onStockClick(head.symbol) }
                 )
             }
@@ -1723,13 +1748,16 @@ private fun AiSelfReviewJournalSection(
                 color = colors.textMuted
             )
         } else {
-            reviews.take(5).forEachIndexed { idx, item ->
-                if (idx > 0) FintechHairline()
-                SelfReviewEntryBlock(
-                    item = item,
-                    expandedByDefault = idx == 0,
-                    onStockClick = onStockClick
-                )
+            val visibleReviews = remember(reviews) { reviews.take(5) }
+            visibleReviews.forEachIndexed { idx, item ->
+                key(item.id) {
+                    if (idx > 0) FintechHairline()
+                    SelfReviewEntryBlock(
+                        item = item,
+                        expandedByDefault = idx == 0,
+                        onStockClick = onStockClick
+                    )
+                }
             }
         }
     }
@@ -1872,36 +1900,36 @@ private fun SelfReviewEntryBlock(
         }
 
         if (item.nextSessionRules.isNotEmpty()) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(IntrinsicSize.Min)
                     .clip(RoundedCornerShape(6.dp))
                     .background(colors.bgCanvas)
                     .border(0.5.dp, colors.hairline, RoundedCornerShape(6.dp))
-                    .padding(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(2.dp)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(1.dp))
-                        .background(AiAccent)
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = "下一轮自定纪律（已自动注入决策记忆）",
-                        style = BadgeTextStyle.copy(fontSize = 10.sp),
-                        color = AiAccent
-                    )
-                    item.nextSessionRules.forEach { rule ->
-                        Text(
-                            text = "• $rule",
-                            style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 17.sp),
-                            color = colors.textPrimary
+                    .drawBehind {
+                        val barW = 2.dp.toPx()
+                        val inset = 10.dp.toPx()
+                        drawRoundRect(
+                            color = AiAccent,
+                            topLeft = Offset(inset, inset),
+                            size = Size(barW, (size.height - inset * 2f).coerceAtLeast(0f)),
+                            cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
                         )
                     }
+                    .padding(start = 20.dp, top = 10.dp, end = 10.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = "下一轮自定纪律（已自动注入决策记忆）",
+                    style = BadgeTextStyle.copy(fontSize = 10.sp),
+                    color = AiAccent
+                )
+                item.nextSessionRules.forEach { rule ->
+                    Text(
+                        text = "• $rule",
+                        style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                        color = colors.textPrimary
+                    )
                 }
             }
         }
@@ -2074,10 +2102,10 @@ private fun ArenaComparisonSection(
 
         items.forEachIndexed { index, item ->
             val isCurrent = item.portfolioId == selectedPortfolioId
-            Row(
+            val barColor = if (isCurrent) AiAccent else Color.Transparent
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(IntrinsicSize.Min)
                     .clip(RoundedCornerShape(8.dp))
                     .background(if (isCurrent) colors.bgInteractive else colors.bgCanvas)
                     .border(
@@ -2085,61 +2113,64 @@ private fun ArenaComparisonSection(
                         color = if (isCurrent) AiAccent.copy(alpha = 0.55f) else colors.hairline,
                         shape = RoundedCornerShape(8.dp)
                     )
-                    .clickable { onSelectPortfolio(item.portfolioId) }
-                    .padding(10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(2.dp)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(1.dp))
-                        .background(if (isCurrent) AiAccent else Color.Transparent)
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = String.format(Locale.US, "#%02d", index + 1),
-                                style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                                color = if (index == 0) WarningAmber else AiAccent
-                            )
-                            Text(
-                                text = item.name,
-                                style = StockNameStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                                color = colors.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                    .clickable { if (!isCurrent) onSelectPortfolio(item.portfolioId) }
+                    .drawBehind {
+                        if (barColor != Color.Transparent) {
+                            val barW = 2.dp.toPx()
+                            val inset = 10.dp.toPx()
+                            drawRoundRect(
+                                color = barColor,
+                                topLeft = Offset(inset, inset),
+                                size = Size(barW, (size.height - inset * 2f).coerceAtLeast(0f)),
+                                cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
                             )
                         }
+                    }
+                    .padding(start = 20.dp, top = 10.dp, end = 10.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Text(
-                            text = formatSignedPct(item.cumulativeReturnPct),
-                            style = RowPriceStyle.copy(fontSize = 14.sp),
-                            color = pnlColor(item.cumulativeReturnPct)
+                            text = String.format(Locale.US, "#%02d", index + 1),
+                            style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                            color = if (index == 0) WarningAmber else AiAccent
+                        )
+                        Text(
+                            text = item.name,
+                            style = StockNameStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Text(
-                        text = "${item.promptProfileId.uiLabel} · 资产 ¥${fmtMoney(item.totalAsset)} · 仓位 ${fmt1(item.positionRatioPct)}% · 回撤 ${fmt2(item.maxDrawdownPct)}%",
-                        style = CodeTextStyle.copy(fontSize = 11.sp),
-                        color = colors.textSecondary
-                    )
-                    Text(
-                        text = "持仓 ${item.openPositionCount} · 挂单 ${item.pendingOrderCount} · 平仓 ${item.completedTradeCount}" +
-                            (item.winRatePct?.let { " (胜率 ${fmt1(it)}%)" } ?: "") +
-                            (item.excessReturnPct?.let { " · 超额 ${formatSignedPct(it)}" } ?: "") +
-                            " · 假设 ${item.hypothesisCount}",
-                        style = CodeTextStyle.copy(fontSize = 10.sp),
-                        color = colors.textMuted
+                        text = formatSignedPct(item.cumulativeReturnPct),
+                        style = RowPriceStyle.copy(fontSize = 14.sp),
+                        color = pnlColor(item.cumulativeReturnPct)
                     )
                 }
+                Text(
+                    text = "${item.promptProfileId.uiLabel} · 资产 ¥${fmtMoney(item.totalAsset)} · 仓位 ${fmt1(item.positionRatioPct)}% · 回撤 ${fmt2(item.maxDrawdownPct)}%",
+                    style = CodeTextStyle.copy(fontSize = 11.sp),
+                    color = colors.textSecondary
+                )
+                Text(
+                    text = "持仓 ${item.openPositionCount} · 挂单 ${item.pendingOrderCount} · 平仓 ${item.completedTradeCount}" +
+                        (item.winRatePct?.let { " (胜率 ${fmt1(it)}%)" } ?: "") +
+                        (item.excessReturnPct?.let { " · 超额 ${formatSignedPct(it)}" } ?: "") +
+                        " · 假设 ${item.hypothesisCount}",
+                    style = CodeTextStyle.copy(fontSize = 10.sp),
+                    color = colors.textMuted
+                )
             }
         }
     }

@@ -26,6 +26,7 @@ enum class OrdersSectionMode(val label: String) {
 
 data class SimulationUiState(
     val isLoading: Boolean = false,
+    val isSwitchingPortfolio: Boolean = false,
     val isActionRunning: Boolean = false,
     val actionStatusText: String? = null,
     val errorMessage: String? = null,
