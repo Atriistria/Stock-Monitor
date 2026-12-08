@@ -22,10 +22,15 @@ import com.atride.asm.core.model.DiscoveredCandidateItem
 import com.atride.asm.core.model.DiscoveryTraceItem
 import com.atride.asm.core.model.EntryPlanType
 import com.atride.asm.core.model.EventType
+import com.atride.asm.core.model.HealthAlertItem
+import com.atride.asm.core.model.HealthStatusLevel
+import com.atride.asm.core.model.IndexRegimeBrief
 import com.atride.asm.core.model.MarketEvent
 import com.atride.asm.core.model.MarketIndex
 import com.atride.asm.core.model.MarketOverview
 import com.atride.asm.core.model.MarketRankType
+import com.atride.asm.core.model.MarketRegimeLevel
+import com.atride.asm.core.model.MarketRegimeSnapshot
 import com.atride.asm.core.model.MarketType
 import com.atride.asm.core.model.MonitorRule
 import com.atride.asm.core.model.MonitorTask
@@ -39,9 +44,11 @@ import com.atride.asm.core.model.PaperPortfolio
 import com.atride.asm.core.model.PaperPosition
 import com.atride.asm.core.model.PortfolioDailySnapshot
 import com.atride.asm.core.model.PortfolioDashboard
+import com.atride.asm.core.model.PortfolioHealthReport
 import com.atride.asm.core.model.PortfolioMode
 import com.atride.asm.core.model.PortfolioPerformanceReview
 import com.atride.asm.core.model.PortfolioSelfReviewItem
+import com.atride.asm.core.model.PositionHealthItem
 import com.atride.asm.core.model.PromptProfileId
 import com.atride.asm.core.model.RuleComparison
 import com.atride.asm.core.model.RuleCondition
@@ -900,6 +907,67 @@ internal object PreviewFixtures {
             lastValuationDate = "2026-12-04",
             lastPostCloseBatchDate = "2026-12-04",
             lastSchedulerNote = "2026-12-04 盘后已完成估值、自动自我复盘与全账户自主研究"
+        ),
+        marketRegime = MarketRegimeSnapshot(
+            tradeDate = "2026-12-08",
+            regime = MarketRegimeLevel.RANGE_ROTATION,
+            regimeLabel = "震荡轮动",
+            trendScore = 58,
+            volatility20dPct = 1.18,
+            suggestedMaxPositionPct = 60,
+            styleBias = "成长/中小盘占优",
+            summary = "三大指数 2/3 个位于20日线上方（趋势分 58），成长/中小盘占优，以结构性轮动为主。",
+            actionGuidance = "建议总仓位上限 60%，控仓高抛低吸，避免追高突破失败。",
+            indices = listOf(
+                IndexRegimeBrief(secId = "1.000300", name = "沪深300", tradeDate = "2026-12-08", close = 3994.11, changeRatePct = -0.32, return5dPct = -1.12, return20dPct = 1.45, aboveMa20 = true),
+                IndexRegimeBrief(secId = "1.000001", name = "上证指数", tradeDate = "2026-12-08", close = 3412.50, changeRatePct = 0.18, return5dPct = 0.42, return20dPct = 2.08, aboveMa20 = true),
+                IndexRegimeBrief(secId = "0.399006", name = "创业板指", tradeDate = "2026-12-08", close = 2286.40, changeRatePct = -0.84, return5dPct = -2.35, return20dPct = -1.60, aboveMa20 = false)
+            )
+        ),
+        portfolioHealth = PortfolioHealthReport(
+            overallScore = 84,
+            status = HealthStatusLevel.HEALTHY,
+            statusLabel = "健康",
+            positionRatioPct = 52.8,
+            suggestedMaxPositionPct = 60,
+            maxSingleWeightPct = 34.2,
+            top3WeightPct = 52.8,
+            openPositionCount = 2,
+            warningPositionCount = 0,
+            summary = "持仓结构健康（2 只，总仓 52.8% / 环境上限 60%），暂无显著风险项。",
+            alerts = listOf(
+                HealthAlertItem(
+                    code = "SINGLE_WEIGHT_HIGH",
+                    severity = HealthStatusLevel.ATTENTION,
+                    title = "第一大重仓占比偏高",
+                    detail = "宁德时代 占比 34.2%，关注其波动对净值影响。",
+                    symbol = "300750"
+                )
+            ),
+            positionHealths = listOf(
+                PositionHealthItem(
+                    symbol = "300750",
+                    stockName = "宁德时代",
+                    status = HealthStatusLevel.ATTENTION,
+                    healthScore = 82,
+                    weightPct = 34.2,
+                    unrealizedPnlPct = 6.18,
+                    holdingTradingDays = 6,
+                    tags = listOf("仓位集中"),
+                    advice = "单票权重 34.2% 偏重，注意波动风险"
+                ),
+                PositionHealthItem(
+                    symbol = "688981",
+                    stockName = "中芯国际",
+                    status = HealthStatusLevel.HEALTHY,
+                    healthScore = 95,
+                    weightPct = 18.6,
+                    unrealizedPnlPct = 2.45,
+                    holdingTradingDays = 4,
+                    tags = listOf("结构健康"),
+                    advice = "仓位与盈亏结构正常（持有 4 交易日），继续按既定纪律跟踪。"
+                )
+            )
         )
     )
 

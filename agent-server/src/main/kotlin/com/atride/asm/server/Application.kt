@@ -12,6 +12,7 @@ import com.atride.asm.server.agent.PromptProfileRegistry
 import com.atride.asm.server.agent.SelfReviewMemoryItem
 import com.atride.asm.server.agent.StockResearchAgentRunner
 import com.atride.asm.server.agent.StockResearchToolFactory
+import com.atride.asm.server.analytics.MarketRegimeAndHealthService
 import com.atride.asm.server.analytics.PortfolioAnalyticsService
 import com.atride.asm.server.config.ServerConfig
 import com.atride.asm.server.domain.AShareTradingCalendar
@@ -89,6 +90,9 @@ fun main() {
     val analyticsService = PortfolioAnalyticsService(
         agentRepo = repository,
         paperRepo = paperRepo,
+        marketGateway = marketGateway
+    )
+    val regimeAndHealthService = MarketRegimeAndHealthService(
         marketGateway = marketGateway
     )
 
@@ -170,6 +174,22 @@ fun main() {
                 recentSelfReviews = recentSelfReviews
             )
         }
+        override fun getPortfolioHealth(portfolioId: String): com.atride.asm.server.domain.PortfolioHealthReport? {
+            val pf = paperRepo.getPortfolio(portfolioId) ?: return null
+            val positions = paperRepo.listPositions(pf.id, includeZero = false)
+            val fills = paperRepo.listFills(pf.id, limit = 200)
+            val snaps = paperRepo.listDailySnapshots(pf.id)
+            val decisions = repository.listRecentDecisions(limit = 120).filter { it.portfolioId == pf.id || it.portfolioId == null }
+            val evals = paperRepo.listDecisionEvaluations(limit = 120)
+            val review = analyticsService.buildPerformanceReview(pf, positions, fills, snaps, decisions, evals)
+            return regimeAndHealthService.evaluatePortfolioHealth(
+                portfolio = pf,
+                positions = positions,
+                fills = fills,
+                review = review,
+                marketRegime = regimeAndHealthService.getCachedRegimeOrNull()
+            )
+        }
     }
 
     val runner = StockResearchAgentRunner(
@@ -191,7 +211,8 @@ fun main() {
     val discoveryAgent = MarketDiscoveryAgent(
         config = config,
         marketGateway = marketGateway,
-        portfolioReadPort = portfolioReadPort
+        portfolioReadPort = portfolioReadPort,
+        regimeAndHealthService = regimeAndHealthService
     )
     val autonomousCoordinator = AutonomousTradingCoordinator(
         config = config,
@@ -230,7 +251,8 @@ fun main() {
             paperTradingEngine = paperTradingEngine,
             analyticsService = analyticsService,
             scheduler = scheduler,
-            autonomousCoordinator = autonomousCoordinator
+            autonomousCoordinator = autonomousCoordinator,
+            regimeAndHealthService = regimeAndHealthService
         )
     }.start(wait = true)
 }
@@ -243,7 +265,8 @@ fun Application.configureAgentServer(
     paperTradingEngine: PaperTradingEngine,
     analyticsService: PortfolioAnalyticsService,
     scheduler: DailyMarketScheduler,
-    autonomousCoordinator: AutonomousTradingCoordinator
+    autonomousCoordinator: AutonomousTradingCoordinator,
+    regimeAndHealthService: MarketRegimeAndHealthService? = null
 ) {
     val isoFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ssXXX")
 
@@ -331,7 +354,7 @@ fun Application.configureAgentServer(
         )
     }.sortedByDescending { it.cumulativeReturnPct }
 
-    fun buildDashboardFor(requestedPortfolioId: String?): PortfolioDashboardResponse {
+    suspend fun buildDashboardFor(requestedPortfolioId: String?): PortfolioDashboardResponse {
         val allActive = paperRepo.listActivePortfolios().ifEmpty {
             listOf(paperTradingEngine.getOrCreateActivePortfolio())
         }
@@ -354,6 +377,22 @@ fun Application.configureAgentServer(
             snapshots = snapshots,
             decisions = decisions,
             evaluations = evaluations
+        )
+        val marketRegime = regimeAndHealthService?.let {
+            runCatching { it.getMarketRegime() }.getOrNull()
+        }
+        val portfolioHealth = regimeAndHealthService?.evaluatePortfolioHealth(
+            portfolio = pf,
+            positions = positions,
+            fills = fills,
+            review = review,
+            marketRegime = marketRegime
+        ) ?: com.atride.asm.server.analytics.PortfolioHealthEngine.evaluate(
+            portfolio = pf,
+            positions = positions,
+            fills = fills,
+            review = review,
+            marketRegime = marketRegime
         )
         val resolvedCurrent = PromptProfileRegistry.resolve(pf.promptProfileId, pf.customStrategyDirective)
         val currentPosRatio = if (pf.totalAsset > 0.0) {
@@ -396,7 +435,9 @@ fun Application.configureAgentServer(
             strategyHypotheses = hypotheses.take(20),
             selfReviews = selfReviews,
             arenaComparison = buildArenaComparison(allActive, decisions, evaluations, precomputedCurrent = currentArenaItem),
-            scheduler = scheduler.getStatus()
+            scheduler = scheduler.getStatus(),
+            marketRegime = marketRegime,
+            portfolioHealth = portfolioHealth
         )
     }
 
@@ -525,6 +566,16 @@ fun Application.configureAgentServer(
                 nowIso = nowStr
             )
             call.respond(HttpStatusCode.Created, created)
+        }
+
+        get("/api/v1/market/regime") {
+            val force = call.request.queryParameters["refresh"].equals("true", ignoreCase = true)
+            val svc = regimeAndHealthService
+            if (svc == null) {
+                call.respond(com.atride.asm.server.domain.MarketRegimeSnapshot())
+            } else {
+                call.respond(withContext(Dispatchers.IO) { svc.getMarketRegime(forceRefresh = force) })
+            }
         }
 
         get("/api/v1/portfolios/active/dashboard") {

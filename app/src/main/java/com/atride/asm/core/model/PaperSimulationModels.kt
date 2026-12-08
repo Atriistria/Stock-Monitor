@@ -484,6 +484,91 @@ data class ArenaRunAllResult(
 )
 
 @Serializable
+enum class MarketRegimeLevel(val uiLabel: String, val defaultSuggestedMaxPositionPct: Int) {
+    BULL_OFFENSIVE("多头进攻", 85),
+    RANGE_ROTATION("震荡轮动", 60),
+    WEAK_DEFENSIVE("弱势防守", 35),
+    EXTREME_RISK_OFF("极端避险", 15),
+    UNKNOWN("环境待确认", 50)
+}
+
+@Serializable
+data class IndexRegimeBrief(
+    val secId: String = "",
+    val name: String = "",
+    val tradeDate: String = "",
+    val close: Double = 0.0,
+    val changeRatePct: Double = 0.0,
+    val return5dPct: Double? = null,
+    val return20dPct: Double? = null,
+    val ma20: Double? = null,
+    val ma60: Double? = null,
+    val aboveMa20: Boolean? = null,
+    val aboveMa60: Boolean? = null,
+    val ma20AboveMa60: Boolean? = null
+)
+
+@Serializable
+data class MarketRegimeSnapshot(
+    val tradeDate: String = "",
+    val regime: MarketRegimeLevel = MarketRegimeLevel.UNKNOWN,
+    val regimeLabel: String = MarketRegimeLevel.UNKNOWN.uiLabel,
+    val trendScore: Int = 50,
+    val volatility20dPct: Double? = null,
+    val suggestedMaxPositionPct: Int = 50,
+    val styleBias: String = "",
+    val summary: String = "",
+    val actionGuidance: String = "",
+    val indices: List<IndexRegimeBrief> = emptyList(),
+    val computedAt: String = ""
+)
+
+@Serializable
+enum class HealthStatusLevel(val uiLabel: String) {
+    HEALTHY("健康"),
+    ATTENTION("关注"),
+    WARNING("预警")
+}
+
+@Serializable
+data class HealthAlertItem(
+    val code: String = "",
+    val severity: HealthStatusLevel = HealthStatusLevel.ATTENTION,
+    val title: String = "",
+    val detail: String = "",
+    val symbol: String? = null
+)
+
+@Serializable
+data class PositionHealthItem(
+    val symbol: String = "",
+    val stockName: String = "",
+    val status: HealthStatusLevel = HealthStatusLevel.HEALTHY,
+    val healthScore: Int = 100,
+    val weightPct: Double = 0.0,
+    val unrealizedPnlPct: Double = 0.0,
+    val holdingTradingDays: Int = 0,
+    val tags: List<String> = emptyList(),
+    val advice: String = ""
+)
+
+@Serializable
+data class PortfolioHealthReport(
+    val overallScore: Int = 100,
+    val status: HealthStatusLevel = HealthStatusLevel.HEALTHY,
+    val statusLabel: String = HealthStatusLevel.HEALTHY.uiLabel,
+    val positionRatioPct: Double = 0.0,
+    val suggestedMaxPositionPct: Int = 60,
+    val maxSingleWeightPct: Double = 0.0,
+    val top3WeightPct: Double = 0.0,
+    val openPositionCount: Int = 0,
+    val warningPositionCount: Int = 0,
+    val summary: String = "",
+    val alerts: List<HealthAlertItem> = emptyList(),
+    val positionHealths: List<PositionHealthItem> = emptyList()
+)
+
+@Serializable
 data class PortfolioDashboard(
     val portfolio: PaperPortfolio,
     val allActivePortfolios: List<PaperPortfolio> = emptyList(),
@@ -497,7 +582,9 @@ data class PortfolioDashboard(
     val strategyHypotheses: List<StrategyHypothesisItem> = emptyList(),
     val selfReviews: List<PortfolioSelfReviewItem> = emptyList(),
     val arenaComparison: List<ArenaPortfolioComparisonItem> = emptyList(),
-    val scheduler: SchedulerStatusInfo = SchedulerStatusInfo()
+    val scheduler: SchedulerStatusInfo = SchedulerStatusInfo(),
+    val marketRegime: MarketRegimeSnapshot? = null,
+    val portfolioHealth: PortfolioHealthReport? = null
 )
 
 @Serializable

@@ -262,6 +262,7 @@ interface PaperPortfolioReadPort {
     fun listActiveOrdersForSymbol(portfolioId: String, symbol: String): List<com.atride.asm.server.domain.PaperOrderRecord> = emptyList()
     fun countActivePositions(portfolioId: String): Int
     fun getPerformanceFeedback(portfolioId: String): PerformanceFeedbackSnapshot? = null
+    fun getPortfolioHealth(portfolioId: String): com.atride.asm.server.domain.PortfolioHealthReport? = null
 }
 
 /**
@@ -668,6 +669,10 @@ object StockResearchToolFactory {
                     )
                 }
 
+                val regimeEval = com.atride.asm.server.analytics.MarketRegimeEngine.evaluate(
+                    barsBySecId = mapOf("1.000300" to benchBars),
+                    asOfDate = effectiveDate
+                )
                 val bench = BenchmarkContextData(
                     tradeDate = last.date,
                     close = last.close,
@@ -676,10 +681,15 @@ object StockResearchToolFactory {
                     return20dPct = ind.return20dPct,
                     ma20 = ind.ma20,
                     ma60 = ind.ma60,
-                    dataAsOf = "${last.date} 15:00:00+08:00"
+                    dataAsOf = "${last.date} 15:00:00+08:00",
+                    regime = regimeEval.regime.name,
+                    regimeLabel = regimeEval.regimeLabel,
+                    trendScore = regimeEval.trendScore,
+                    suggestedMaxPositionPct = regimeEval.suggestedMaxPositionPct,
+                    regimeGuidance = regimeEval.actionGuidance
                 )
                 ctx.recordObservedBenchmark(bench)
-                val summary = """{"tradeDate":"${bench.tradeDate}","close":${bench.close},"ret5d":${bench.return5dPct},"ret20d":${bench.return20dPct}}"""
+                val summary = """{"tradeDate":"${bench.tradeDate}","close":${bench.close},"ret5d":${bench.return5dPct},"ret20d":${bench.return20dPct},"regime":"${regimeEval.regime.name}","trendScore":${regimeEval.trendScore}}"""
                 ToolExecutionContext.ToolOutcome(
                     payloadJson = ctx.json.encodeToString(bench),
                     outputSummaryJson = summary,
@@ -950,6 +960,11 @@ object StockResearchToolFactory {
         val targetMinLotCostCny: Double? = null,
         val targetMinLotRatioPct: Double? = null,
         val maxCashAffordableShares: Int? = null,
+        val portfolioHealthScore: Int? = null,
+        val portfolioHealthStatus: String? = null,
+        val portfolioHealthSummary: String? = null,
+        val priorityHealthAlerts: List<String> = emptyList(),
+        val warningSymbols: List<String> = emptyList(),
         val note: String = "1x 虚拟现金账户（严禁杠杆与透支）；仓位大小与股数完全由你自主决定，只需满足可用现金与最小申报手数。"
     )
 
@@ -994,6 +1009,7 @@ object StockResearchToolFactory {
                     } else {
                         "1x 虚拟现金账户（严禁杠杆与透支）；仓位大小与股数完全由你自主决定。"
                     }
+                    val health = portfolioReadPort.getPortfolioHealth(pf.id)
                     PortfolioSummaryPayload(
                         portfolioId = pf.id,
                         mode = pf.mode.name,
@@ -1012,6 +1028,14 @@ object StockResearchToolFactory {
                         targetMinLotCostCny = minLotCost,
                         targetMinLotRatioPct = minLotRatioPct,
                         maxCashAffordableShares = maxAffordable,
+                        portfolioHealthScore = health?.overallScore,
+                        portfolioHealthStatus = health?.status?.name,
+                        portfolioHealthSummary = health?.summary,
+                        priorityHealthAlerts = health?.alerts?.take(3)?.map { "${it.title}：${it.detail}" }.orEmpty(),
+                        warningSymbols = health?.positionHealths
+                            ?.filter { it.status == com.atride.asm.server.domain.HealthStatusLevel.WARNING }
+                            ?.map { it.symbol }
+                            .orEmpty(),
                         note = dynamicNote
                     )
                 }

@@ -54,6 +54,10 @@ import com.atride.asm.core.model.AutonomousCycleStatus
 import com.atride.asm.core.model.DecisionEvaluationItem
 import com.atride.asm.core.model.DecisionEvaluationStatus
 import com.atride.asm.core.model.DiscoveredCandidateItem
+import com.atride.asm.core.model.HealthAlertItem
+import com.atride.asm.core.model.HealthStatusLevel
+import com.atride.asm.core.model.MarketRegimeLevel
+import com.atride.asm.core.model.MarketRegimeSnapshot
 import com.atride.asm.core.model.OrderSide
 import com.atride.asm.core.model.PaperFill
 import com.atride.asm.core.model.PaperOrder
@@ -61,9 +65,11 @@ import com.atride.asm.core.model.PaperOrderStatus
 import com.atride.asm.core.model.PaperPortfolio
 import com.atride.asm.core.model.PaperPosition
 import com.atride.asm.core.model.PortfolioDashboard
+import com.atride.asm.core.model.PortfolioHealthReport
 import com.atride.asm.core.model.PortfolioMode
 import com.atride.asm.core.model.PortfolioPerformanceReview
 import com.atride.asm.core.model.PortfolioSelfReviewItem
+import com.atride.asm.core.model.PositionHealthItem
 import com.atride.asm.core.model.SchedulerStatusInfo
 import com.atride.asm.core.model.SelfReviewHypothesisVerdictItem
 import com.atride.asm.core.model.SelfReviewTradeNoteItem
@@ -239,6 +245,7 @@ fun SimulationContent(
 
                     SimulationSubTab.POSITIONS -> PositionsTabContent(
                         positions = dashboard.positions,
+                        portfolioHealth = dashboard.portfolioHealth,
                         onStockClick = { onIntent(SimulationUiIntent.OpenStockDetail(it)) }
                     )
 
@@ -509,6 +516,17 @@ private fun OverviewTabContent(
             PortfolioHeroSection(portfolio = pf, review = review)
         }
 
+        if (dashboard.marketRegime != null || dashboard.portfolioHealth != null) {
+            item(key = "regime_and_health") {
+                MarketRegimeAndHealthCard(
+                    marketRegime = dashboard.marketRegime,
+                    portfolioHealth = dashboard.portfolioHealth,
+                    onStockClick = onStockClick,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
+        }
+
         item(key = "actions_panel") {
             ModeAndActionsSection(
                 portfolio = pf,
@@ -713,42 +731,52 @@ private fun ModeAndActionsSection(
             }
         }
 
-        // 主按钮：AI 自主研究选股 + 巡检持仓
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(42.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (isActionRunning) BrandPrimary.copy(alpha = 0.45f) else BrandPrimary)
-                .clickable(enabled = !isActionRunning, onClick = onRunAutonomousDiscovery)
-        ) {
-            Text(
-                text = "AI 自主研究选股 + 巡检持仓（${portfolio.promptProfileId.uiLabel}）",
-                style = NumericStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 12.dp)
-            )
-        }
-
-        if (activePortfolioCount >= 2) {
+        if (mode == PortfolioMode.ADVICE_ONLY) {
+            // 仅建议模式下才提供手动触发研究（不自动下单、不干扰模拟盘账本纪律）
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(38.dp)
+                    .height(42.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(AiAccentContainer)
-                    .border(0.5.dp, AiAccent.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
-                    .clickable(enabled = !isActionRunning, onClick = onRunArenaAll)
+                    .background(if (isActionRunning) BrandPrimary.copy(alpha = 0.45f) else BrandPrimary)
+                    .clickable(enabled = !isActionRunning, onClick = onRunAutonomousDiscovery)
             ) {
                 Text(
-                    text = "全策略同场对照运行（$activePortfolioCount 个实验账户同步跑）",
-                    style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                    color = AiAccent,
-                    maxLines = 1
+                    text = "研究选股 + 巡检持仓（${portfolio.promptProfileId.uiLabel}）",
+                    style = NumericStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+            }
+        } else {
+            // 自动模拟模式由服务端定时全自动托管，隐藏手动跑单按钮以防重复下单污染复盘纪律
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colors.bgCanvas)
+                    .border(0.5.dp, colors.hairline, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(AiAccent)
+                )
+                Text(
+                    text = if (activePortfolioCount >= 2) {
+                        "自动托管中 · 交易日 10:00 / 14:30 / 15:10 自动同步巡检全部 $activePortfolioCount 个策略并复盘"
+                    } else {
+                        "自动托管中 · 交易日 10:00 / 14:30 / 15:10 自动选股、巡检持仓并复盘"
+                    },
+                    style = CodeTextStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
+                    color = colors.textSecondary
                 )
             }
         }
@@ -1134,22 +1162,48 @@ private fun SchedulerAndRuleSection(
 @Composable
 private fun PositionsTabContent(
     positions: List<PaperPosition>,
+    portfolioHealth: PortfolioHealthReport?,
     onStockClick: (String) -> Unit
 ) {
     if (positions.isEmpty()) {
-        EmptyStatePane(
-            title = "当前模拟账户空仓",
-            subtitle = "空仓与观望完全合法。当 AI 生成有效买入信号并撮合成交后，将在此展示实时盈亏与 T+1 可卖数量。"
-        )
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (portfolioHealth != null) {
+                PortfolioHealthSummaryStrip(
+                    health = portfolioHealth,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+            EmptyStatePane(
+                title = "当前模拟账户空仓",
+                subtitle = portfolioHealth?.summary?.takeIf { it.isNotBlank() }
+                    ?: "空仓与观望完全合法。当 AI 生成有效买入信号并撮合成交后，将在此展示实时盈亏与 T+1 可卖数量。"
+            )
+        }
         return
+    }
+
+    val healthBySymbol = remember(portfolioHealth) {
+        portfolioHealth?.positionHealths?.associateBy { it.symbol }.orEmpty()
     }
 
     LazyColumn(
         contentPadding = PaddingValues(bottom = 16.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        if (portfolioHealth != null) {
+            item(key = "positions_health_summary") {
+                PortfolioHealthSummaryStrip(
+                    health = portfolioHealth,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+        }
         itemsIndexed(positions, key = { _, it -> it.id }) { idx, pos ->
-            PositionFlatRow(pos = pos, onClick = { onStockClick(pos.symbol) })
+            PositionFlatRow(
+                pos = pos,
+                health = healthBySymbol[pos.symbol],
+                onClick = { onStockClick(pos.symbol) }
+            )
             if (idx < positions.lastIndex) {
                 FintechHairline(modifier = Modifier.padding(horizontal = 16.dp))
             }
@@ -1160,6 +1214,7 @@ private fun PositionsTabContent(
 @Composable
 private fun PositionFlatRow(
     pos: PaperPosition,
+    health: PositionHealthItem?,
     onClick: () -> Unit
 ) {
     val colors = FintechTheme.colors
@@ -1217,6 +1272,57 @@ private fun PositionFlatRow(
             SimMetricCell("市值 / 占比", "¥${fmtMoney(pos.marketValue)} (${fmt1(pos.weightRatio * 100)}%)", Modifier.weight(1.2f))
         }
 
+        if (health != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val (hFg, hBg) = healthColors(health.status)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(hBg)
+                        .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                ) {
+                    Text(
+                        text = "${health.status.uiLabel} ${health.healthScore}",
+                        style = BadgeTextStyle.copy(fontSize = 9.sp),
+                        color = hFg
+                    )
+                }
+                health.tags.forEach { tag ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(colors.bgSurface)
+                            .border(0.5.dp, colors.hairline, RoundedCornerShape(3.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                    ) {
+                        Text(
+                            text = tag,
+                            style = BadgeTextStyle.copy(fontSize = 9.sp),
+                            color = if (health.status == HealthStatusLevel.WARNING) hFg else colors.textSecondary
+                        )
+                    }
+                }
+                if (health.holdingTradingDays > 0) {
+                    Text(
+                        text = "持 ${health.holdingTradingDays}日",
+                        style = CodeTextStyle.copy(fontSize = 10.sp),
+                        color = colors.textMuted
+                    )
+                }
+            }
+            if (health.advice.isNotBlank() && health.status != HealthStatusLevel.HEALTHY) {
+                Text(
+                    text = health.advice,
+                    style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
+                    color = if (health.status == HealthStatusLevel.WARNING) colors.stockUp else WarningAmber
+                )
+            }
+        }
+
         if (!pos.latestAiAction.isNullOrBlank()) {
             Text(
                 text = "AI 信号 ${pos.latestAiAction}（${pos.latestAiDecisionDate.orEmpty()}）· 估值日 ${pos.lastPriceDate}",
@@ -1224,6 +1330,319 @@ private fun PositionFlatRow(
                 color = colors.textMuted
             )
         }
+    }
+}
+
+@Composable
+private fun MarketRegimeAndHealthCard(
+    marketRegime: MarketRegimeSnapshot?,
+    portfolioHealth: PortfolioHealthReport?,
+    onStockClick: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = FintechTheme.colors
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.bgSurface)
+            .border(0.5.dp, colors.hairline, RoundedCornerShape(10.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (marketRegime != null) {
+            val (regimeFg, regimeBg) = marketRegimeColors(marketRegime.regime)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "市场环境",
+                        style = StockNameStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                        color = colors.textPrimary
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(regimeBg)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = marketRegime.regimeLabel,
+                            style = BadgeTextStyle.copy(fontSize = 10.sp),
+                            color = regimeFg
+                        )
+                    }
+                    if (marketRegime.styleBias.isNotBlank()) {
+                        Text(
+                            text = marketRegime.styleBias,
+                            style = CodeTextStyle.copy(fontSize = 10.sp),
+                            color = colors.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Text(
+                    text = "趋势 ${marketRegime.trendScore} · 上限 ${marketRegime.suggestedMaxPositionPct}%",
+                    style = CodeTextStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
+                    color = colors.textSecondary
+                )
+            }
+
+            if (marketRegime.indices.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    marketRegime.indices.forEach { idx ->
+                        val ret = idx.return20dPct ?: idx.changeRatePct
+                        val retColor = pnlColor(ret)
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(colors.bgCanvas)
+                                .border(0.5.dp, colors.hairline, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = idx.name,
+                                    style = CodeTextStyle.copy(fontSize = 10.sp),
+                                    color = colors.textSecondary,
+                                    maxLines = 1
+                                )
+                                val maLabel = when (idx.aboveMa20) {
+                                    true -> "站MA20"
+                                    false -> "破MA20"
+                                    null -> ""
+                                }
+                                if (maLabel.isNotBlank()) {
+                                    Text(
+                                        text = maLabel,
+                                        style = CodeTextStyle.copy(fontSize = 9.sp),
+                                        color = if (idx.aboveMa20 == true) colors.stockUp else colors.stockDown
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "20日 ${formatSignedPct(ret)}",
+                                style = NumericStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                                color = retColor,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (marketRegime.summary.isNotBlank()) {
+                Text(
+                    text = marketRegime.summary,
+                    style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
+                    color = colors.textSecondary
+                )
+            }
+        }
+
+        if (marketRegime != null && portfolioHealth != null) {
+            FintechHairline()
+        }
+
+        if (portfolioHealth != null) {
+            val (hFg, hBg) = healthColors(portfolioHealth.status)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "持仓健康度",
+                        style = StockNameStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                        color = colors.textPrimary
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(hBg)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "${portfolioHealth.overallScore}分 · ${portfolioHealth.statusLabel}",
+                            style = BadgeTextStyle.copy(fontSize = 10.sp),
+                            color = hFg
+                        )
+                    }
+                }
+                Text(
+                    text = "仓位 ${fmt1(portfolioHealth.positionRatioPct)}% / 建议≤${portfolioHealth.suggestedMaxPositionPct}%",
+                    style = CodeTextStyle.copy(fontSize = 10.sp),
+                    color = if (portfolioHealth.positionRatioPct > portfolioHealth.suggestedMaxPositionPct + 8.0) WarningAmber else colors.textMuted
+                )
+            }
+
+            if (portfolioHealth.summary.isNotBlank()) {
+                Text(
+                    text = portfolioHealth.summary,
+                    style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
+                    color = colors.textSecondary
+                )
+            }
+
+            portfolioHealth.alerts.take(2).forEach { alert ->
+                HealthAlertInlineRow(
+                    alert = alert,
+                    onClick = alert.symbol?.let { sym -> { onStockClick(sym) } }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PortfolioHealthSummaryStrip(
+    health: PortfolioHealthReport,
+    modifier: Modifier = Modifier
+) {
+    val colors = FintechTheme.colors
+    val (hFg, hBg) = healthColors(health.status)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(colors.bgSurface)
+            .border(0.5.dp, colors.hairline, RoundedCornerShape(8.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "组合健康体检",
+                    style = StockNameStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(hBg)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "${health.overallScore}分 · ${health.statusLabel}",
+                        style = BadgeTextStyle.copy(fontSize = 10.sp),
+                        color = hFg
+                    )
+                }
+            }
+            Text(
+                text = "预警 ${health.warningPositionCount} 只",
+                style = CodeTextStyle.copy(fontSize = 11.sp),
+                color = if (health.warningPositionCount > 0) colors.stockUp else colors.textMuted
+            )
+        }
+        Row(modifier = Modifier.fillMaxWidth()) {
+            SimMetricCell("总仓位 / 上限", "${fmt1(health.positionRatioPct)}% / ${health.suggestedMaxPositionPct}%", Modifier.weight(1.2f))
+            SimMetricCell("最大单票", "${fmt1(health.maxSingleWeightPct)}%", Modifier.weight(0.9f))
+            SimMetricCell("前3集中度", "${fmt1(health.top3WeightPct)}%", Modifier.weight(0.9f))
+        }
+        if (health.summary.isNotBlank()) {
+            Text(
+                text = health.summary,
+                style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
+                color = colors.textSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun HealthAlertInlineRow(
+    alert: HealthAlertItem,
+    onClick: (() -> Unit)?
+) {
+    val colors = FintechTheme.colors
+    val (fg, bg) = healthColors(alert.severity)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
+            .background(colors.bgCanvas)
+            .border(0.5.dp, colors.hairline, RoundedCornerShape(6.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(top = 1.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(bg)
+                .padding(horizontal = 5.dp, vertical = 1.dp)
+        ) {
+            Text(
+                text = alert.severity.uiLabel,
+                style = BadgeTextStyle.copy(fontSize = 9.sp),
+                color = fg
+            )
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = alert.title,
+                style = NumericStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary
+            )
+            Text(
+                text = alert.detail,
+                style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 15.sp),
+                color = colors.textSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun marketRegimeColors(level: MarketRegimeLevel): Pair<Color, Color> {
+    val colors = FintechTheme.colors
+    return when (level) {
+        MarketRegimeLevel.BULL_OFFENSIVE -> colors.stockUp to colors.stockUpPillBg
+        MarketRegimeLevel.RANGE_ROTATION -> BrandPrimary to Color(0x243B82F6)
+        MarketRegimeLevel.WEAK_DEFENSIVE -> WarningAmber to Color(0x22F5A623)
+        MarketRegimeLevel.EXTREME_RISK_OFF -> colors.stockDown to colors.stockDownPillBg
+        MarketRegimeLevel.UNKNOWN -> colors.textSecondary to colors.stockFlatPillBg
+    }
+}
+
+@Composable
+private fun healthColors(level: HealthStatusLevel): Pair<Color, Color> {
+    val colors = FintechTheme.colors
+    return when (level) {
+        HealthStatusLevel.HEALTHY -> colors.stockDown to colors.stockDownPillBg
+        HealthStatusLevel.ATTENTION -> WarningAmber to Color(0x22F5A623)
+        HealthStatusLevel.WARNING -> colors.stockUp to colors.stockUpPillBg
     }
 }
 

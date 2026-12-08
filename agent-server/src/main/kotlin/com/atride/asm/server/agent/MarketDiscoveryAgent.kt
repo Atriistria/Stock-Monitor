@@ -64,7 +64,8 @@ class MarketDiscoveryAgent(
             enableThinking = thinking
         ) to DeepSeekKoogLLMClient.buildDeepSeekModel(modelId)
     },
-    private val portfolioReadPort: PaperPortfolioReadPort? = null
+    private val portfolioReadPort: PaperPortfolioReadPort? = null,
+    private val regimeAndHealthService: com.atride.asm.server.analytics.MarketRegimeAndHealthService? = null
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -146,11 +147,12 @@ class MarketDiscoveryAgent(
             tool(object : SimpleTool<EmptyNoteArgs>(
                 argsType = typeToken<EmptyNoteArgs>(),
                 name = "get_portfolio_state",
-                description = "查询当前模拟账户总资产、可用现金、已持仓股、剩余开仓名额以及单笔风控下买得起100股的最高股价上限。"
+                description = "查询当前模拟账户总资产、可用现金、已持仓股、组合健康度体检（风险预警与超配提示）、剩余开仓名额以及单笔风控下买得起100股的最高股价上限。"
             ) {
                 override suspend fun execute(args: EmptyNoteArgs): String = traced("get_portfolio_state", "{}") {
                     val maxMainPrice = AShareTradingRules.round2((singleOrderBudget / 100.0) * 0.98).coerceAtLeast(0.0)
                     val maxStarPrice = AShareTradingRules.round2((singleOrderBudget / 200.0) * 0.98).coerceAtLeast(0.0)
+                    val health = portfolioReadPort?.getPortfolioHealth(portfolio.id)
                     val payloadObj = PortfolioStateToolPayload(
                         totalAsset = totalAsset,
                         cashBalance = portfolio.cashBalance,
@@ -161,9 +163,14 @@ class MarketDiscoveryAgent(
                         singleOrderBudgetCny = AShareTradingRules.round2(singleOrderBudget),
                         maxAffordableMainBoardPrice = maxMainPrice,
                         maxAffordableStarBoardPrice = maxStarPrice,
-                        heldSymbols = heldSymbols.toList()
+                        heldSymbols = heldSymbols.toList(),
+                        portfolioHealthScore = health?.overallScore,
+                        portfolioHealthStatus = health?.status?.name,
+                        healthSummary = health?.summary,
+                        priorityHealthAlerts = health?.alerts?.take(3)?.map { "${it.title}: ${it.detail}" }.orEmpty()
                     )
-                    json.encodeToString(payloadObj) to "可用预算¥${payloadObj.singleOrderBudgetCny}, 主板最高价¥$maxMainPrice, 剩余名额$slotsRemaining"
+                    val healthTag = health?.let { ", 健康分${it.overallScore}(${it.statusLabel})" }.orEmpty()
+                    json.encodeToString(payloadObj) to "可用预算¥${payloadObj.singleOrderBudgetCny}, 主板最高价¥$maxMainPrice, 剩余名额$slotsRemaining$healthTag"
                 }
             })
 
@@ -171,31 +178,39 @@ class MarketDiscoveryAgent(
             tool(object : SimpleTool<EmptyNoteArgs>(
                 argsType = typeToken<EmptyNoteArgs>(),
                 name = "get_market_regime",
-                description = "获取沪深300大盘指数截至决策日的收盘价、5/20日涨跌幅与MA20/MA60趋势，用于判断当前市场处于偏强、震荡还是弱势防守环境。"
+                description = "获取沪深300/上证指数/创业板指三大指数截至决策日的趋势评分、20日波动率、风格偏向、市场环境分档及建议总仓位上限。"
             ) {
-                override suspend fun execute(args: EmptyNoteArgs): String = traced("get_market_regime", """{"benchmark":"1.000300"}""") {
-                    val bars = marketGateway.getBenchmarkBars(limit = 90).filter { it.date <= tradeDate }
-                    val ind = TechnicalIndicatorCalculator.calculate(bars, isForwardAdjusted = false)
-                    val last = bars.lastOrNull()
-                    if (last == null || ind == null) {
-                        """{"ok":false,"regime":"UNKNOWN","message":"沪深300基准数据暂不可用，请保守控制仓位"}""" to "基准缺失"
+                override suspend fun execute(args: EmptyNoteArgs): String = traced("get_market_regime", """{"benchmark":"HS300+SH+CYB"}""") {
+                    val snap = if (regimeAndHealthService != null) {
+                        regimeAndHealthService.getMarketRegime(asOfDate = tradeDate)
                     } else {
-                        val regime = when {
-                            ind.ma20 != null && ind.ma60 != null && last.close > ind.ma20 && ind.ma20 >= ind.ma60 -> "UPTREND"
-                            ind.ma20 != null && last.close < ind.ma20 && (ind.return20dPct ?: 0.0) < -3.0 -> "WEAK_DOWNTREND"
-                            else -> "RANGE_NEUTRAL"
-                        }
-                        val payloadObj = MarketRegimePayload(
-                            tradeDate = last.date,
-                            hs300Close = last.close,
-                            changeRatePct = last.changeRatePct,
-                            return5dPct = ind.return5dPct,
-                            return20dPct = ind.return20dPct,
-                            ma20 = ind.ma20,
-                            ma60 = ind.ma60,
-                            regime = regime
+                        val bars = marketGateway.getBenchmarkBars(limit = 90).filter { it.date <= tradeDate }
+                        com.atride.asm.server.analytics.MarketRegimeEngine.evaluate(
+                            barsBySecId = mapOf("1.000300" to bars),
+                            asOfDate = tradeDate
                         )
-                        json.encodeToString(payloadObj) to "沪深300=${last.close} ($regime, 20日=${ind.return20dPct}%)"
+                    }
+                    val primary = snap.indices.firstOrNull { it.secId == "1.000300" } ?: snap.indices.firstOrNull()
+                    if (primary == null) {
+                        """{"ok":false,"regime":"UNKNOWN","message":"三大指数基准数据暂不可用，请保守控制仓位"}""" to "基准缺失"
+                    } else {
+                        val payloadObj = MarketRegimePayload(
+                            tradeDate = primary.tradeDate,
+                            hs300Close = primary.close,
+                            changeRatePct = primary.changeRatePct,
+                            return5dPct = primary.return5dPct,
+                            return20dPct = primary.return20dPct,
+                            ma20 = primary.ma20,
+                            ma60 = primary.ma60,
+                            regime = snap.regime.name,
+                            regimeLabel = snap.regimeLabel,
+                            trendScore = snap.trendScore,
+                            volatility20dPct = snap.volatility20dPct,
+                            suggestedMaxPositionPct = snap.suggestedMaxPositionPct,
+                            styleBias = snap.styleBias,
+                            actionGuidance = snap.actionGuidance
+                        )
+                        json.encodeToString(payloadObj) to "${snap.regimeLabel}(${snap.trendScore}分, 建议上限${snap.suggestedMaxPositionPct}%, 沪深300=${primary.close})"
                     }
                 }
             })
@@ -468,7 +483,11 @@ class MarketDiscoveryAgent(
         val singleOrderBudgetCny: Double,
         val maxAffordableMainBoardPrice: Double,
         val maxAffordableStarBoardPrice: Double,
-        val heldSymbols: List<String>
+        val heldSymbols: List<String>,
+        val portfolioHealthScore: Int? = null,
+        val portfolioHealthStatus: String? = null,
+        val healthSummary: String? = null,
+        val priorityHealthAlerts: List<String> = emptyList()
     )
 
     @Serializable
@@ -480,7 +499,13 @@ class MarketDiscoveryAgent(
         val return20dPct: Double?,
         val ma20: Double?,
         val ma60: Double?,
-        val regime: String
+        val regime: String,
+        val regimeLabel: String = "",
+        val trendScore: Int = 50,
+        val volatility20dPct: Double? = null,
+        val suggestedMaxPositionPct: Int = 50,
+        val styleBias: String = "",
+        val actionGuidance: String = ""
     )
 
     @Serializable
@@ -499,8 +524,8 @@ class MarketDiscoveryAgent(
 你的核心投资哲学是：**在尽可能减少亏损与控制回撤的前提下稳健争取盈利（防守优先，宁缺毋滥）**。
 
 执行纪律：
-1. 必须先调用 `get_portfolio_state` 和 `get_market_regime` 了解模拟账户可用现金、剩余持仓名额以及沪深300大盘强弱。
-2. 如果剩余持仓名额为 0 或可用买入预算不足，或大盘处于明显弱势下跌（WEAK_DOWNTREND）且缺乏低风险机会，请果断输出 `defensiveStance="DEFENSIVE_CASH"` 且 `selectedCandidates=[]`（空仓防守完全合法）。
+1. 必须先调用 `get_portfolio_state` 和 `get_market_regime` 了解模拟账户可用现金、组合健康度预警、剩余持仓名额以及三大指数市场环境与建议仓位上限。
+2. 如果剩余持仓名额为 0、可用买入预算不足、组合健康度处于 WARNING（存在超配/止损预警），或大盘处于明显弱势防守/极端避险（WEAK_DEFENSIVE / EXTREME_RISK_OFF）且缺乏低风险机会，请果断输出 `defensiveStance="DEFENSIVE_CASH"` 且 `selectedCandidates=[]`（空仓防守完全合法）。
 3. 选股时调用 `screen_a_share_market`（可先看 `get_top_sectors`），优先筛选：
    - 流动性充足（成交额 ≥ 1.5 亿）、大中盘或行业核心标杆；
    - 避免单日暴涨追高（建议 maxChangePct ≤ 5%~6%）和高振幅投机妖股；

@@ -121,7 +121,12 @@ data class BenchmarkContextData(
     val ma20: Double? = null,
     val ma60: Double? = null,
     val dataAsOf: String,
-    val dataSource: String = "东方财富公开行情"
+    val dataSource: String = "东方财富公开行情",
+    val regime: String? = null,
+    val regimeLabel: String? = null,
+    val trendScore: Int? = null,
+    val suggestedMaxPositionPct: Int? = null,
+    val regimeGuidance: String? = null
 )
 
 @Serializable
