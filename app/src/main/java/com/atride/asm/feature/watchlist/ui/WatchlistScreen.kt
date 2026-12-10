@@ -45,9 +45,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.atride.asm.core.adaptive.AppWindowInfo
 import com.atride.asm.core.adaptive.rememberAppWindowInfo
+import com.atride.asm.core.model.AnnouncementRiskLevel
 import com.atride.asm.core.model.Stock
 import com.atride.asm.core.model.StockDecision
 import com.atride.asm.feature.watchlist.WatchlistViewModel
+import com.atride.asm.feature.watchlist.model.AnnouncementRiskBadge
 import com.atride.asm.feature.watchlist.model.RadarSignalFilter
 import com.atride.asm.feature.watchlist.model.RadarSignalStats
 import com.atride.asm.feature.watchlist.model.WatchlistUiEffect
@@ -215,6 +217,7 @@ fun WatchlistContent(
                             GoldenWatchlistRow(
                                 stock = stock,
                                 decision = state.latestDecisions[stock.symbol],
+                                announcementRisk = state.announcementRisks[stock.symbol],
                                 isSelected = false,
                                 onClick = { onIntent(WatchlistUiIntent.StockClicked(stock.symbol)) }
                             )
@@ -247,6 +250,7 @@ fun WatchlistContent(
                             GoldenWatchlistRow(
                                 stock = stock,
                                 decision = state.latestDecisions[stock.symbol],
+                                announcementRisk = state.announcementRisks[stock.symbol],
                                 isSelected = state.selectedStock?.symbol == stock.symbol,
                                 onClick = { onIntent(WatchlistUiIntent.SelectStock(stock)) }
                             )
@@ -492,7 +496,8 @@ fun GoldenWatchlistRow(
     stock: Stock,
     decision: StockDecision?,
     isSelected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    announcementRisk: AnnouncementRiskBadge? = null
 ) {
     val colors = FintechTheme.colors
     val isRedUp = stock.market.isRedUp()
@@ -563,6 +568,24 @@ fun GoldenWatchlistRow(
                         color = colors.textSecondary,
                         maxLines = 1
                     )
+                    if (announcementRisk != null) {
+                        val isFatal = announcementRisk.level == AnnouncementRiskLevel.FATAL
+                        val badgeFg = if (isFatal) colors.stockUp else WarningAmber
+                        val badgeBg = if (isFatal) colors.stockUpPillBg else Color(0x24F5A623)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(badgeBg)
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = announcementRisk.tag,
+                                style = BadgeTextStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                                color = badgeFg,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
 

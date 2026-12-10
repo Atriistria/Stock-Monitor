@@ -1,6 +1,7 @@
 package com.atride.asm.server.analytics
 
 import com.atride.asm.server.domain.AShareTradingCalendar
+import com.atride.asm.server.domain.AnnouncementRiskLevel
 import com.atride.asm.server.domain.DailyBar
 import com.atride.asm.server.domain.DataQualityStatus
 import com.atride.asm.server.domain.HealthAlertItem
@@ -15,6 +16,7 @@ import com.atride.asm.server.domain.PaperPositionRecord
 import com.atride.asm.server.domain.PortfolioHealthReport
 import com.atride.asm.server.domain.PortfolioPerformanceReview
 import com.atride.asm.server.domain.PositionHealthItem
+import com.atride.asm.server.domain.StockAnnouncementDigest
 import com.atride.asm.server.domain.TechnicalIndicatorCalculator
 import com.atride.asm.server.market.MarketDataGateway
 import com.atride.asm.server.trading.AShareTradingRules
@@ -239,7 +241,8 @@ object PortfolioHealthEngine {
         fills: List<PaperFillRecord>,
         review: PortfolioPerformanceReview,
         marketRegime: MarketRegimeSnapshot?,
-        asOfDate: LocalDate = AShareTradingCalendar.nowShanghai().toLocalDate()
+        asOfDate: LocalDate = AShareTradingCalendar.nowShanghai().toLocalDate(),
+        announcementDigestsBySymbol: Map<String, StockAnnouncementDigest> = emptyMap()
     ): PortfolioHealthReport {
         val openPositions = positions.filter { it.quantity > 0 }
         val totalAsset = portfolio.totalAsset.coerceAtLeast(1.0)
@@ -328,6 +331,34 @@ object PortfolioHealthEngine {
                 tags += "估值待刷新"
             }
 
+            // 6. 近 14 日公告排雷（致命硬雷 -30 分置顶预警，负面关注 -10 分提示）
+            val annDigest = announcementDigestsBySymbol[pos.symbol]
+            var annLevel: AnnouncementRiskLevel? = null
+            var annTag: String? = null
+            when (annDigest?.highestRisk14d) {
+                AnnouncementRiskLevel.FATAL -> {
+                    val tagLabel = annDigest.highestRiskTag14d?.takeIf { it.isNotBlank() } ?: "硬雷公告"
+                    annLevel = AnnouncementRiskLevel.FATAL
+                    annTag = tagLabel
+                    score -= 30
+                    severity = HealthStatusLevel.WARNING
+                    tags.add(0, "公告:$tagLabel")
+                    val firstAlert = annDigest.fatalAlerts14d.firstOrNull() ?: tagLabel
+                    adviceParts.add(0, "近14日触发高危公告（$firstAlert），禁止加仓并优先评估止损退出")
+                }
+                AnnouncementRiskLevel.WARNING -> {
+                    val tagLabel = annDigest.highestRiskTag14d?.takeIf { it.isNotBlank() } ?: "负面公告"
+                    annLevel = AnnouncementRiskLevel.WARNING
+                    annTag = tagLabel
+                    score -= 10
+                    if (severity == HealthStatusLevel.HEALTHY) severity = HealthStatusLevel.ATTENTION
+                    tags.add(0, "公告:$tagLabel")
+                    val firstWarn = annDigest.warningAlerts14d.firstOrNull() ?: tagLabel
+                    adviceParts += "近14日存在负面公告（$firstWarn），注意事件波动"
+                }
+                else -> Unit
+            }
+
             if (tags.isEmpty()) {
                 tags += "结构健康"
             }
@@ -349,7 +380,9 @@ object PortfolioHealthEngine {
                 unrealizedPnlPct = pnlPct,
                 holdingTradingDays = holdingDays,
                 tags = tags.take(3),
-                advice = advice
+                advice = advice,
+                announcementRiskLevel = annLevel,
+                announcementRiskTag = annTag
             )
         }.sortedWith(compareBy<PositionHealthItem> { it.healthScore }.thenByDescending { it.weightPct })
 
@@ -403,6 +436,18 @@ object PortfolioHealthEngine {
         val warningPositions = positionHealths.filter { it.status == HealthStatusLevel.WARNING }
 
         var overallScore = 100
+
+        // 组合级检查 0：持仓命中 14 日致命公告硬雷（置顶预警）
+        positionHealths.filter { it.announcementRiskLevel == AnnouncementRiskLevel.FATAL }.forEach { fatalPos ->
+            overallScore -= 15
+            alerts += HealthAlertItem(
+                code = "ANNOUNCEMENT_FATAL_${fatalPos.symbol}",
+                severity = HealthStatusLevel.WARNING,
+                title = "${fatalPos.stockName} 公告硬雷（${fatalPos.announcementRiskTag ?: "高危"}）",
+                detail = fatalPos.advice,
+                symbol = fatalPos.symbol
+            )
+        }
 
         // 组合级检查 1：总仓位 vs 市场环境建议上限
         if (positionRatioPct > regimeSuggestedCap + 8.0) {
@@ -602,7 +647,8 @@ class MarketRegimeAndHealthService(
         positions: List<PaperPositionRecord>,
         fills: List<PaperFillRecord>,
         review: PortfolioPerformanceReview,
-        marketRegime: MarketRegimeSnapshot?
+        marketRegime: MarketRegimeSnapshot?,
+        announcementDigestsBySymbol: Map<String, StockAnnouncementDigest> = emptyMap()
     ): PortfolioHealthReport {
         val today = clockProvider().withZoneSameInstant(AShareTradingCalendar.ZONE_SHANGHAI).toLocalDate()
         return PortfolioHealthEngine.evaluate(
@@ -611,7 +657,8 @@ class MarketRegimeAndHealthService(
             fills = fills,
             review = review,
             marketRegime = marketRegime,
-            asOfDate = today
+            asOfDate = today,
+            announcementDigestsBySymbol = announcementDigestsBySymbol
         )
     }
 }

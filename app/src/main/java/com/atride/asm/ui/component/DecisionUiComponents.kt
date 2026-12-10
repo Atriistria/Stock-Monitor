@@ -534,7 +534,8 @@ private val TOOL_DISPLAY_LABELS = linkedMapOf(
     "get_strategy_config" to "策略",
     "get_paper_position" to "持仓",
     "get_portfolio_summary" to "账户",
-    "get_performance_feedback" to "复盘"
+    "get_performance_feedback" to "复盘",
+    "get_announcements" to "公告"
 )
 
 private val LEADING_TOOL_PREFIX_REGEX = Regex(
@@ -602,6 +603,7 @@ internal fun formatEvidenceForDisplay(raw: String): FormattedEvidenceItem {
 
 internal fun formatAnalysisScopeLabel(scope: String): String = when (scope.uppercase(Locale.US)) {
     "TECHNICAL_ONLY" -> "纯技术面"
+    "TECH_AND_ANNOUNCEMENTS" -> "技术面+公告"
     "FULL" -> "综合面"
     else -> scope
 }

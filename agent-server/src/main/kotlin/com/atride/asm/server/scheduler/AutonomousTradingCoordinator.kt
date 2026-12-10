@@ -78,20 +78,25 @@ class AutonomousTradingCoordinator(
             portfolioId = portfolio.id,
             tradeDate = tradeDate,
             triggerType = request.triggerType,
-            status = AutonomousCycleStatus.DISCOVERING,
+            status = if (request.holdingsOnly) AutonomousCycleStatus.RESEARCHING else AutonomousCycleStatus.DISCOVERING,
             modelId = effectiveModel,
             promptVersion = resolvedProfile.promptVersion,
             strategyVersion = resolvedProfile.strategyVersion,
             startedAt = now.format(isoFmt),
-            summaryMessage = "【${resolvedProfile.displayName}】正在自主研究大盘、历史反馈与全市场活跃 A 股..."
+            summaryMessage = if (request.holdingsOnly) {
+                "【${resolvedProfile.displayName}】早盘持仓风控巡检中（仅检查已有持仓与在途挂单，不开新仓）..."
+            } else {
+                "【${resolvedProfile.displayName}】正在自主研究大盘、历史反馈与全市场活跃 A 股..."
+            }
         )
         paperRepo.saveAutonomousCycle(initial)
 
         scope.launch {
             executeCycleInternal(
                 initialCycle = initial,
-                maxCandidates = request.maxCandidates.coerceIn(1, 5),
-                override = override
+                maxCandidates = request.maxCandidates.coerceIn(0, 5),
+                override = override,
+                holdingsOnly = request.holdingsOnly
             )
         }
         return initial
@@ -121,9 +126,10 @@ class AutonomousTradingCoordinator(
             submitCycleAsync(
                 request = CreateAutonomousCycleRequest(
                     portfolioId = pf.id,
-                    maxCandidates = request.maxCandidates.coerceIn(1, 5),
+                    maxCandidates = if (request.holdingsOnly) 0 else request.maxCandidates.coerceIn(1, 5),
                     tradeDate = tradeDate,
-                    triggerType = triggerType
+                    triggerType = triggerType,
+                    holdingsOnly = request.holdingsOnly
                 ),
                 override = override
             )
@@ -255,7 +261,12 @@ class AutonomousTradingCoordinator(
             startedAt = now.format(isoFmt)
         )
         paperRepo.saveAutonomousCycle(initial)
-        executeCycleInternal(initial, request.maxCandidates.coerceIn(1, 5), override)
+        executeCycleInternal(
+            initialCycle = initial,
+            maxCandidates = if (request.holdingsOnly) 0 else request.maxCandidates.coerceIn(1, 5),
+            override = override,
+            holdingsOnly = request.holdingsOnly
+        )
         return paperRepo.getAutonomousCycle(cycleId)!!
     }
 
@@ -270,7 +281,8 @@ class AutonomousTradingCoordinator(
     private suspend fun executeCycleInternal(
         initialCycle: AutonomousCycleRecord,
         maxCandidates: Int,
-        override: LlmRuntimeOverride
+        override: LlmRuntimeOverride,
+        holdingsOnly: Boolean = false
     ) {
         val portfolio = paperRepo.getPortfolio(initialCycle.portfolioId)
             ?: paperTradingEngine.getOrCreateActivePortfolio()
@@ -279,17 +291,27 @@ class AutonomousTradingCoordinator(
 
         val liveTraces = mutableListOf<com.atride.asm.server.domain.DiscoveryTraceRecord>()
         try {
-            // Stage 1: 全市场自主选股发现
-            val discovery = discoveryAgent.discover(
-                portfolio = portfolio,
-                openPositions = openPositions,
-                tradeDate = initialCycle.tradeDate,
-                maxCandidates = maxCandidates,
-                override = override,
-                onTrace = { rec ->
-                    synchronized(liveTraces) { liveTraces += rec }
-                }
-            )
+            // Stage 1: 全市场自主选股发现（早盘持仓风控模式下跳过选股，零 Token 消耗、避免早盘情绪追高）
+            val discovery = if (holdingsOnly || maxCandidates <= 0) {
+                com.atride.asm.server.agent.DiscoveryAgentResult(
+                    stance = DefensiveStance.SELECTIVE_CAUTIOUS,
+                    marketRegimeSummary = "早盘持仓风控窗口：仅复核现有持仓与在途挂单，不新增候选开仓（主力选股留在 14:30 尾盘）。",
+                    candidates = emptyList(),
+                    traces = emptyList(),
+                    proposedHypothesis = null
+                )
+            } else {
+                discoveryAgent.discover(
+                    portfolio = portfolio,
+                    openPositions = openPositions,
+                    tradeDate = initialCycle.tradeDate,
+                    maxCandidates = maxCandidates,
+                    override = override,
+                    onTrace = { rec ->
+                        synchronized(liveTraces) { liveTraces += rec }
+                    }
+                )
+            }
 
             // 持久化 AI 自主提出的新策略假设（供下一轮历史反馈闭环读取 & App 展示）
             val hypSummary = discovery.proposedHypothesis?.let { h ->
@@ -334,6 +356,11 @@ class AutonomousTradingCoordinator(
 
             if (targets.isEmpty()) {
                 val stanceLabel = stanceLabel(discovery.stance)
+                val emptySummary = if (holdingsOnly) {
+                    "早盘持仓风控巡检：当前空仓且无在途挂单，跳过新开仓（等待 14:30 尾盘主力选股窗口）。"
+                } else {
+                    "姿态【$stanceLabel】：当前无持仓与在途挂单且 AI 主动选择空仓观望（0 只新候选），耐心等待更低风险机会。"
+                }
                 val done = initialCycle.copy(
                     status = AutonomousCycleStatus.COMPLETED,
                     defensiveStance = discovery.stance,
@@ -343,7 +370,7 @@ class AutonomousTradingCoordinator(
                     discoveryTraces = discovery.traces,
                     completedAt = nowIso(),
                     proposedHypothesisSummary = hypSummary,
-                    summaryMessage = "姿态【$stanceLabel】：当前无持仓与在途挂单且 AI 主动选择空仓观望（0 只新候选），耐心等待更低风险机会。"
+                    summaryMessage = emptySummary
                 )
                 paperRepo.saveAutonomousCycle(done)
                 return
@@ -456,8 +483,12 @@ class AutonomousTradingCoordinator(
             }
 
             val summary = buildString {
-                append("姿态【${stanceLabel(discovery.stance)}】· ")
-                append("巡检持仓 ${holdingSymbols.size} 只，自主选股 ${enrichedCandidates.size} 只")
+                if (holdingsOnly) {
+                    append("早盘持仓风控巡检 · 复核持仓 ${holdingSymbols.size} 只")
+                } else {
+                    append("姿态【${stanceLabel(discovery.stance)}】· ")
+                    append("巡检持仓 ${holdingSymbols.size} 只，自主选股 ${enrichedCandidates.size} 只")
+                }
                 append("（完成 $completedRuns/${allRunIds.size}）")
                 if (ordersCreated > 0) append(" · 生成委托 $ordersCreated 笔")
                 if (ordersRejected > 0) append(" · 风控拦截 $ordersRejected 笔")
@@ -475,8 +506,8 @@ class AutonomousTradingCoordinator(
                 )
             )
 
-            // 自主周期完成后，后台自动触发幂等自我复盘（有持仓/成交/挂单且当日未复盘或有新成交时自动更新复盘日记）
-            if (selfReviewAgent != null && finalStatus != AutonomousCycleStatus.FAILED) {
+            // 自主周期完成后，后台自动触发幂等自我复盘（早盘仅风控巡检不提前打断复盘，留待 14:30/15:10 完整复盘）
+            if (!holdingsOnly && selfReviewAgent != null && finalStatus != AutonomousCycleStatus.FAILED) {
                 scope.launch {
                     runCatching {
                         selfReviewAgent.generateAutoReviewIfNeeded(

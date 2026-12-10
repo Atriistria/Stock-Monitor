@@ -1,7 +1,9 @@
 package com.atride.asm.server.trading
 
 import com.atride.asm.server.domain.AShareTradingCalendar
+import com.atride.asm.server.domain.AnnouncementRiskLevel
 import com.atride.asm.server.domain.DataQualityStatus
+import com.atride.asm.server.domain.DecisionAction
 import com.atride.asm.server.domain.OrderSide
 import com.atride.asm.server.domain.OrderType
 import com.atride.asm.server.domain.PaperFillRecord
@@ -13,9 +15,11 @@ import com.atride.asm.server.domain.PaperPositionRecord
 import com.atride.asm.server.domain.SettleOrdersResponse
 import com.atride.asm.server.domain.StockDecisionRecord
 import com.atride.asm.server.domain.UpdatePortfolioConfigRequest
+import com.atride.asm.server.market.AnnouncementRadarService
 import com.atride.asm.server.market.MarketDataGateway
 import com.atride.asm.server.market.StockQuoteDetail
 import com.atride.asm.server.storage.PaperTradingRepository
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -30,7 +34,8 @@ import java.util.UUID
 class PaperTradingEngine(
     private val paperRepo: PaperTradingRepository,
     private val marketGateway: MarketDataGateway,
-    private val clockProvider: () -> ZonedDateTime = { AShareTradingCalendar.nowShanghai() }
+    private val clockProvider: () -> ZonedDateTime = { AShareTradingCalendar.nowShanghai() },
+    private val announcementService: AnnouncementRadarService? = null
 ) {
     private val isoFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ssXXX")
 
@@ -69,13 +74,27 @@ class PaperTradingEngine(
     fun onDecisionGenerated(
         decision: StockDecisionRecord,
         portfolioId: String? = null,
-        livePriceOverride: Double? = null
+        livePriceOverride: Double? = null,
+        fatalAnnouncementReason: String? = null
     ): PaperOrderRecord? {
         val activePortfolio = if (!portfolioId.isNullOrBlank()) {
             paperRepo.getPortfolio(portfolioId) ?: getOrCreateActivePortfolio()
         } else {
             getOrCreateActivePortfolio()
         }
+
+        val effectiveFatalReason = fatalAnnouncementReason
+            ?: if (decision.action == DecisionAction.BUY) {
+                val asOf = runCatching { LocalDate.parse(decision.decisionDate) }.getOrNull()
+                announcementService?.getCachedDigestOrNull(decision.symbol, asOfDate = asOf)
+                    ?.takeIf { it.highestRisk14d == AnnouncementRiskLevel.FATAL }
+                    ?.let { digest ->
+                        val alert = digest.fatalAlerts14d.firstOrNull() ?: digest.highestRiskTag14d ?: "高危公告"
+                        "触发公告致命硬雷拦截（近14日：$alert），禁止新建买单"
+                    }
+            } else {
+                null
+            }
 
         return paperRepo.runAtomicTransaction { tx ->
             var portfolio = tx.getPortfolio(activePortfolio.id) ?: return@runAtomicTransaction null
@@ -94,9 +113,9 @@ class PaperTradingEngine(
             )
 
             val sideHint = when (decision.action) {
-                com.atride.asm.server.domain.DecisionAction.BUY -> OrderSide.BUY
-                com.atride.asm.server.domain.DecisionAction.SELL,
-                com.atride.asm.server.domain.DecisionAction.REDUCE -> OrderSide.SELL
+                DecisionAction.BUY -> OrderSide.BUY
+                DecisionAction.SELL,
+                DecisionAction.REDUCE -> OrderSide.SELL
                 else -> null
             } ?: return@runAtomicTransaction null
 
@@ -117,7 +136,8 @@ class PaperTradingEngine(
                     pendingOrders = pendingOrders,
                     nowIso = now,
                     now = nowZdt,
-                    livePriceOverride = livePriceOverride
+                    livePriceOverride = livePriceOverride,
+                    fatalAnnouncementReason = effectiveFatalReason
                 )
             ) {
                 is RiskEvaluationResult.Skipped -> null
@@ -191,15 +211,36 @@ class PaperTradingEngine(
         val isLiveSession = AShareTradingCalendar.isLiveTradingSession(nowSh)
         val isCurrentDecision = decision.decisionDate == AShareTradingCalendar.latestClosedTradingDate(nowSh).toString()
 
+        // 新建 BUY 委托前执行确定性公告致命硬雷核查（仅拦截新建买单，绝不阻塞既有持仓止损卖出）
+        val fatalAnnouncementReason = if (decision.action == DecisionAction.BUY && announcementService != null) {
+            val asOf = runCatching { LocalDate.parse(decision.decisionDate) }.getOrNull()
+            val digest = withTimeoutOrNull(2_500L) {
+                runCatching { announcementService.getDigest(decision.symbol, asOfDate = asOf) }.getOrNull()
+            }
+            if (digest != null && digest.highestRisk14d == AnnouncementRiskLevel.FATAL) {
+                val alert = digest.fatalAlerts14d.firstOrNull() ?: digest.highestRiskTag14d ?: "高危公告"
+                "触发公告致命硬雷拦截（近14日：$alert），禁止新建买单"
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+
         if (!isLiveSession || !isCurrentDecision) {
-            return onDecisionGenerated(decision, portfolioId)
+            return onDecisionGenerated(
+                decision = decision,
+                portfolioId = portfolioId,
+                fatalAnnouncementReason = fatalAnnouncementReason
+            )
         }
 
         val liveQuote = runCatching { marketGateway.getStockQuote(decision.symbol) }.getOrNull()
         val created = onDecisionGenerated(
             decision = decision,
             portfolioId = portfolioId,
-            livePriceOverride = liveQuote?.currentPrice?.takeIf { it > 0.0 }
+            livePriceOverride = liveQuote?.currentPrice?.takeIf { it > 0.0 },
+            fatalAnnouncementReason = fatalAnnouncementReason
         ) ?: return null
 
         if (created.status == PaperOrderStatus.PENDING &&

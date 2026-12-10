@@ -508,7 +508,8 @@ data class ArenaPortfolioComparisonItem(
 data class ArenaRunAllRequest(
     val maxCandidates: Int = 4,
     val tradeDate: String? = null,
-    val portfolioIds: List<String> = emptyList()
+    val portfolioIds: List<String> = emptyList(),
+    val holdingsOnly: Boolean = false
 )
 
 @Serializable
@@ -621,7 +622,8 @@ data class CreateAutonomousCycleRequest(
     val portfolioId: String? = null,
     val maxCandidates: Int = 4,
     val tradeDate: String? = null,
-    val triggerType: AnalysisTriggerType = AnalysisTriggerType.USER_MANUAL
+    val triggerType: AnalysisTriggerType = AnalysisTriggerType.USER_MANUAL,
+    val holdingsOnly: Boolean = false
 )
 
 @Serializable
@@ -690,7 +692,9 @@ data class PositionHealthItem(
     val unrealizedPnlPct: Double,
     val holdingTradingDays: Int = 0,
     val tags: List<String> = emptyList(),
-    val advice: String = ""
+    val advice: String = "",
+    val announcementRiskLevel: AnnouncementRiskLevel? = null,
+    val announcementRiskTag: String? = null
 )
 
 @Serializable

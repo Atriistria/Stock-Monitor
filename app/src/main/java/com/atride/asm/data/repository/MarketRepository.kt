@@ -1,5 +1,6 @@
 package com.atride.asm.data.repository
 
+import com.atride.asm.core.model.AnnouncementDocumentContent
 import com.atride.asm.core.model.CandleBar
 import com.atride.asm.core.model.EventType
 import com.atride.asm.core.model.MarketEvent
@@ -7,7 +8,10 @@ import com.atride.asm.core.model.MarketOverview
 import com.atride.asm.core.model.MarketRankType
 import com.atride.asm.core.model.MarketType
 import com.atride.asm.core.model.Stock
+import com.atride.asm.core.model.StockAnnouncementDigest
+import com.atride.asm.core.model.StockAnnouncementItem
 import com.atride.asm.core.model.TaskStatus
+import java.io.File
 import com.atride.asm.core.model.TrendSeries
 import com.atride.asm.core.model.buildQuoteSnapshot
 import com.atride.asm.core.network.ApiResult
@@ -45,6 +49,17 @@ interface MarketRepository {
     ): ApiResult<List<Stock>>
     suspend fun getTrendSeries(symbol: String, ndays: Int): ApiResult<TrendSeries>
     suspend fun getKlineSeries(symbol: String, period: ChartPeriod): ApiResult<List<CandleBar>>
+    suspend fun getStockAnnouncements(
+        symbol: String,
+        lookbackDays: Int = 30,
+        forceRefresh: Boolean = false
+    ): ApiResult<StockAnnouncementDigest> = ApiResult.Success(
+        StockAnnouncementDigest(symbol = symbol, sourceUsed = "UNSUPPORTED_MARKET")
+    )
+    suspend fun loadAnnouncementDocument(
+        item: StockAnnouncementItem,
+        cacheDir: File
+    ): ApiResult<AnnouncementDocumentContent> = ApiResult.Error(UnsupportedOperationException("不支持读取公告文档"))
     suspend fun refreshMarketOverview(marketType: MarketType)
     suspend fun refreshEvents()
 }
@@ -119,6 +134,25 @@ class MarketRepositoryImpl(
             val secIdHint = watchlistRepository.findStock(symbol)?.secId.orEmpty()
             apiService.getKlines(symbol, klt = klt, limit = 260, secIdHint = secIdHint)
         }
+
+    override suspend fun getStockAnnouncements(
+        symbol: String,
+        lookbackDays: Int,
+        forceRefresh: Boolean
+    ): ApiResult<StockAnnouncementDigest> = withContext(Dispatchers.IO) {
+        apiService.getStockAnnouncements(
+            symbol = symbol,
+            lookbackDays = lookbackDays,
+            forceRefresh = forceRefresh
+        )
+    }
+
+    override suspend fun loadAnnouncementDocument(
+        item: StockAnnouncementItem,
+        cacheDir: File
+    ): ApiResult<AnnouncementDocumentContent> = withContext(Dispatchers.IO) {
+        apiService.loadAnnouncementDocument(item = item, cacheDir = cacheDir)
+    }
 
     override suspend fun refreshMarketOverview(marketType: MarketType) = withContext(Dispatchers.IO) {
         val targetFlow = overviewFlows.getValue(marketType)

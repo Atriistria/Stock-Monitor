@@ -38,6 +38,7 @@ import com.atride.asm.server.domain.SymbolDecisionsResponse
 import com.atride.asm.server.domain.SyncWatchlistRequest
 import com.atride.asm.server.domain.UpdatePortfolioConfigRequest
 import com.atride.asm.server.domain.WatchlistResponse
+import com.atride.asm.server.market.AnnouncementRadarService
 import com.atride.asm.server.market.EastmoneyMarketGateway
 import com.atride.asm.server.scheduler.AutonomousTradingCoordinator
 import com.atride.asm.server.scheduler.DailyMarketScheduler
@@ -80,9 +81,11 @@ fun main() {
     val repository = SqliteAgentRepository(config.dbPath)
     val paperRepo = PaperTradingRepository(repository)
     val marketGateway = EastmoneyMarketGateway()
+    val announcementRadarService = AnnouncementRadarService()
     val paperTradingEngine = PaperTradingEngine(
         paperRepo = paperRepo,
-        marketGateway = marketGateway
+        marketGateway = marketGateway,
+        announcementService = announcementRadarService
     )
     // 确保至少存在一个默认 5 万元活跃模拟账户
     val activePortfolio = paperTradingEngine.getOrCreateActivePortfolio()
@@ -174,6 +177,16 @@ fun main() {
                 recentSelfReviews = recentSelfReviews
             )
         }
+        override fun getLatestSelfReview(portfolioId: String): SelfReviewMemoryItem? =
+            paperRepo.listSelfReviews(portfolioId, limit = 1).firstOrNull()?.let { sr ->
+                SelfReviewMemoryItem(
+                    tradeDate = sr.tradeDate,
+                    selfScore = sr.selfScore,
+                    headline = sr.headline,
+                    mistakesAndBlindSpots = sr.mistakesAndBlindSpots,
+                    nextSessionRules = sr.nextSessionRules
+                )
+            }
         override fun getPortfolioHealth(portfolioId: String): com.atride.asm.server.domain.PortfolioHealthReport? {
             val pf = paperRepo.getPortfolio(portfolioId) ?: return null
             val positions = paperRepo.listPositions(pf.id, includeZero = false)
@@ -182,12 +195,16 @@ fun main() {
             val decisions = repository.listRecentDecisions(limit = 120).filter { it.portfolioId == pf.id || it.portfolioId == null }
             val evals = paperRepo.listDecisionEvaluations(limit = 120)
             val review = analyticsService.buildPerformanceReview(pf, positions, fills, snaps, decisions, evals)
+            val cachedAnnouncements = positions.mapNotNull { pos ->
+                announcementRadarService.getCachedDigestOrNull(pos.symbol)?.let { pos.symbol to it }
+            }.toMap()
             return regimeAndHealthService.evaluatePortfolioHealth(
                 portfolio = pf,
                 positions = positions,
                 fills = fills,
                 review = review,
-                marketRegime = regimeAndHealthService.getCachedRegimeOrNull()
+                marketRegime = regimeAndHealthService.getCachedRegimeOrNull(),
+                announcementDigestsBySymbol = cachedAnnouncements
             )
         }
     }
@@ -197,6 +214,7 @@ fun main() {
         marketGateway = marketGateway,
         repository = repository,
         portfolioReadPort = portfolioReadPort,
+        announcementService = announcementRadarService,
         onValidatedDecision = { decision, pfId ->
             paperTradingEngine.onDecisionGeneratedAndAutoExecute(decision, pfId)
         }
@@ -212,7 +230,8 @@ fun main() {
         config = config,
         marketGateway = marketGateway,
         portfolioReadPort = portfolioReadPort,
-        regimeAndHealthService = regimeAndHealthService
+        regimeAndHealthService = regimeAndHealthService,
+        announcementService = announcementRadarService
     )
     val autonomousCoordinator = AutonomousTradingCoordinator(
         config = config,
@@ -252,7 +271,8 @@ fun main() {
             analyticsService = analyticsService,
             scheduler = scheduler,
             autonomousCoordinator = autonomousCoordinator,
-            regimeAndHealthService = regimeAndHealthService
+            regimeAndHealthService = regimeAndHealthService,
+            announcementRadarService = announcementRadarService
         )
     }.start(wait = true)
 }
@@ -266,7 +286,8 @@ fun Application.configureAgentServer(
     analyticsService: PortfolioAnalyticsService,
     scheduler: DailyMarketScheduler,
     autonomousCoordinator: AutonomousTradingCoordinator,
-    regimeAndHealthService: MarketRegimeAndHealthService? = null
+    regimeAndHealthService: MarketRegimeAndHealthService? = null,
+    announcementRadarService: AnnouncementRadarService? = null
 ) {
     val isoFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ssXXX")
 
@@ -381,18 +402,25 @@ fun Application.configureAgentServer(
         val marketRegime = regimeAndHealthService?.let {
             runCatching { it.getMarketRegime() }.getOrNull()
         }
+        val announcementDigests = announcementRadarService?.let { svc ->
+            runCatching {
+                svc.getDigestsBatch(positions.map { it.symbol }, perSymbolTimeoutMs = 1_500L)
+            }.getOrDefault(emptyMap())
+        }.orEmpty()
         val portfolioHealth = regimeAndHealthService?.evaluatePortfolioHealth(
             portfolio = pf,
             positions = positions,
             fills = fills,
             review = review,
-            marketRegime = marketRegime
+            marketRegime = marketRegime,
+            announcementDigestsBySymbol = announcementDigests
         ) ?: com.atride.asm.server.analytics.PortfolioHealthEngine.evaluate(
             portfolio = pf,
             positions = positions,
             fills = fills,
             review = review,
-            marketRegime = marketRegime
+            marketRegime = marketRegime,
+            announcementDigestsBySymbol = announcementDigests
         )
         val resolvedCurrent = PromptProfileRegistry.resolve(pf.promptProfileId, pf.customStrategyDirective)
         val currentPosRatio = if (pf.totalAsset > 0.0) {
@@ -575,6 +603,31 @@ fun Application.configureAgentServer(
                 call.respond(com.atride.asm.server.domain.MarketRegimeSnapshot())
             } else {
                 call.respond(withContext(Dispatchers.IO) { svc.getMarketRegime(forceRefresh = force) })
+            }
+        }
+
+        get("/api/v1/stocks/{symbol}/announcements") {
+            val symbol = call.parameters["symbol"].orEmpty().trim()
+            val lookback = call.request.queryParameters["lookbackDays"]?.toIntOrNull()?.coerceIn(7, 90) ?: 30
+            val force = call.request.queryParameters["refresh"].equals("true", ignoreCase = true)
+            val svc = announcementRadarService
+            if (svc == null || !AShareTradingRules.isSupportedAShare(symbol)) {
+                call.respond(
+                    HttpStatusCode.BadRequest,
+                    ApiErrorResponse("UNSUPPORTED_SYMBOL", "公告排雷仅支持沪深 6 位 A 股代码：$symbol")
+                )
+                return@get
+            }
+            val digest = withContext(Dispatchers.IO) {
+                svc.getDigest(symbol = symbol, lookbackDays = lookback, forceRefresh = force)
+            }
+            if (digest == null) {
+                call.respond(
+                    HttpStatusCode.BadGateway,
+                    ApiErrorResponse("ANNOUNCEMENT_UNAVAILABLE", "巨潮资讯与东方财富公告接口均暂不可用")
+                )
+            } else {
+                call.respond(HttpStatusCode.OK, digest)
             }
         }
 

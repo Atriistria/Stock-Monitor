@@ -53,13 +53,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.atride.asm.core.model.AgentRunSummary
+import com.atride.asm.core.model.AnnouncementRiskLevel
 import com.atride.asm.core.model.CandleBar
 import com.atride.asm.core.model.DecisionValidationStatus
 import com.atride.asm.core.model.Stock
+import com.atride.asm.core.model.StockAnnouncementDigest
+import com.atride.asm.core.model.StockAnnouncementItem
 import com.atride.asm.core.model.StockDecision
 import com.atride.asm.core.model.TrendPoint
 import com.atride.asm.feature.detail.StockDetailViewModel
 import com.atride.asm.feature.detail.model.ChartPeriod
+import com.atride.asm.feature.detail.model.DetailBottomSection
 import com.atride.asm.feature.detail.model.StockDetailUiEffect
 import com.atride.asm.feature.detail.model.StockDetailUiIntent
 import com.atride.asm.feature.detail.model.StockDetailUiState
@@ -72,6 +76,7 @@ import com.atride.asm.ui.ThemePreviews
 import com.atride.asm.ui.chart.IntradayChart
 import com.atride.asm.ui.chart.KlineChart
 import com.atride.asm.ui.component.AgentExecutionTraceSection
+import com.atride.asm.ui.component.AnnouncementDocumentDialog
 import com.atride.asm.ui.component.DataStatusPill
 import com.atride.asm.ui.component.DecisionActionPill
 import com.atride.asm.ui.component.DecisionFullAnalysisDialog
@@ -105,6 +110,7 @@ fun StockDetailScreen(
     onBack: () -> Unit,
     onAskAi: (String) -> Unit,
     onCreateTask: (String) -> Unit,
+    onAskAiWithPrompt: (String, String) -> Unit = { sym, _ -> onAskAi(sym) },
     viewModel: StockDetailViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -119,6 +125,8 @@ fun StockDetailScreen(
             when (effect) {
                 is StockDetailUiEffect.NavigateToCreateTask -> onCreateTask(effect.symbol)
                 is StockDetailUiEffect.NavigateToAnalysis -> onAskAi(effect.symbol)
+                is StockDetailUiEffect.NavigateToAnalysisWithPrompt ->
+                    onAskAiWithPrompt(effect.symbol, effect.prompt)
                 is StockDetailUiEffect.ShowToast ->
                     Toast.makeText(context, effect.message, Toast.LENGTH_SHORT).show()
             }
@@ -153,6 +161,24 @@ fun StockDetailScreen(
         ManualRerunReasonDialog(
             onDismiss = { viewModel.sendIntent(StockDetailUiIntent.CloseRerunDialog) },
             onConfirm = { reason -> viewModel.sendIntent(StockDetailUiIntent.ConfirmManualRerun(reason)) }
+        )
+    }
+
+    state.viewingAnnouncement?.let { annItem ->
+        AnnouncementDocumentDialog(
+            item = annItem,
+            content = state.viewingAnnouncementContent,
+            isLoading = state.isViewingAnnouncementLoading,
+            error = state.viewingAnnouncementError,
+            onRetry = {
+                viewModel.sendIntent(StockDetailUiIntent.OpenAnnouncementDocument(annItem, context.cacheDir))
+            },
+            onAskAi = {
+                viewModel.sendIntent(StockDetailUiIntent.AskAiAboutAnnouncement(annItem))
+            },
+            onDismiss = {
+                viewModel.sendIntent(StockDetailUiIntent.CloseAnnouncementDocument)
+            }
         )
     }
 }
@@ -578,19 +604,42 @@ private fun StockDetailBody(
         )
         FintechHairline()
 
-        // 6. 扁平精密 AI 日线投资决策板块（零 Card 阴影，0.5.dp 极细描边分层）
-        AiDecisionTerminalSection(
-            stock = stock,
-            decision = state.latestDecision,
-            activeRun = state.activeAgentRun,
-            agentError = state.agentError,
-            historyCount = state.decisionHistory.size,
-            isGenerating = state.isGeneratingDecision,
-            onGenerate = { onIntent(StockDetailUiIntent.GenerateDailyDecision) },
-            onManualRerun = { onIntent(StockDetailUiIntent.OpenRerunDialog) },
-            onViewFull = { dec -> onIntent(StockDetailUiIntent.OpenFullAnalysis(dec)) },
-            onViewHistory = { onIntent(StockDetailUiIntent.OpenHistoryDialog) }
+        // 6. K 线下方极简双段切换条：AI 决策 / 公告排雷（含高危红点/财报黄点提醒）
+        DetailBottomSectionTabs(
+            selected = state.selectedBottomSection,
+            digest = state.announcementsDigest,
+            onSelect = { onIntent(StockDetailUiIntent.SelectBottomSection(it)) }
         )
+
+        when (state.selectedBottomSection) {
+            DetailBottomSection.AI_DECISION -> {
+                AiDecisionTerminalSection(
+                    stock = stock,
+                    decision = state.latestDecision,
+                    activeRun = state.activeAgentRun,
+                    agentError = state.agentError,
+                    historyCount = state.decisionHistory.size,
+                    isGenerating = state.isGeneratingDecision,
+                    onGenerate = { onIntent(StockDetailUiIntent.GenerateDailyDecision) },
+                    onManualRerun = { onIntent(StockDetailUiIntent.OpenRerunDialog) },
+                    onViewFull = { dec -> onIntent(StockDetailUiIntent.OpenFullAnalysis(dec)) },
+                    onViewHistory = { onIntent(StockDetailUiIntent.OpenHistoryDialog) }
+                )
+            }
+            DetailBottomSection.ANNOUNCEMENTS -> {
+                val ctx = LocalContext.current
+                AnnouncementRadarTerminalSection(
+                    digest = state.announcementsDigest,
+                    isLoading = state.isAnnouncementsLoading,
+                    error = state.announcementsError,
+                    onRefresh = { onIntent(StockDetailUiIntent.RefreshAnnouncements) },
+                    onOpenDocument = { item ->
+                        onIntent(StockDetailUiIntent.OpenAnnouncementDocument(item, ctx.cacheDir))
+                    },
+                    onAskAi = { item -> onIntent(StockDetailUiIntent.AskAiAboutAnnouncement(item)) }
+                )
+            }
+        }
 
         Spacer(modifier = Modifier.height(20.dp))
     }
@@ -1077,6 +1126,403 @@ private fun DetailStickyActionBar(
 }
 
 @Composable
+private fun DetailBottomSectionTabs(
+    selected: DetailBottomSection,
+    digest: StockAnnouncementDigest?,
+    onSelect: (DetailBottomSection) -> Unit
+) {
+    val colors = FintechTheme.colors
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .background(colors.bgCanvas),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DetailBottomSection.entries.forEach { section ->
+                val isSelected = section == selected
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable { onSelect(section) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = section.label,
+                            style = StockNameStyle.copy(
+                                fontSize = 13.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                            ),
+                            color = if (isSelected) colors.textPrimary else colors.textSecondary
+                        )
+                        if (section == DetailBottomSection.ANNOUNCEMENTS && digest != null && digest.isSupportedMarket) {
+                            when {
+                                digest.highestRisk14d == AnnouncementRiskLevel.FATAL -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.stockUp)
+                                    )
+                                }
+                                digest.highestRisk14d == AnnouncementRiskLevel.WARNING ||
+                                    digest.earningsWindow?.hasRecentOrUpcoming == true -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(WarningAmber)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (isSelected) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .width(28.dp)
+                                .height(2.dp)
+                                .clip(RoundedCornerShape(1.dp))
+                                .background(if (section == DetailBottomSection.AI_DECISION) AiAccent else BrandPrimary)
+                        )
+                    }
+                }
+            }
+        }
+        FintechHairline()
+    }
+}
+
+@Composable
+private fun AnnouncementRadarTerminalSection(
+    digest: StockAnnouncementDigest?,
+    isLoading: Boolean,
+    error: String?,
+    onRefresh: () -> Unit,
+    onOpenDocument: (StockAnnouncementItem) -> Unit,
+    onAskAi: (StockAnnouncementItem) -> Unit
+) {
+    val colors = FintechTheme.colors
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 顶部状态栏：14日风险总览 + 数据源 + 刷新
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "近30日公告与财报排雷",
+                    style = StockNameStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary
+                )
+                if (digest != null && digest.isSupportedMarket) {
+                    val (riskFg, riskBg, riskLabel) = announcementLevelVisual(digest.highestRisk14d, digest.highestRiskTag14d)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(riskBg)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = riskLabel,
+                            style = BadgeTextStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                            color = riskFg
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(colors.bgSurface)
+                    .border(0.5.dp, colors.hairline, RoundedCornerShape(5.dp))
+                    .clickable(enabled = !isLoading, onClick = onRefresh)
+                    .padding(horizontal = 9.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = if (isLoading) "拉取中..." else "刷新",
+                    style = BadgeTextStyle.copy(fontSize = 10.sp),
+                    color = if (isLoading) colors.textMuted else colors.textPrimary
+                )
+            }
+        }
+
+        when {
+            isLoading && digest == null -> {
+                FintechShimmerRowSkeleton(rowCount = 3)
+            }
+            error != null && digest == null -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.bgSurface)
+                        .border(0.5.dp, colors.hairline, RoundedCornerShape(8.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "公告拉取失败：$error",
+                        style = CodeTextStyle.copy(fontSize = 12.sp),
+                        color = colors.textSecondary
+                    )
+                    Text(
+                        text = "可点击右上角「刷新」重试（支持巨潮资讯与东方财富双源自动回退）。",
+                        style = CodeTextStyle.copy(fontSize = 11.sp),
+                        color = colors.textMuted
+                    )
+                }
+            }
+            digest == null || !digest.isSupportedMarket -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.bgSurface)
+                        .border(0.5.dp, colors.hairline, RoundedCornerShape(8.dp))
+                        .padding(14.dp)
+                ) {
+                    Text(
+                        text = "公告排雷与财报窗口当前仅支持沪深 A 股（0/3/6 开头 6 位代码）。",
+                        style = CodeTextStyle.copy(fontSize = 12.sp),
+                        color = colors.textSecondary
+                    )
+                }
+            }
+            else -> {
+                // 致命硬雷置顶警示带
+                if (digest.highestRisk14d == AnnouncementRiskLevel.FATAL) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.stockUpPillBg)
+                            .border(0.5.dp, colors.stockUp.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "触发近14日致命硬雷（模拟买入已自动硬拦截）",
+                            style = BadgeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                            color = colors.stockUp
+                        )
+                        digest.fatalAlerts14d.take(2).forEach { alert ->
+                            Text(
+                                text = "• $alert",
+                                style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
+                                color = colors.textPrimary
+                            )
+                        }
+                    }
+                }
+
+                // 财报 / 业绩预告窗口提醒
+                digest.earningsWindow?.takeIf { it.hasRecentOrUpcoming }?.let { win ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0x18F5A623))
+                            .border(0.5.dp, WarningAmber.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(WarningAmber.copy(alpha = 0.22f))
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = win.label.ifBlank { "财报窗口" },
+                                style = BadgeTextStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                                color = WarningAmber
+                            )
+                        }
+                        Text(
+                            text = win.summary,
+                            style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // 公告列表（最多 15 条，点击标题直达官方 PDF/公告页，右侧「问 AI」按需解读 0 自动 Token）
+                if (digest.items.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.bgSurface)
+                            .border(0.5.dp, colors.hairline, RoundedCornerShape(8.dp))
+                            .padding(14.dp)
+                    ) {
+                        Text(
+                            text = "近 30 日暂无公开公司公告（数据源：${digest.sourceUsed.ifBlank { "巨潮资讯" }}）",
+                            style = CodeTextStyle.copy(fontSize = 12.sp),
+                            color = colors.textSecondary
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.bgSurface)
+                            .border(0.5.dp, colors.hairline, RoundedCornerShape(8.dp))
+                    ) {
+                        val visibleItems = digest.items.take(15)
+                        visibleItems.forEachIndexed { idx, item ->
+                            AnnouncementFlatRow(
+                                item = item,
+                                onOpenDocument = { onOpenDocument(item) },
+                                onAskAi = { onAskAi(item) }
+                            )
+                            if (idx < visibleItems.lastIndex) {
+                                FintechHairline(modifier = Modifier.padding(horizontal = 12.dp))
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "数据源：${digest.sourceUsed.ifBlank { "巨潮资讯" }} · 点击标题直接应用内阅读 PDF 原文，点击「问 AI」按需解读",
+                        style = CodeTextStyle.copy(fontSize = 10.sp, lineHeight = 15.sp),
+                        color = colors.textMuted
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnnouncementFlatRow(
+    item: StockAnnouncementItem,
+    onOpenDocument: () -> Unit,
+    onAskAi: () -> Unit
+) {
+    val colors = FintechTheme.colors
+    val (tagFg, tagBg, tagText) = announcementItemVisual(item)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenDocument)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(tagBg)
+                        .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                ) {
+                    Text(
+                        text = tagText,
+                        style = BadgeTextStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                        color = tagFg,
+                        maxLines = 1
+                    )
+                }
+                Text(
+                    text = item.publishDate,
+                    style = CodeTextStyle.copy(fontSize = 10.sp),
+                    color = colors.textMuted
+                )
+                if (item.sourceName.isNotBlank()) {
+                    val suffix = if (item.detailUrl.endsWith(".PDF", ignoreCase = true)) "${item.sourceName} PDF" else item.sourceName
+                    Text(
+                        text = suffix,
+                        style = CodeTextStyle.copy(fontSize = 10.sp),
+                        color = colors.textMuted,
+                        maxLines = 1
+                    )
+                }
+            }
+            Text(
+                text = item.title,
+                style = NumericStyle.copy(fontSize = 12.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium),
+                color = colors.textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(AiAccentContainer)
+                .border(0.5.dp, AiAccent.copy(alpha = 0.4f), RoundedCornerShape(5.dp))
+                .clickable(onClick = onAskAi)
+                .padding(horizontal = 8.dp, vertical = 5.dp)
+        ) {
+            Text(
+                text = "问 AI",
+                style = BadgeTextStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                color = AiAccent
+            )
+        }
+    }
+}
+
+@Composable
+private fun announcementLevelVisual(
+    level: AnnouncementRiskLevel,
+    tag: String?
+): Triple<Color, Color, String> {
+    val colors = FintechTheme.colors
+    return when (level) {
+        AnnouncementRiskLevel.FATAL -> Triple(colors.stockUp, colors.stockUpPillBg, "硬雷·${tag ?: "高危"}")
+        AnnouncementRiskLevel.WARNING -> Triple(WarningAmber, Color(0x24F5A623), "关注·${tag ?: "负面"}")
+        AnnouncementRiskLevel.POSITIVE -> Triple(colors.stockDown, colors.stockDownPillBg, "利好·${tag ?: "催化"}")
+        AnnouncementRiskLevel.NEUTRAL -> Triple(colors.textSecondary, colors.bgSurface, "近14日平稳")
+    }
+}
+
+@Composable
+private fun announcementItemVisual(item: StockAnnouncementItem): Triple<Color, Color, String> {
+    val colors = FintechTheme.colors
+    val label = item.riskTag.takeIf { it.isNotBlank() } ?: item.riskLevel.uiLabel
+    return when (item.riskLevel) {
+        AnnouncementRiskLevel.FATAL -> Triple(colors.stockUp, colors.stockUpPillBg, label)
+        AnnouncementRiskLevel.WARNING -> Triple(WarningAmber, Color(0x24F5A623), label)
+        AnnouncementRiskLevel.POSITIVE -> Triple(colors.stockDown, colors.stockDownPillBg, label)
+        AnnouncementRiskLevel.NEUTRAL -> Triple(colors.textSecondary, colors.bgCanvas, label)
+    }
+}
+
+@Composable
 private fun ManualRerunReasonDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
@@ -1178,6 +1624,20 @@ private fun StockDetailIntradayPreview() {
     StockMonitorAdaptiveThemePreview {
         StockDetailContent(
             state = PreviewFixtures.stockDetailState.copy(selectedPeriod = ChartPeriod.TIMELINE),
+            onBack = {},
+            onIntent = {}
+        )
+    }
+}
+
+@ThemePreviews
+@Composable
+private fun StockDetailAnnouncementsPreview() {
+    StockMonitorAdaptiveThemePreview {
+        StockDetailContent(
+            state = PreviewFixtures.stockDetailState.copy(
+                selectedBottomSection = DetailBottomSection.ANNOUNCEMENTS
+            ),
             onBack = {},
             onIntent = {}
         )

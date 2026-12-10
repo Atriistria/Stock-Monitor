@@ -1141,7 +1141,7 @@ private fun SchedulerAndRuleSection(
             color = if (scheduler.enabled && scheduler.unattendedLlmAutoRunReady) colors.stockDown else WarningAmber
         )
         Text(
-            text = "自动排班：09:35 开盘撮合 · 10:00 早盘巡检 · 14:30 尾盘巡检 · 15:10 盘后复盘与研究",
+            text = "自动排班：09:35 开盘撮合 · 10:00 早盘持仓风控 · 14:30 尾盘主力选股 · 15:10 盘后估值与复盘",
             style = CodeTextStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
             color = BrandPrimary
         )
@@ -1251,6 +1251,26 @@ private fun PositionFlatRow(
                     color = colors.textMuted
                 )
                 DataStatusPill(status = pos.priceDataStatus)
+                if (health?.announcementRiskLevel == com.atride.asm.core.model.AnnouncementRiskLevel.FATAL ||
+                    health?.announcementRiskLevel == com.atride.asm.core.model.AnnouncementRiskLevel.WARNING
+                ) {
+                    val isFatal = health.announcementRiskLevel == com.atride.asm.core.model.AnnouncementRiskLevel.FATAL
+                    val annFg = if (isFatal) colors.stockUp else WarningAmber
+                    val annBg = if (isFatal) colors.stockUpPillBg else Color(0x24F5A623)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(annBg)
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                    ) {
+                        Text(
+                            text = health.announcementRiskTag?.takeIf { it.isNotBlank() } ?: if (isFatal) "硬雷" else "公告",
+                            style = BadgeTextStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                            color = annFg,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(

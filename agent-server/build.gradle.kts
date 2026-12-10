@@ -10,9 +10,13 @@ group = "com.atride.asm"
 version = "1.1.0"
 
 repositories {
-    maven("https://maven.aliyun.com/repository/central")
-    maven("https://maven.aliyun.com/repository/public")
-    mavenCentral()
+    if (System.getenv("CI").equals("true", ignoreCase = true)) {
+        mavenCentral()
+    } else {
+        maven("https://maven.aliyun.com/repository/central")
+        maven("https://maven.aliyun.com/repository/public")
+        mavenCentral()
+    }
 }
 
 val koogVersion = "1.4.0"

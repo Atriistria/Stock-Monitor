@@ -2,6 +2,7 @@ package com.atride.asm.feature.watchlist
 
 import androidx.lifecycle.viewModelScope
 import com.atride.asm.core.model.AnalysisTriggerType
+import com.atride.asm.core.model.AnnouncementRiskLevel
 import com.atride.asm.core.model.DecisionAction
 import com.atride.asm.core.model.MarketType
 import com.atride.asm.core.model.Stock
@@ -9,28 +10,39 @@ import com.atride.asm.core.model.StockDecision
 import com.atride.asm.core.mvi.BaseViewModel
 import com.atride.asm.core.network.ApiResult
 import com.atride.asm.core.network.SecIdResolver
+import com.atride.asm.core.rule.AnnouncementRiskClassifier
 import com.atride.asm.data.repository.DecisionRepository
+import com.atride.asm.data.repository.MarketRepository
 import com.atride.asm.data.repository.WatchlistRepository
+import com.atride.asm.feature.watchlist.model.AnnouncementRiskBadge
 import com.atride.asm.feature.watchlist.model.RadarSignalFilter
 import com.atride.asm.feature.watchlist.model.RadarSignalStats
 import com.atride.asm.feature.watchlist.model.WatchlistUiEffect
 import com.atride.asm.feature.watchlist.model.WatchlistUiIntent
 import com.atride.asm.feature.watchlist.model.WatchlistUiState
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 class WatchlistViewModel(
     private val watchlistRepository: WatchlistRepository,
-    private val decisionRepository: DecisionRepository
+    private val decisionRepository: DecisionRepository,
+    private val marketRepository: MarketRepository
 ) : BaseViewModel<WatchlistUiState, WatchlistUiIntent, WatchlistUiEffect>(WatchlistUiState()) {
 
     private var allStocks: List<Stock> = emptyList()
     private var latestDecisionMap: Map<String, StockDecision> = emptyMap()
     private var searchJob: Job? = null
+    private var announcementScanJob: Job? = null
+    private val announcementScanSemaphore = Semaphore(3)
 
     init {
         observeWatchlistAndDecisions()
@@ -76,6 +88,7 @@ class WatchlistViewModel(
                 }
                 decisionRepository.syncWatchlistToServer(allStocks)
                 decisionRepository.syncLatestFromServer()
+                scanWatchlistAnnouncementRisks(allStocks, forceRefresh = true)
                 setState { copy(isLoading = false) }
             }
             WatchlistUiIntent.RunDailyRadarAnalysis -> runRadarAnalysis()
@@ -206,6 +219,7 @@ class WatchlistViewModel(
             latestDecisionMap = decisionMap
             if (watchlistChanged && stocks.isNotEmpty()) {
                 viewModelScope.launch { decisionRepository.syncWatchlistToServer(stocks) }
+                scanWatchlistAnnouncementRisks(stocks, forceRefresh = false)
             }
             val stats = computeStats(stocks, decisionMap)
             setState {
@@ -219,6 +233,49 @@ class WatchlistViewModel(
                 )
             }
         }.launchIn(viewModelScope)
+    }
+
+    /**
+     * 后台静默扫描自选 A 股近 14 日公告风险（复用 30 分钟本地缓存，仅在命中 FATAL / WARNING 时挂轻量角标）。
+     */
+    private fun scanWatchlistAnnouncementRisks(stocks: List<Stock>, forceRefresh: Boolean) {
+        val aShares = stocks
+            .filter { it.market == MarketType.A_SHARE && AnnouncementRiskClassifier.isSupportedAShare(it.symbol) }
+            .map { it.symbol }
+            .distinct()
+        if (aShares.isEmpty()) return
+
+        announcementScanJob?.cancel()
+        announcementScanJob = viewModelScope.launch {
+            val found = coroutineScope {
+                aShares.map { sym ->
+                    async {
+                        announcementScanSemaphore.withPermit {
+                            val res = marketRepository.getStockAnnouncements(
+                                symbol = sym,
+                                lookbackDays = 30,
+                                forceRefresh = forceRefresh
+                            )
+                            if (res is ApiResult.Success) {
+                                val d = res.data
+                                if (d.highestRisk14d == AnnouncementRiskLevel.FATAL ||
+                                    d.highestRisk14d == AnnouncementRiskLevel.WARNING
+                                ) {
+                                    val tag = d.highestRiskTag14d?.takeIf { it.isNotBlank() }
+                                        ?: d.highestRisk14d.uiLabel
+                                    sym to AnnouncementRiskBadge(level = d.highestRisk14d, tag = tag)
+                                } else {
+                                    null
+                                }
+                            } else {
+                                null
+                            }
+                        }
+                    }
+                }.awaitAll().filterNotNull().toMap()
+            }
+            setState { copy(announcementRisks = found) }
+        }
     }
 
     /**

@@ -118,6 +118,7 @@ fun AppNavHost(
             val route = backStackEntry.toRoute<AppRoute.Analysis>()
             AnalysisScreen(
                 initialSymbol = route.symbol.orEmpty(),
+                initialPrompt = route.prompt.orEmpty(),
                 onNavigateToCreateTask = { symbol, prompt ->
                     navController.navigateToTopLevelWithArgs(
                         AppRoute.Tasks(prompt = prompt, symbol = symbol)
@@ -139,7 +140,12 @@ fun AppNavHost(
                     navController.popBackStack<AppRoute.StockDetail>(inclusive = true)
                 },
                 onAskAi = { symbol ->
-                    navController.navigateToTopLevelWithArgs(AppRoute.Analysis(symbol))
+                    navController.navigateToTopLevelWithArgs(AppRoute.Analysis(symbol = symbol))
+                },
+                onAskAiWithPrompt = { symbol, prompt ->
+                    navController.navigateToTopLevelWithArgs(
+                        AppRoute.Analysis(symbol = symbol, prompt = prompt)
+                    )
                 },
                 onCreateTask = { symbol ->
                     navController.navigateToTopLevelWithArgs(AppRoute.Tasks(symbol = symbol))

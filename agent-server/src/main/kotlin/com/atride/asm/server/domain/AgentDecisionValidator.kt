@@ -107,7 +107,8 @@ object AgentDecisionValidator {
         strategyVersion: String,
         triggerType: AnalysisTriggerType,
         rerunReason: String?,
-        now: ZonedDateTime = AShareTradingCalendar.nowShanghai()
+        now: ZonedDateTime = AShareTradingCalendar.nowShanghai(),
+        observedAnnouncements: StockAnnouncementDigest? = null
     ): StockDecisionRecord {
         val decisionId = "dec_${symbol}_${tradeDate}_${UUID.randomUUID().toString().take(8)}"
         val generatedAt = now.withZoneSameInstant(AShareTradingCalendar.ZONE_SHANGHAI).format(ISO_OFFSET_FMT)
@@ -115,8 +116,16 @@ object AgentDecisionValidator {
         val expectedClose = observedMarket?.close ?: 0.0
         val dataAsOf = observedMarket?.dataAsOf ?: "$tradeDate 15:00:00+08:00"
         val indicatorVersion = observedIndicators?.indicatorVersion ?: TechnicalIndicatorCalculator.INDICATOR_VERSION
+        val hasAnnouncements = observedAnnouncements != null
+        val effectiveScope = if (hasAnnouncements) {
+            AgentVersions.PHASE2_ANALYSIS_SCOPE_WITH_ANNOUNCEMENTS
+        } else {
+            AgentVersions.PHASE1_ANALYSIS_SCOPE
+        }
         val unavailableSources = buildList {
-            addAll(AgentVersions.PHASE1_UNAVAILABLE_SOURCES)
+            add("fundamentals")
+            if (!hasAnnouncements) add("announcements")
+            add("news")
             if (observedBenchmark == null) add("benchmark")
         }.distinct()
 
@@ -160,7 +169,7 @@ object AgentDecisionValidator {
             toolTraceIds = toolTraceIds,
             dataSourcesUsed = dataSourcesUsed,
             unavailableSources = unavailableSources,
-            analysisScope = AgentVersions.PHASE1_ANALYSIS_SCOPE,
+            analysisScope = effectiveScope,
             completionStatus = "VALIDATION_REJECTED"
         )
 
@@ -266,17 +275,24 @@ object AgentDecisionValidator {
         // Phase 1 为 TECHNICAL_ONLY，无基本面/公告数据，充分度最高封顶 MEDIUM
         val cappedSufficiency = if (rawSufficiency == DataSufficiency.HIGH) DataSufficiency.MEDIUM else rawSufficiency
 
-        val mandatoryMissing = listOf(
-            "财务基本面数据（fundamentals，Phase 1 未接入）",
-            "公司公告数据（announcements，Phase 1 未接入）",
-            "新闻资讯数据（news，Phase 1 未接入）"
-        )
+        val mandatoryMissing = buildList {
+            add("财务基本面数据（fundamentals，未接入）")
+            if (!hasAnnouncements) {
+                add("公司公告数据（announcements，本次未拉取或暂不可用）")
+            }
+            add("新闻资讯数据（news，未接入）")
+        }
         val missingData = (parsed.dataAssessment?.missingData.orEmpty().map { it.trim() } + mandatoryMissing)
             .filter { it.isNotBlank() }
+            .filterNot { hasAnnouncements && (it.contains("公告") && it.contains("未接入")) }
             .distinct()
 
-        val limitations = (parsed.dataAssessment?.limitations.orEmpty().map { sanitize(it.trim()) } +
-            "分析范围标记为 TECHNICAL_ONLY：仅基于行情与技术指标，不得视为综合投资结论或收益承诺。")
+        val scopeLimitation = if (hasAnnouncements) {
+            "分析范围标记为 TECH_AND_ANNOUNCEMENTS：已结合行情技术面与近30日公司公告，仍未覆盖完整财报财务细节与实时新闻，不构成收益承诺。"
+        } else {
+            "分析范围标记为 TECHNICAL_ONLY：仅基于行情与技术指标，不得视为综合投资结论或收益承诺。"
+        }
+        val limitations = (parsed.dataAssessment?.limitations.orEmpty().map { sanitize(it.trim()) } + scopeLimitation)
             .filter { it.isNotBlank() }
             .distinct()
             .take(5)
@@ -336,7 +352,7 @@ object AgentDecisionValidator {
             toolTraceIds = toolTraceIds,
             dataSourcesUsed = dataSourcesUsed.distinct(),
             unavailableSources = unavailableSources,
-            analysisScope = AgentVersions.PHASE1_ANALYSIS_SCOPE,
+            analysisScope = effectiveScope,
             completionStatus = "COMPLETED"
         )
     }

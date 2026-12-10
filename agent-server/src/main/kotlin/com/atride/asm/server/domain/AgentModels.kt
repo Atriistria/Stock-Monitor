@@ -272,10 +272,11 @@ data class StockDecisionRecord(
 object AgentVersions {
     const val AGENT_ID = "stock-research-agent-koog-v1"
     const val PROMPT_VERSION = "PROMPT_AUTONOMOUS_FREE_V2_2026_12"
-    const val TOOL_SCHEMA_VERSION = "TOOLS_V2_READONLY_9"
+    const val TOOL_SCHEMA_VERSION = "TOOLS_V3_READONLY_10"
     const val STRATEGY_VERSION = "STRATEGY_AUTONOMOUS_FREE_V2"
     const val TRADING_RULE_VERSION = "CN_A_2026_07"
     const val PHASE1_ANALYSIS_SCOPE = "TECHNICAL_ONLY"
+    const val PHASE2_ANALYSIS_SCOPE_WITH_ANNOUNCEMENTS = "TECH_AND_ANNOUNCEMENTS"
     val PHASE1_UNAVAILABLE_SOURCES = listOf("fundamentals", "announcements", "news")
 }
 

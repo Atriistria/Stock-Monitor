@@ -29,6 +29,8 @@ class StockDetailViewModel(
     private var watchJob: Job? = null
     private var chartJob: Job? = null
     private var decisionJob: Job? = null
+    private var announcementJob: Job? = null
+    private var announcementDocJob: Job? = null
     private var boundSymbol: String? = null
 
     override suspend fun handleIntent(intent: StockDetailUiIntent) {
@@ -40,6 +42,50 @@ class StockDetailViewModel(
                 if (currentState.symbol.isNotBlank()) {
                     loadChart(currentState.symbol, intent.period)
                 }
+            }
+            is StockDetailUiIntent.SelectBottomSection -> {
+                setState { copy(selectedBottomSection = intent.section) }
+                if (intent.section == com.atride.asm.feature.detail.model.DetailBottomSection.ANNOUNCEMENTS &&
+                    currentState.announcementsDigest == null &&
+                    !currentState.isAnnouncementsLoading &&
+                    currentState.symbol.isNotBlank()
+                ) {
+                    loadAnnouncements(currentState.symbol, forceRefresh = false)
+                }
+            }
+            StockDetailUiIntent.RefreshAnnouncements -> {
+                if (currentState.symbol.isNotBlank()) {
+                    loadAnnouncements(currentState.symbol, forceRefresh = true)
+                }
+            }
+            is StockDetailUiIntent.OpenAnnouncementDocument -> {
+                openAnnouncementDocument(intent.item, intent.cacheDir)
+            }
+            StockDetailUiIntent.CloseAnnouncementDocument -> {
+                announcementDocJob?.cancel()
+                setState {
+                    copy(
+                        viewingAnnouncement = null,
+                        viewingAnnouncementContent = null,
+                        isViewingAnnouncementLoading = false,
+                        viewingAnnouncementError = null
+                    )
+                }
+            }
+            is StockDetailUiIntent.AskAiAboutAnnouncement -> {
+                announcementDocJob?.cancel()
+                setState {
+                    copy(
+                        viewingAnnouncement = null,
+                        viewingAnnouncementContent = null,
+                        isViewingAnnouncementLoading = false,
+                        viewingAnnouncementError = null
+                    )
+                }
+                val sym = currentState.symbol.ifBlank { intent.item.symbol }
+                val name = currentState.stock?.name?.takeIf { it.isNotBlank() } ?: sym
+                val prompt = "请帮我解读 $name($sym) ${intent.item.publishDate} 发布的公告《${intent.item.title}》，分析是利好还是利空、对短期走势与持仓风险有何影响？"
+                sendEffect(StockDetailUiEffect.NavigateToAnalysisWithPrompt(sym, prompt))
             }
             StockDetailUiIntent.ToggleWatch -> toggleWatch()
             StockDetailUiIntent.CreateTask ->
@@ -154,13 +200,18 @@ class StockDetailViewModel(
         stockJob?.cancel()
         watchJob?.cancel()
         decisionJob?.cancel()
+        announcementJob?.cancel()
         setState {
             copy(
                 symbol = symbol,
                 isLoading = true,
                 error = null,
+                selectedBottomSection = com.atride.asm.feature.detail.model.DetailBottomSection.AI_DECISION,
                 trendSeries = null,
                 candles = emptyList(),
+                announcementsDigest = null,
+                isAnnouncementsLoading = false,
+                announcementsError = null,
                 latestDecision = null,
                 decisionHistory = emptyList(),
                 activeAgentRun = null,
@@ -205,6 +256,64 @@ class StockDetailViewModel(
         }
 
         loadChart(symbol, currentState.selectedPeriod)
+        loadAnnouncements(symbol, forceRefresh = false)
+    }
+
+    private fun loadAnnouncements(symbol: String, forceRefresh: Boolean) {
+        announcementJob?.cancel()
+        announcementJob = viewModelScope.launch {
+            setState { copy(isAnnouncementsLoading = true, announcementsError = null) }
+            when (val result = marketRepository.getStockAnnouncements(symbol, lookbackDays = 30, forceRefresh = forceRefresh)) {
+                is ApiResult.Success -> setState {
+                    copy(
+                        isAnnouncementsLoading = false,
+                        announcementsDigest = result.data,
+                        announcementsError = null
+                    )
+                }
+                is ApiResult.Error -> setState {
+                    copy(
+                        isAnnouncementsLoading = false,
+                        announcementsError = result.message
+                    )
+                }
+                ApiResult.Loading -> Unit
+            }
+        }
+    }
+
+    private fun openAnnouncementDocument(
+        item: com.atride.asm.core.model.StockAnnouncementItem,
+        cacheDir: java.io.File
+    ) {
+        announcementDocJob?.cancel()
+        setState {
+            copy(
+                viewingAnnouncement = item,
+                viewingAnnouncementContent = null,
+                isViewingAnnouncementLoading = true,
+                viewingAnnouncementError = null
+            )
+        }
+        announcementDocJob = viewModelScope.launch {
+            when (val res = marketRepository.loadAnnouncementDocument(item, cacheDir)) {
+                is ApiResult.Success -> setState {
+                    copy(
+                        viewingAnnouncementContent = res.data,
+                        isViewingAnnouncementLoading = false,
+                        viewingAnnouncementError = null
+                    )
+                }
+                is ApiResult.Error -> setState {
+                    copy(
+                        viewingAnnouncementContent = null,
+                        isViewingAnnouncementLoading = false,
+                        viewingAnnouncementError = res.message
+                    )
+                }
+                ApiResult.Loading -> Unit
+            }
+        }
     }
 
     private fun loadChart(symbol: String, period: ChartPeriod) {

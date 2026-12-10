@@ -57,7 +57,8 @@ object PaperRiskManager {
         pendingOrders: List<PaperOrderRecord>,
         nowIso: String,
         now: ZonedDateTime = parseIsoOrNow(nowIso),
-        livePriceOverride: Double? = null
+        livePriceOverride: Double? = null,
+        fatalAnnouncementReason: String? = null
     ): RiskEvaluationResult {
         if (portfolio.status != PortfolioStatus.ACTIVE) {
             return RiskEvaluationResult.Skipped("模拟账户状态为 ${portfolio.status}，跳过订单创建")
@@ -161,7 +162,8 @@ object PaperRiskManager {
                 pendingOrders = pendingOrders,
                 effectiveTradeDate = effectiveTradeDate,
                 expireDate = expireDate,
-                nowIso = nowIso
+                nowIso = nowIso,
+                fatalAnnouncementReason = fatalAnnouncementReason
             )
             DecisionAction.SELL, DecisionAction.REDUCE -> evaluateSell(
                 portfolio = portfolio,
@@ -194,7 +196,8 @@ object PaperRiskManager {
         pendingOrders: List<PaperOrderRecord>,
         effectiveTradeDate: String,
         expireDate: String,
-        nowIso: String
+        nowIso: String,
+        fatalAnnouncementReason: String? = null
     ): RiskEvaluationResult {
         val risk = portfolio.riskConfig
         val feeCfg = portfolio.feeConfig
@@ -226,6 +229,10 @@ object PaperRiskManager {
                 nowIso = nowIso
             )
         )
+
+        if (!fatalAnnouncementReason.isNullOrBlank()) {
+            return reject(fatalAnnouncementReason)
+        }
 
         val pendingBuySymbols = pendingOrders
             .filter { it.side == OrderSide.BUY && isActiveOpenOrder(it) }

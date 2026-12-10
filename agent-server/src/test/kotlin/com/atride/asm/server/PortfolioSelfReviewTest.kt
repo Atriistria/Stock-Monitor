@@ -204,4 +204,42 @@ class PortfolioSelfReviewTest {
         val stored = paperRepo.listSelfReviews(pf.id, limit = 10)
         assertTrue(stored.size >= 2)
     }
+
+    @Test
+    fun parseSelfReviewJson_clampsNextSessionRulesToAtMost3StableRules() {
+        val dbDir = Files.createTempDirectory("self_review_rules_test").toFile()
+        val baseRepo = SqliteAgentRepository(dbDir.resolve("test_db").absolutePath)
+        val paperRepo = PaperTradingRepository(baseRepo)
+        val gateway = EmptyMarketGateway()
+        val analytics = PortfolioAnalyticsService(baseRepo, paperRepo, gateway)
+        val agent = PortfolioSelfReviewAgent(
+            config = ServerConfig(deepSeekApiKey = "sk-test", dbPath = dbDir.resolve("test_db").absolutePath),
+            agentRepo = baseRepo,
+            paperRepo = paperRepo,
+            analyticsService = analytics
+        )
+
+        val raw = """
+            {
+              "selfScore": 78,
+              "headline": "按计划执行，正常震荡持有",
+              "pnlAttribution": "首日小幅回撤属于正常震荡。",
+              "nextSessionRules": ["纪律1", "纪律2", "纪律3", "纪律4", "纪律5"]
+            }
+        """.trimIndent()
+        val parsed = agent.parseSelfReviewJson(
+            rawOutput = raw,
+            portfolioId = "pf_1",
+            tradeDate = "2026-12-09",
+            triggerSource = "POST_CLOSE_AUTO",
+            cumulativeReturnPct = 0.0,
+            excessReturnPct = null,
+            openPositionCount = 1,
+            completedTradeCount = 0,
+            modelId = "deepseek-flash",
+            promptVersion = "v1",
+            createdAt = "2026-12-09 15:15:00+08:00"
+        )
+        assertEquals(listOf("纪律1", "纪律2", "纪律3"), parsed.nextSessionRules)
+    }
 }

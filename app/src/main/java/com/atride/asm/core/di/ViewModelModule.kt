@@ -11,7 +11,7 @@ import org.koin.dsl.module
 
 val viewModelModule = module {
     viewModel { MonitorViewModel(get(), get()) }
-    viewModel { WatchlistViewModel(get(), get()) }
+    viewModel { WatchlistViewModel(get(), get(), get()) }
     viewModel { SimulationViewModel(get(), get(), get()) }
     viewModel { TasksViewModel(get(), get(), get()) }
     viewModel { AnalysisViewModel(get(), get(), get()) }

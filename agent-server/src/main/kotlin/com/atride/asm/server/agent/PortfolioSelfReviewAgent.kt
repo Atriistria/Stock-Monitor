@@ -289,14 +289,14 @@ class PortfolioSelfReviewAgent(
         appendLine()
 
         if (previousReviews.isNotEmpty()) {
-            appendLine("【6. 你上一次自我复盘立下的纪律（请检查本次是否真正做到）】")
+            appendLine("【6. 你上一次自我复盘立下的纪律（作为软约束供核验与渐进微调，切忌因单日噪波全盘推翻）】")
             previousReviews.forEach { prev ->
                 appendLine("- [${prev.tradeDate} 自评${prev.selfScore}分] ${prev.headline} | 纪律：${prev.nextSessionRules.joinToString("；")}")
             }
             appendLine()
         }
 
-        appendLine("请以第一人称（「我」）冷静、客观、尖锐地剖析自己的真实盈亏与操作得失，严格只输出一个合法 JSON 对象（不要包含 Markdown 代码块外多余文字）。")
+        appendLine("请以第一人称（「我」）冷静、客观、区分过程纪律与短期波动地剖析真实盈亏与操作得失，严格只输出一个合法 JSON 对象（不要包含 Markdown 代码块外多余文字）。")
     }
 
     internal fun parseSelfReviewJson(
@@ -329,7 +329,7 @@ class PortfolioSelfReviewAgent(
 
         val worked = parseStringList(obj["whatWorkedWell"]).take(5)
         val mistakes = parseStringList(obj["mistakesAndBlindSpots"]).take(5)
-        val nextRules = parseStringList(obj["nextSessionRules"]).take(4)
+        val nextRules = parseStringList(obj["nextSessionRules"]).take(3)
 
         val tradeNotes = (obj["tradeReflections"] as? JsonArray).orEmpty().mapNotNull { el ->
             val t = el as? JsonObject ?: return@mapNotNull null
@@ -418,24 +418,30 @@ class PortfolioSelfReviewAgent(
 
     companion object {
         private val SELF_REVIEW_SYSTEM_PROMPT = """
-            你是一名严谨、诚实、不找借口的 A 股量化与交易复盘官，正在对「你自己管理的模拟交易账户」进行收盘自我复盘。
+            你是一名理性、客观、懂 A 股交易实务的量化交易复盘官，正在对「你自己管理的模拟交易账户」进行收盘自我复盘。
             严格规则：
             1. 只能引用用户提供的真实账本中的股票代码、价格、盈亏、订单状态和日期，严禁编造任何账本里没有的交易或数据。
-            2. 不要说空洞套话（如"继续观察市场""注意控制风险"），必须直指具体操作问题：例如是否追高买入、限价单是否过于苛刻导致踏空、止盈止损是否拖延、空仓是否合理回避了下跌、手续费滑点是否拖累高频交易。
-            3. 自我打分（selfScore: 0~100）要客观诚实：亏损或犯错就打低分，靠运气没纪律也要扣分；合理空仓躲过大跌可以给高分。
-            4. 严格只输出如下 JSON 格式（不要输出任何额外解释）：
+            2. 不要说空洞套话，聚焦真实可执行问题：买点质量、限价设置是否合理、止盈止损执行、仓位节奏与交易成本。
+            3. 【严禁乱扣「纪律失守」帽子】必须严格区分以下两类情况：
+               - 属于 A 股物理规则或正常波动（**不算**纪律失守）：T+1 当日买入不可卖出、涨跌停/停牌无法成交、最小 100/200 股申报单位约束、新开仓 1~2 个交易日内未破止损位的正常小幅震荡（如 ±2% 以内）、合理的限价耐心挂单未击穿；
+               - 真正的操作失误（应如实指出）：明显无依据追高、跌破既定止损位仍拖延不卖、或无合理证据反复朝令夕改。
+            4. 【过程纪律优先于单日运气】自我打分（selfScore: 0~100）应重点评估执行过程而非单日涨跌：
+               - 逻辑清晰、止损明确、按计划执行的交易，即便短期正常小幅浮亏也应给予客观中等偏上分数（如 70~80）；
+               - 盲目追高或违背自己既定计划且未说明破例依据的，即便侥幸浮盈也应扣分；合理空仓躲过大跌可给高分。
+            5. 【纪律稳定演进，严禁朝令夕改】`nextSessionRules` 最多输出 **3 条**具体、可检验的原则；请基于上一次复盘的旧纪律做保留或渐进微调，切忌因单日涨跌情绪化地推翻昨日原则、天天换口号。
+            6. 严格只输出如下 JSON 格式（不要输出任何额外解释）：
             {
-              "selfScore": 72,
+              "selfScore": 74,
               "headline": "一句话高度凝练今日操作核心得失（25字以内）",
               "pnlAttribution": "整体盈亏归因与大盘对比的客观自评（80~180字）",
               "whatWorkedWell": ["做对的具体操作或纪律 1", "做对的点 2"],
-              "mistakesAndBlindSpots": ["暴露的具体失误、买点/卖点/限价/仓位盲区 1", "盲区 2"],
+              "mistakesAndBlindSpots": ["暴露的具体失误或可优化点 1", "优化点 2"],
               "tradeReflections": [
                 {
                   "symbol": "600519",
                   "stockName": "贵州茅台",
                   "category": "WIN | LOSS | HOLDING | MISSED_ORDER | REJECTED",
-                  "verdict": "简短定性（如：回踩买点准确 / 追高被套 / 限价过严踏空）",
+                  "verdict": "简短定性（如：回踩买点准确 / 正常震荡持有 / 限价过严踏空 / 追高被套）",
                   "analysis": "结合真实成本、现价、原理由或MFE/MAE的具体归因",
                   "improvement": "重来一次如何改进执行"
                 }
@@ -448,8 +454,8 @@ class PortfolioSelfReviewAgent(
                 }
               ],
               "nextSessionRules": [
-                "下一交易日必须执行的具体可检验纪律 1",
-                "下一交易日纪律 2"
+                "下一交易日继续保持或微调的稳定纪律 1",
+                "下一交易日稳定纪律 2"
               ]
             }
         """.trimIndent()

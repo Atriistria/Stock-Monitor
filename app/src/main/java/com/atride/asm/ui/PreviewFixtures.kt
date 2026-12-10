@@ -981,12 +981,71 @@ internal object PreviewFixtures {
         watchedSymbols = setOf("300750", "688981", "600519")
     )
 
+    val sampleAnnouncementDigest = com.atride.asm.core.model.StockAnnouncementDigest(
+        symbol = "300750",
+        tradeDate = "2026-12-08",
+        lookbackDays = 30,
+        items = listOf(
+            com.atride.asm.core.model.StockAnnouncementItem(
+                id = "ann_1",
+                symbol = "300750",
+                title = "关于2026年度中期利润分配及股份回购进展公告",
+                publishDate = "2026-12-05",
+                category = "分红回购",
+                riskLevel = com.atride.asm.core.model.AnnouncementRiskLevel.POSITIVE,
+                riskTag = "股份回购",
+                sourceName = "巨潮资讯",
+                detailUrl = "https://static.cninfo.com.cn/finalpage/2026-12-05/demo.PDF"
+            ),
+            com.atride.asm.core.model.StockAnnouncementItem(
+                id = "ann_2",
+                symbol = "300750",
+                title = "关于持股5%以上股东拟通过大宗交易减持部分股份预披露公告",
+                publishDate = "2026-12-02",
+                category = "股东减持",
+                riskLevel = com.atride.asm.core.model.AnnouncementRiskLevel.WARNING,
+                riskTag = "股东减持",
+                sourceName = "巨潮资讯",
+                detailUrl = "https://static.cninfo.com.cn/finalpage/2026-12-02/demo.PDF"
+            ),
+            com.atride.asm.core.model.StockAnnouncementItem(
+                id = "ann_3",
+                symbol = "300750",
+                title = "第四届董事会第十八次会议决议公告",
+                publishDate = "2026-11-28",
+                category = "董事会决议",
+                riskLevel = com.atride.asm.core.model.AnnouncementRiskLevel.NEUTRAL,
+                riskTag = "",
+                sourceName = "巨潮资讯",
+                detailUrl = "https://static.cninfo.com.cn/finalpage/2026-11-28/demo.PDF"
+            )
+        ),
+        highestRisk14d = com.atride.asm.core.model.AnnouncementRiskLevel.WARNING,
+        highestRiskTag14d = "股东减持",
+        warningAlerts14d = listOf("[2026-12-02 股东减持] 关于持股5%以上股东拟通过大宗交易减持部分股份预披露公告"),
+        positiveHighlights14d = listOf("[2026-12-05 股份回购] 关于2026年度中期利润分配及股份回购进展公告"),
+        earningsWindow = com.atride.asm.core.model.EarningsWindowInfo(
+            hasRecentOrUpcoming = true,
+            label = "近期财报/预告",
+            latestReportDate = "2026-11-20",
+            summary = "2026-11-20 披露《2026年第三季度业绩快报》"
+        ),
+        sourceUsed = "巨潮资讯(Cninfo)",
+        fetchedAt = "2026-12-08 15:30:00"
+    )
+
     val watchlistState = WatchlistUiState(
         stocks = sampleStocks,
         latestDecisions = mapOf(
             "300750" to sampleBuyDecision,
             "688981" to sampleHoldDecision,
             "600519" to sampleWatchDecision
+        ),
+        announcementRisks = mapOf(
+            "300750" to com.atride.asm.feature.watchlist.model.AnnouncementRiskBadge(
+                level = com.atride.asm.core.model.AnnouncementRiskLevel.WARNING,
+                tag = "股东减持"
+            )
         ),
         radarStats = RadarSignalStats(
             buyCount = 1,
@@ -1007,6 +1066,7 @@ internal object PreviewFixtures {
         selectedPeriod = ChartPeriod.DAILY,
         trendSeries = intradaySeries,
         candles = dailyCandles,
+        announcementsDigest = sampleAnnouncementDigest,
         latestDecision = sampleBuyDecision,
         decisionHistory = listOf(sampleBuyDecision),
         activeAgentRun = sampleAgentRun

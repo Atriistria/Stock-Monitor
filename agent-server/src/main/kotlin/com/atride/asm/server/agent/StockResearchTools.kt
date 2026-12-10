@@ -7,13 +7,16 @@ import ai.koog.serialization.typeToken
 import com.atride.asm.server.domain.AShareTradingCalendar
 import com.atride.asm.server.domain.AgentToolTraceRecord
 import com.atride.asm.server.domain.AgentVersions
+import com.atride.asm.server.domain.AnnouncementRiskLevel
 import com.atride.asm.server.domain.BenchmarkContextData
 import com.atride.asm.server.domain.DailyBar
 import com.atride.asm.server.domain.DataQualityStatus
 import com.atride.asm.server.domain.MarketSnapshotData
+import com.atride.asm.server.domain.StockAnnouncementDigest
 import com.atride.asm.server.domain.TechnicalIndicatorCalculator
 import com.atride.asm.server.domain.TechnicalIndicatorSnapshot
 import com.atride.asm.server.domain.ToolTraceStatus
+import com.atride.asm.server.market.AnnouncementRadarService
 import com.atride.asm.server.market.MarketDataGateway
 import com.atride.asm.server.storage.AgentRepository
 import com.atride.asm.server.trading.AShareTradingRules
@@ -72,6 +75,10 @@ class ToolExecutionContext(
         private set
 
     @Volatile
+    var observedAnnouncements: StockAnnouncementDigest? = null
+        private set
+
+    @Volatile
     var budgetExceeded: Boolean = false
         private set
 
@@ -103,6 +110,11 @@ class ToolExecutionContext(
     fun recordObservedBenchmark(bench: BenchmarkContextData) {
         observedBenchmark = bench
         sourcesUsed += "benchmark-hs300"
+    }
+
+    fun recordObservedAnnouncements(digest: StockAnnouncementDigest) {
+        observedAnnouncements = digest
+        sourcesUsed += "announcements-${digest.sourceUsed.ifBlank { "cninfo" }}"
     }
 
     fun recordSourceUsed(tag: String) {
@@ -262,11 +274,13 @@ interface PaperPortfolioReadPort {
     fun listActiveOrdersForSymbol(portfolioId: String, symbol: String): List<com.atride.asm.server.domain.PaperOrderRecord> = emptyList()
     fun countActivePositions(portfolioId: String): Int
     fun getPerformanceFeedback(portfolioId: String): PerformanceFeedbackSnapshot? = null
+    fun getLatestSelfReview(portfolioId: String): SelfReviewMemoryItem? =
+        getPerformanceFeedback(portfolioId)?.recentSelfReviews?.firstOrNull()
     fun getPortfolioHealth(portfolioId: String): com.atride.asm.server.domain.PortfolioHealthReport? = null
 }
 
 /**
- * 注册 9 个只读业务工具（零账户写入/下单/修改权限，无可靠源的工具绝不注册）。
+ * 注册 10 个只读业务工具（零账户写入/下单/修改权限，无可靠源的工具绝不注册）。
  */
 object StockResearchToolFactory {
 
@@ -279,14 +293,16 @@ object StockResearchToolFactory {
         "get_strategy_config",
         "get_paper_position",
         "get_portfolio_summary",
-        "get_performance_feedback"
+        "get_performance_feedback",
+        "get_announcements"
     )
 
     fun createToolRegistry(
         context: ToolExecutionContext,
         marketGateway: MarketDataGateway,
         repository: AgentRepository,
-        portfolioReadPort: PaperPortfolioReadPort? = null
+        portfolioReadPort: PaperPortfolioReadPort? = null,
+        announcementService: AnnouncementRadarService? = null
     ): ToolRegistry = ToolRegistry {
         tool(GetMarketSnapshotTool(context, marketGateway))
         tool(GetDailyBarsTool(context, marketGateway))
@@ -297,6 +313,7 @@ object StockResearchToolFactory {
         tool(GetPaperPositionTool(context, portfolioReadPort))
         tool(GetPortfolioSummaryTool(context, portfolioReadPort))
         tool(GetPerformanceFeedbackTool(context, portfolioReadPort))
+        tool(GetAnnouncementsTool(context, announcementService))
     }
 
     private fun validateSymbolMatchesTask(requested: String, expected: String): String? {
@@ -1081,6 +1098,113 @@ object StockResearchToolFactory {
                         dataSource = "Server Analytics SSOT (ReadOnly)"
                     )
                 }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Tool 10: get_announcements (近30日 A 股公告排雷与财报窗口摘要，严格只读 + 抗未来泄漏)
+    // -------------------------------------------------------------------------
+
+    @Serializable
+    data class AnnouncementsArgs(
+        @property:LLMDescription("6位A股股票代码，例如 600519")
+        val symbol: String,
+        @property:LLMDescription("回溯自然日天数，范围 7~60，默认 30")
+        val lookbackDays: Int = 30
+    )
+
+    @Serializable
+    private data class AnnouncementToolBriefItem(
+        val publishDate: String,
+        val riskLevel: String,
+        val riskTag: String,
+        val title: String
+    )
+
+    @Serializable
+    private data class AnnouncementToolPayload(
+        val ok: Boolean = true,
+        val symbol: String,
+        val asOfDate: String,
+        val lookbackDays: Int,
+        val highestRisk14d: String,
+        val highestRiskTag14d: String? = null,
+        val buyHardBlockedByFatalRisk: Boolean = false,
+        val fatalAlerts14d: List<String> = emptyList(),
+        val warningAlerts14d: List<String> = emptyList(),
+        val positiveHighlights14d: List<String> = emptyList(),
+        val earningsWindowLabel: String = "",
+        val earningsWindowSummary: String = "",
+        val recentAnnouncements: List<AnnouncementToolBriefItem> = emptyList(),
+        val sourceUsed: String = ""
+    )
+
+    class GetAnnouncementsTool(
+        private val ctx: ToolExecutionContext,
+        private val announcementService: AnnouncementRadarService?
+    ) : SimpleTool<AnnouncementsArgs>(
+        argsType = typeToken<AnnouncementsArgs>(),
+        name = "get_announcements",
+        description = "获取指定A股截至决策日近30日的官方公告标题、风险分级（致命硬雷/负面关注/利好催化）及财报披露窗口提醒。建议在决定 BUY 或评估持仓风险前调用以排查立案调查、退市风险、大额减持与业绩预亏。"
+    ) {
+        override suspend fun execute(args: AnnouncementsArgs): String {
+            val safeLookback = args.lookbackDays.coerceIn(7, 60)
+            val inputSummary = """{"symbol":"${args.symbol.trim()}","lookbackDays":$safeLookback,"asOf":"${ctx.targetTradeDate}"}"""
+            return ctx.executeTraced("get_announcements", inputSummary) {
+                validateSymbolMatchesTask(args.symbol, ctx.targetSymbol)?.let { err ->
+                    return@executeTraced ToolExecutionContext.ToolOutcome(
+                        payloadJson = """{"ok":false,"error":"INVALID_ARGS","message":"$err"}""",
+                        outputSummaryJson = """{"error":"INVALID_ARGS"}""",
+                        status = ToolTraceStatus.REJECTED,
+                        errorCode = "INVALID_ARGS"
+                    )
+                }
+                val asOf = runCatching { LocalDate.parse(ctx.targetTradeDate) }.getOrNull()
+                val digest = announcementService?.getDigest(
+                    symbol = ctx.targetSymbol,
+                    asOfDate = asOf,
+                    lookbackDays = safeLookback
+                )
+                if (digest == null) {
+                    return@executeTraced ToolExecutionContext.ToolOutcome(
+                        payloadJson = """{"ok":false,"message":"公告数据源暂不可用或当前标的暂不支持公告查询，请诚实保持纯技术面视角"}""",
+                        outputSummaryJson = """{"available":false}""",
+                        status = ToolTraceStatus.SUCCESS,
+                        dataSource = "AnnouncementRadar (Unavailable)"
+                    )
+                }
+
+                ctx.recordObservedAnnouncements(digest)
+                val payload = AnnouncementToolPayload(
+                    symbol = digest.symbol,
+                    asOfDate = digest.tradeDate,
+                    lookbackDays = digest.lookbackDays,
+                    highestRisk14d = digest.highestRisk14d.name,
+                    highestRiskTag14d = digest.highestRiskTag14d,
+                    buyHardBlockedByFatalRisk = digest.highestRisk14d == AnnouncementRiskLevel.FATAL,
+                    fatalAlerts14d = digest.fatalAlerts14d,
+                    warningAlerts14d = digest.warningAlerts14d,
+                    positiveHighlights14d = digest.positiveHighlights14d,
+                    earningsWindowLabel = digest.earningsWindow?.label.orEmpty(),
+                    earningsWindowSummary = digest.earningsWindow?.summary.orEmpty(),
+                    recentAnnouncements = digest.items.take(12).map { item ->
+                        AnnouncementToolBriefItem(
+                            publishDate = item.publishDate,
+                            riskLevel = item.riskLevel.name,
+                            riskTag = item.riskTag,
+                            title = item.title
+                        )
+                    },
+                    sourceUsed = digest.sourceUsed
+                )
+                ToolExecutionContext.ToolOutcome(
+                    payloadJson = ctx.json.encodeToString(payload),
+                    outputSummaryJson = """{"count":${digest.items.size},"risk14d":"${digest.highestRisk14d.name}","fatals":${digest.fatalAlerts14d.size},"warnings":${digest.warningAlerts14d.size}}""",
+                    status = ToolTraceStatus.SUCCESS,
+                    dataAsOf = "${digest.tradeDate} 23:59:59+08:00",
+                    dataSource = digest.sourceUsed.ifBlank { "巨潮资讯/东方财富公告" }
+                )
             }
         }
     }

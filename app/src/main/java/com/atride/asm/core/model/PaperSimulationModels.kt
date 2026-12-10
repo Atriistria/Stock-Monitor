@@ -549,7 +549,9 @@ data class PositionHealthItem(
     val unrealizedPnlPct: Double = 0.0,
     val holdingTradingDays: Int = 0,
     val tags: List<String> = emptyList(),
-    val advice: String = ""
+    val advice: String = "",
+    val announcementRiskLevel: AnnouncementRiskLevel? = null,
+    val announcementRiskTag: String? = null
 )
 
 @Serializable

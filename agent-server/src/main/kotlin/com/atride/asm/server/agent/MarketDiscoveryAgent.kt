@@ -8,16 +8,19 @@ import ai.koog.prompt.executor.model.PromptExecutor
 import ai.koog.serialization.typeToken
 import com.atride.asm.server.config.ServerConfig
 import com.atride.asm.server.domain.AShareTradingCalendar
+import com.atride.asm.server.domain.AnnouncementRiskLevel
 import com.atride.asm.server.domain.DefensiveStance
 import com.atride.asm.server.domain.DiscoveredCandidateRecord
 import com.atride.asm.server.domain.DiscoveryTraceRecord
 import com.atride.asm.server.domain.PaperPortfolioRecord
 import com.atride.asm.server.domain.PaperPositionRecord
 import com.atride.asm.server.domain.TechnicalIndicatorCalculator
+import com.atride.asm.server.market.AnnouncementRadarService
 import com.atride.asm.server.market.MarketCandidateStock
 import com.atride.asm.server.market.MarketDataGateway
 import com.atride.asm.server.market.MarketScreenSort
 import com.atride.asm.server.trading.AShareTradingRules
+import java.time.LocalDate
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -65,7 +68,8 @@ class MarketDiscoveryAgent(
         ) to DeepSeekKoogLLMClient.buildDeepSeekModel(modelId)
     },
     private val portfolioReadPort: PaperPortfolioReadPort? = null,
-    private val regimeAndHealthService: com.atride.asm.server.analytics.MarketRegimeAndHealthService? = null
+    private val regimeAndHealthService: com.atride.asm.server.analytics.MarketRegimeAndHealthService? = null,
+    private val announcementService: AnnouncementRadarService? = null
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -320,6 +324,7 @@ class MarketDiscoveryAgent(
             .maxIterations(26)
             .build()
 
+        val latestReview = portfolioReadPort?.getLatestSelfReview(portfolio.id)
         val goal = buildString {
             appendLine("【AI 全市场自主研究与选股任务】")
             appendLine("- 实验账户：${portfolio.name} (${portfolio.id})")
@@ -327,6 +332,15 @@ class MarketDiscoveryAgent(
             appendLine("- 决策交易日：$tradeDate")
             appendLine("- 本轮最多挑选新候选股数量：$safeMaxCandidates 只（缺乏把握或无剩余名额时可选 0 只）")
             appendLine("- 账户当前持仓数：${heldSymbols.size} / ${portfolio.riskConfig.maxHoldingCount}（剩余名额 $slotsRemaining）")
+            val activeRules = latestReview?.nextSessionRules?.filter { it.isNotBlank() }?.take(3).orEmpty()
+            if (activeRules.isNotEmpty()) {
+                appendLine()
+                appendLine("【你上一次复盘（${latestReview!!.tradeDate}）留给自己的交易纪律（软约束）】")
+                activeRules.forEachIndexed { idx, rule ->
+                    appendLine("${idx + 1}. $rule")
+                }
+                appendLine("（注：这是你此前为自己总结的纪律，原则上应遵守以保持操作连贯性；若今日市场事实充分表明某条规则不适用，允许自主偏离，但请在选股理由或策略假设中简要说明破例依据。）")
+            }
             appendLine()
             appendLine("请自由调用可用只读工具（账户买力、历史盈亏反馈、大盘环境、行业板块、全市场筛查），")
             appendLine("由你自主决定本轮研究方法、是否选股以及挑选哪 0~$safeMaxCandidates 只标的进入深度研究；如有新观察，欢迎在 `strategyHypothesis` 中记录新的策略假设。最后只输出合法 JSON。")
@@ -334,18 +348,83 @@ class MarketDiscoveryAgent(
 
         try {
             val rawOut = withTimeout(90_000L) { agent.run(goal) }
-            return parseAndValidateDiscovery(
+            val parsed = parseAndValidateDiscovery(
                 rawOutput = rawOut,
                 observedPool = observedPool,
                 heldSymbols = heldSymbols,
                 maxCandidates = safeMaxCandidates,
                 traces = traces.toList()
             )
+            return filterFatalAnnouncementCandidates(
+                result = parsed,
+                tradeDate = tradeDate,
+                seq = seq,
+                onTrace = onTrace
+            )
         } finally {
             runCatching { agent.close() }
             runCatching { promptExecutor.close() }
             runCatching { llmClient.close() }
         }
+    }
+
+    private suspend fun filterFatalAnnouncementCandidates(
+        result: DiscoveryAgentResult,
+        tradeDate: String,
+        seq: AtomicInteger,
+        onTrace: ((DiscoveryTraceRecord) -> Unit)?
+    ): DiscoveryAgentResult {
+        val svc = announcementService ?: return result
+        if (result.candidates.isEmpty()) return result
+
+        val t0 = System.currentTimeMillis()
+        val asOf = runCatching { LocalDate.parse(tradeDate) }.getOrNull()
+        val digests = runCatching {
+            svc.getDigestsBatch(
+                symbols = result.candidates.map { it.symbol },
+                asOfDate = asOf,
+                perSymbolTimeoutMs = 2_000L
+            )
+        }.getOrDefault(emptyMap())
+        if (digests.isEmpty()) return result
+
+        val kept = mutableListOf<DiscoveredCandidateRecord>()
+        val blocked = mutableListOf<String>()
+
+        for (cand in result.candidates) {
+            val digest = digests[cand.symbol]
+            if (digest != null && digest.highestRisk14d == AnnouncementRiskLevel.FATAL) {
+                val alert = digest.fatalAlerts14d.firstOrNull() ?: digest.highestRiskTag14d ?: "致命公告"
+                blocked += "${cand.symbol}(${cand.stockName}:$alert)"
+                continue
+            }
+            val warningSuffix = if (digest != null && digest.highestRisk14d == AnnouncementRiskLevel.WARNING) {
+                "；公告关注:${digest.highestRiskTag14d ?: "负面公告"}"
+            } else {
+                ""
+            }
+            kept += cand.copy(riskNote = (cand.riskNote + warningSuffix).take(140))
+        }
+
+        val summary = if (blocked.isEmpty()) {
+            "公告排雷核查 ${digests.size} 只候选股，均无近14日致命硬雷"
+        } else {
+            "公告硬雷拦截 ${blocked.size} 只：${blocked.joinToString("、")}"
+        }
+        val filterTrace = DiscoveryTraceRecord(
+            sequence = seq.incrementAndGet(),
+            toolName = "announcement_risk_filter",
+            inputSummary = """{"symbols":${result.candidates.map { "\"${it.symbol}\"" }}}""",
+            outputSummary = summary.take(260),
+            durationMs = (System.currentTimeMillis() - t0).coerceAtLeast(0L),
+            status = "SUCCESS"
+        )
+        onTrace?.invoke(filterTrace)
+
+        return result.copy(
+            candidates = kept,
+            traces = result.traces + filterTrace
+        )
     }
 
     internal fun parseAndValidateDiscovery(

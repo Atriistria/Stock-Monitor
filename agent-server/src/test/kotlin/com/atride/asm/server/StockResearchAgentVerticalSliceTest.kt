@@ -127,7 +127,7 @@ class StockResearchAgentVerticalSliceTest {
 
         val scriptedClient = ScriptedKoogLLMClient { turn, prompt, tools ->
             observedPrompts += prompt
-            assertEquals(9, tools.size)
+            assertEquals(10, tools.size)
             when (turn) {
                 1 -> {
                     // 验证初始 Prompt 未预先塞入原始收盘价 1481.78

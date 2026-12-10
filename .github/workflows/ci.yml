@@ -1,0 +1,98 @@
+name: CI - Test & Build Release
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  agent-server:
+    name: Agent Server (Test & FatJar)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Amazon Corretto)
+        uses: actions/setup-java@v4
+        with:
+          distribution: corretto
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run agent-server unit tests & build fatJar
+        run: ./gradlew -p agent-server test fatJar --no-daemon --stacktrace --console=plain
+
+      - name: Upload agent-server test report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-server-test-report
+          path: agent-server/build/reports/tests/test/
+          retention-days: 7
+
+      - name: Upload agent-server-all.jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-server-all-jar
+          path: agent-server/build/libs/agent-server-all.jar
+          if-no-files-found: error
+          retention-days: 14
+
+  android-app:
+    name: Android App (Unit Tests & Release APK)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Amazon Corretto)
+        uses: actions/setup-java@v4
+        with:
+          distribution: corretto
+          java-version: '21'
+
+      - name: Accept Android SDK licenses
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run Android unit tests & assemble Release APK
+        run: ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace --console=plain
+
+      - name: Upload Android test report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-unit-test-report
+          path: app/build/reports/tests/testDebugUnitTest/
+          retention-days: 7
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: stock-monitor-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 14

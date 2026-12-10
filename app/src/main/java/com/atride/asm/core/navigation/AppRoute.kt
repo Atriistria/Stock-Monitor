@@ -32,7 +32,10 @@ sealed interface AppRoute {
     ) : AppRoute
 
     @Serializable
-    data class Analysis(val symbol: String? = null) : AppRoute
+    data class Analysis(
+        val symbol: String? = null,
+        val prompt: String? = null
+    ) : AppRoute
 
     @Serializable
     data class StockDetail(val symbol: String) : AppRoute

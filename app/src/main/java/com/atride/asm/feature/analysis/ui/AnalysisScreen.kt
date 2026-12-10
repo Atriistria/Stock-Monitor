@@ -88,18 +88,25 @@ import org.koin.androidx.compose.koinViewModel
 fun AnalysisScreen(
     viewModel: AnalysisViewModel = koinViewModel(),
     initialSymbol: String = "",
+    initialPrompt: String = "",
     onNavigateToCreateTask: (String, String) -> Unit = { _, _ -> }
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val windowInfo = rememberAppWindowInfo()
 
-    var symbolConsumed by rememberSaveable(initialSymbol) { mutableStateOf(false) }
+    var routeConsumed by rememberSaveable(initialSymbol, initialPrompt) { mutableStateOf(false) }
 
-    LaunchedEffect(initialSymbol) {
-        if (initialSymbol.isNotBlank() && !symbolConsumed) {
-            symbolConsumed = true
-            viewModel.sendIntent(AnalysisUiIntent.OpenWithSymbol(initialSymbol))
+    LaunchedEffect(initialSymbol, initialPrompt) {
+        if (!routeConsumed && (initialSymbol.isNotBlank() || initialPrompt.isNotBlank())) {
+            routeConsumed = true
+            if (initialSymbol.isNotBlank()) {
+                viewModel.sendIntent(AnalysisUiIntent.OpenWithSymbol(initialSymbol))
+            }
+            if (initialPrompt.isNotBlank()) {
+                viewModel.sendIntent(AnalysisUiIntent.UpdateInput(initialPrompt))
+                Toast.makeText(context, "已带入公告解读问题，点击发送即可询问 AI", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 

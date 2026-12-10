@@ -1,10 +1,17 @@
 package com.atride.asm.feature.watchlist.model
 
 import androidx.compose.runtime.Immutable
+import com.atride.asm.core.model.AnnouncementRiskLevel
 import com.atride.asm.core.model.Stock
 import com.atride.asm.core.model.StockDecision
 import com.atride.asm.core.model.StockSearchCandidate
 import com.atride.asm.core.mvi.UiState
+
+@Immutable
+data class AnnouncementRiskBadge(
+    val level: AnnouncementRiskLevel,
+    val tag: String
+)
 
 enum class RadarSignalFilter(val label: String) {
     ALL("全部信号"),
@@ -31,6 +38,7 @@ data class RadarSignalStats(
 data class WatchlistUiState(
     val stocks: List<Stock> = emptyList(),
     val latestDecisions: Map<String, StockDecision> = emptyMap(),
+    val announcementRisks: Map<String, AnnouncementRiskBadge> = emptyMap(),
     val radarStats: RadarSignalStats = RadarSignalStats(),
     val selectedGroup: String = "全部",
     val availableGroups: List<String> = listOf("全部", "A股", "港美股", "重点监控"),

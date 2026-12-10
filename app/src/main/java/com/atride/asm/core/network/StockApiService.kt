@@ -1,21 +1,30 @@
 package com.atride.asm.core.network
 
+import com.atride.asm.core.model.AnnouncementDocumentContent
 import com.atride.asm.core.model.CandleBar
 import com.atride.asm.core.model.MarketOverview
 import com.atride.asm.core.model.MarketRankType
 import com.atride.asm.core.model.MarketType
 import com.atride.asm.core.model.Stock
+import com.atride.asm.core.model.StockAnnouncementDigest
+import com.atride.asm.core.model.StockAnnouncementItem
 import com.atride.asm.core.model.StockSearchCandidate
 import com.atride.asm.core.model.TrendPoint
 import com.atride.asm.core.model.TrendSeries
 import com.atride.asm.core.model.withMovingAverages
+import com.atride.asm.core.rule.AnnouncementRiskClassifier
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
+import io.ktor.client.request.post
+import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
+import io.ktor.http.Parameters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -25,9 +34,16 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
+import java.io.File
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.time.temporal.WeekFields
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 
 interface StockApiService {
@@ -52,6 +68,17 @@ interface StockApiService {
         limit: Int = 120
     ): ApiResult<List<CandleBar>>
     suspend fun searchStocks(keyword: String): ApiResult<List<StockSearchCandidate>>
+    suspend fun getStockAnnouncements(
+        symbol: String,
+        lookbackDays: Int = 30,
+        forceRefresh: Boolean = false
+    ): ApiResult<StockAnnouncementDigest> = ApiResult.Success(
+        StockAnnouncementDigest(symbol = symbol, sourceUsed = "UNSUPPORTED_MARKET")
+    )
+    suspend fun loadAnnouncementDocument(
+        item: StockAnnouncementItem,
+        cacheDir: File
+    ): ApiResult<AnnouncementDocumentContent> = ApiResult.Error(UnsupportedOperationException("不支持读取公告文档"))
 }
 
 class StockApiServiceImpl(
@@ -60,6 +87,9 @@ class StockApiServiceImpl(
 
     private val httpClient: HttpClient
         get() = httpClientProvider.value
+
+    private val cninfoOrgIdCache = ConcurrentHashMap<String, String>()
+    private val announcementCache = ConcurrentHashMap<String, Pair<Long, StockAnnouncementDigest>>()
 
     override suspend fun getMarketOverview(marketType: MarketType): ApiResult<MarketOverview> {
         val secIds = when (marketType) {
@@ -510,6 +540,264 @@ class StockApiServiceImpl(
         return null
     }
 
+    override suspend fun getStockAnnouncements(
+        symbol: String,
+        lookbackDays: Int,
+        forceRefresh: Boolean
+    ): ApiResult<StockAnnouncementDigest> = runSafe {
+        val clean = symbol.trim()
+        val nowSh = ZonedDateTime.now(SHANGHAI_ZONE)
+        val today = nowSh.toLocalDate()
+        val safeLookback = lookbackDays.coerceIn(7, 90)
+        if (!AnnouncementRiskClassifier.isSupportedAShare(clean)) {
+            return@runSafe StockAnnouncementDigest(
+                symbol = clean,
+                tradeDate = today.toString(),
+                lookbackDays = safeLookback,
+                sourceUsed = "UNSUPPORTED_MARKET",
+                fetchedAt = nowSh.format(ISO_TIME_FMT)
+            )
+        }
+
+        val cacheKey = "$clean|$safeLookback"
+        val nowMs = System.currentTimeMillis()
+        if (!forceRefresh) {
+            announcementCache[cacheKey]?.let { (ts, cached) ->
+                if (nowMs - ts <= ANNOUNCEMENT_CACHE_TTL_MS) return@runSafe cached
+            }
+        }
+
+        val cninfoItems = runCatching { fetchCninfoAnnouncements(clean, today, safeLookback) }.getOrNull()
+        val (sourceUsed, rawItems) = if (cninfoItems != null) {
+            "巨潮资讯(Cninfo)" to cninfoItems
+        } else {
+            val emItems = fetchEastmoneyAnnouncements(clean)
+                ?: throw IllegalStateException("巨潮资讯与东方财富公告接口均暂不可用")
+            "东方财富公告" to emItems
+        }
+
+        val digest = AnnouncementRiskClassifier.buildDigest(
+            symbol = clean,
+            asOfDate = today,
+            lookbackDays = safeLookback,
+            rawItems = rawItems,
+            sourceUsed = sourceUsed,
+            fetchedAt = nowSh.format(ISO_TIME_FMT)
+        )
+        announcementCache[cacheKey] = System.currentTimeMillis() to digest
+        digest
+    }
+
+    private suspend fun fetchCninfoAnnouncements(
+        symbol: String,
+        asOfDate: LocalDate,
+        lookbackDays: Int
+    ): List<StockAnnouncementItem>? {
+        val orgId = resolveCninfoOrgId(symbol) ?: return null
+        val isShanghai = symbol.startsWith("6")
+        val column = if (isShanghai) "sse" else "szse"
+        val plate = if (isShanghai) "sh" else "sz"
+        val startDate = asOfDate.minusDays(lookbackDays.toLong()).toString()
+        val endDate = asOfDate.toString()
+
+        val raw = httpClient.submitForm(
+            url = URL_CNINFO_HIS_ANN,
+            formParameters = Parameters.build {
+                append("stock", "$symbol,$orgId")
+                append("tabName", "fulltext")
+                append("pageSize", "30")
+                append("pageNum", "1")
+                append("column", column)
+                append("plate", plate)
+                append("seDate", "$startDate~$endDate")
+                append("isHLtitle", "true")
+            }
+        ) {
+            headers.remove(HttpHeaders.Referrer)
+            header(HttpHeaders.Referrer, "https://www.cninfo.com.cn/new/disclosure/stock?stockCode=$symbol&orgId=$orgId")
+            header("X-Requested-With", "XMLHttpRequest")
+        }.bodyAsText()
+        return parseCninfoAnnouncementsPayload(raw, symbol)
+    }
+
+    private suspend fun resolveCninfoOrgId(symbol: String): String? {
+        cninfoOrgIdCache[symbol]?.let { return it }
+        val raw = httpClient.post(URL_CNINFO_TOP_SEARCH) {
+            headers.remove(HttpHeaders.Referrer)
+            header(HttpHeaders.Referrer, "https://www.cninfo.com.cn/new/index")
+            parameter("keyWord", symbol)
+            parameter("maxNum", 8)
+        }.bodyAsText()
+        val orgId = parseCninfoOrgIdPayload(raw, symbol)
+        if (!orgId.isNullOrBlank()) {
+            cninfoOrgIdCache[symbol] = orgId
+        }
+        return orgId
+    }
+
+    private suspend fun fetchEastmoneyAnnouncements(symbol: String): List<StockAnnouncementItem>? {
+        val raw = httpClient.get(URL_EASTMONEY_ANN) {
+            headers.remove(HttpHeaders.Referrer)
+            header(HttpHeaders.Referrer, "https://data.eastmoney.com/")
+            parameter("sr", -1)
+            parameter("page_size", 30)
+            parameter("page_index", 1)
+            parameter("ann_type", "A")
+            parameter("client_source", "web")
+            parameter("stock_list", symbol)
+            parameter("f_node", 0)
+            parameter("s_node", 0)
+        }.bodyAsText()
+        return parseEastmoneyAnnouncementsPayload(raw, symbol)
+    }
+
+    override suspend fun loadAnnouncementDocument(
+        item: StockAnnouncementItem,
+        cacheDir: File
+    ): ApiResult<AnnouncementDocumentContent> = runSafe {
+        val rawUrl = item.detailUrl.trim()
+        if (rawUrl.isBlank()) {
+            throw IllegalStateException("该公告缺少原文链接")
+        }
+
+        val dir = File(cacheDir, "announcements").apply { mkdirs() }
+        var resolvedPdfUrl: String? = rawUrl.takeIf { it.contains(".pdf", ignoreCase = true) }
+        var fallbackTitle = item.title
+        var fallbackBody: String? = null
+
+        // 若链接不是直链 PDF（如东财 HTML 详情页），先查东财内容接口获取直链 PDF 与纯文本正文
+        if (resolvedPdfUrl == null) {
+            val artCode = extractEastmoneyArtCode(item.id, rawUrl)
+            if (artCode != null) {
+                val emDetail = runCatching { fetchEastmoneyAnnouncementDetail(artCode) }.getOrNull()
+                if (emDetail != null) {
+                    if (!emDetail.pdfUrl.isNullOrBlank()) resolvedPdfUrl = emDetail.pdfUrl
+                    if (emDetail.title.isNotBlank()) fallbackTitle = emDetail.title
+                    if (emDetail.content.isNotBlank()) fallbackBody = emDetail.content
+                }
+            }
+        }
+
+        if (resolvedPdfUrl != null) {
+            val pdfResult = runCatching { downloadAndCachePdf(resolvedPdfUrl, item.id, dir) }.getOrNull()
+            if (pdfResult != null) {
+                return@runSafe AnnouncementDocumentContent.PdfFile(
+                    filePath = pdfResult.absolutePath,
+                    resolvedUrl = resolvedPdfUrl
+                )
+            }
+        }
+
+        if (!fallbackBody.isNullOrBlank()) {
+            return@runSafe AnnouncementDocumentContent.PlainText(
+                title = fallbackTitle,
+                body = fallbackBody,
+                resolvedUrl = rawUrl
+            )
+        }
+
+        throw IllegalStateException("公告 PDF 下载或解析失败，可尝试使用外部浏览器打开")
+    }
+
+    private data class EastmoneyNoticeDetail(
+        val title: String,
+        val content: String,
+        val pdfUrl: String?
+    )
+
+    private suspend fun fetchEastmoneyAnnouncementDetail(artCode: String): EastmoneyNoticeDetail? {
+        val raw = httpClient.get(URL_EASTMONEY_ANN_CONTENT) {
+            headers.remove(HttpHeaders.Referrer)
+            header(HttpHeaders.Referrer, "https://data.eastmoney.com/")
+            parameter("art_code", artCode)
+            parameter("client_source", "web")
+            parameter("page_index", 1)
+        }.bodyAsText()
+        val root = runCatching { tencentJson.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return null
+        val dataObj = root["data"] as? JsonObject ?: return null
+        val title = (dataObj["notice_title"] as? JsonPrimitive)?.content?.trim().orEmpty()
+        val content = (dataObj["notice_content"] as? JsonPrimitive)?.content?.trim().orEmpty()
+        val attachUrl = (dataObj["attach_url"] as? JsonPrimitive)?.content?.trim()
+            ?.takeIf { it.startsWith("http", ignoreCase = true) && it.contains(".pdf", ignoreCase = true) }
+        return EastmoneyNoticeDetail(title = title, content = content, pdfUrl = attachUrl)
+    }
+
+    private suspend fun downloadAndCachePdf(
+        pdfUrl: String,
+        itemId: String,
+        dir: File
+    ): File {
+        val safeKey = "${itemId}_${pdfUrl.hashCode().toUInt()}".replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val target = File(dir, "$safeKey.pdf")
+        if (target.exists() && isValidPdfFile(target)) {
+            target.setLastModified(System.currentTimeMillis())
+            return target
+        }
+
+        val referer = if (pdfUrl.contains("cninfo.com.cn", ignoreCase = true)) {
+            "https://www.cninfo.com.cn/"
+        } else {
+            "https://data.eastmoney.com/"
+        }
+
+        val bytes = httpClient.get(pdfUrl) {
+            headers.remove(HttpHeaders.Referrer)
+            header(HttpHeaders.Referrer, referer)
+            timeout {
+                requestTimeoutMillis = 25_000
+                socketTimeoutMillis = 25_000
+            }
+        }.bodyAsBytes()
+
+        if (bytes.size < 100 || !hasPdfMagicHeader(bytes)) {
+            throw IllegalStateException("返回的不是有效 PDF 文档")
+        }
+        if (bytes.size > MAX_PDF_BYTES) {
+            throw IllegalStateException("公告 PDF 超过 25MB，建议使用外部浏览器查看")
+        }
+
+        val tmp = File(dir, "$safeKey.tmp")
+        tmp.writeBytes(bytes)
+        if (target.exists()) target.delete()
+        if (!tmp.renameTo(target)) {
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
+        }
+        pruneOldPdfCache(dir, maxFiles = 20)
+        return target
+    }
+
+    private fun extractEastmoneyArtCode(id: String, url: String): String? {
+        if (id.startsWith("AN", ignoreCase = true) && id.length >= 10) return id
+        val m = Regex("""/(AN[A-Za-z0-9]+)\.html""", RegexOption.IGNORE_CASE).find(url)
+        return m?.groupValues?.getOrNull(1)
+    }
+
+    private fun hasPdfMagicHeader(bytes: ByteArray): Boolean {
+        val limit = minOf(bytes.size, 64)
+        val header = String(bytes, 0, limit, Charsets.US_ASCII)
+        return header.contains("%PDF-")
+    }
+
+    private fun isValidPdfFile(file: File): Boolean {
+        if (!file.isFile || file.length() < 100L) return false
+        return runCatching {
+            file.inputStream().use { ins ->
+                val buf = ByteArray(64)
+                val read = ins.read(buf)
+                read >= 5 && hasPdfMagicHeader(buf.copyOf(read))
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun pruneOldPdfCache(dir: File, maxFiles: Int) {
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".pdf") } ?: return
+        if (files.size <= maxFiles) return
+        files.sortedBy { it.lastModified() }
+            .take(files.size - maxFiles)
+            .forEach { runCatching { it.delete() } }
+    }
+
     private suspend inline fun <T> runSafe(crossinline block: suspend () -> T): ApiResult<T> =
         withContext(Dispatchers.IO) {
             try {
@@ -534,6 +822,14 @@ class StockApiServiceImpl(
         const val URL_TENCENT_MINUTE = "https://web.ifzq.gtimg.cn/appstock/app/minute/query"
         const val URL_TENCENT_FIVE_DAY = "https://web.ifzq.gtimg.cn/appstock/app/day/query"
         const val URL_SINA_KLINE = "https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData"
+        const val URL_CNINFO_TOP_SEARCH = "https://www.cninfo.com.cn/new/information/topSearch/query"
+        const val URL_CNINFO_HIS_ANN = "https://www.cninfo.com.cn/new/hisAnnouncement/query"
+        const val URL_EASTMONEY_ANN = "https://np-anotice-stock.eastmoney.com/api/security/ann"
+        const val URL_EASTMONEY_ANN_CONTENT = "https://np-cnotice-stock.eastmoney.com/api/content/ann"
+        const val MAX_PDF_BYTES = 25 * 1024 * 1024
+        const val ANNOUNCEMENT_CACHE_TTL_MS = 30 * 60_000L
+        val SHANGHAI_ZONE: ZoneId = ZoneId.of("Asia/Shanghai")
+        val ISO_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
     }
 }
 
@@ -852,4 +1148,91 @@ private fun enrichCandleDerivedMetrics(
         )
     }
     return enriched.withMovingAverages()
+}
+
+internal fun parseCninfoOrgIdPayload(rawJson: String, symbol: String): String? {
+    val arr = runCatching { tencentJson.parseToJsonElement(rawJson).jsonArray }.getOrNull() ?: return null
+    for (el in arr) {
+        val obj = el as? JsonObject ?: continue
+        val code = (obj["code"] as? JsonPrimitive)?.content?.trim().orEmpty()
+        if (code == symbol) {
+            val orgId = (obj["orgId"] as? JsonPrimitive)?.content?.trim().orEmpty()
+            if (orgId.isNotBlank()) return orgId
+        }
+    }
+    return null
+}
+
+internal fun parseCninfoAnnouncementsPayload(rawJson: String, symbol: String): List<StockAnnouncementItem>? {
+    val root = runCatching { tencentJson.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return null
+    if (!root.containsKey("announcements")) return null
+    val arr = root["announcements"] as? JsonArray ?: return emptyList()
+    val shanghaiZone = ZoneId.of("Asia/Shanghai")
+    val out = mutableListOf<StockAnnouncementItem>()
+    for (el in arr) {
+        val obj = el as? JsonObject ?: continue
+        val title = AnnouncementRiskClassifier.cleanTitle((obj["announcementTitle"] as? JsonPrimitive)?.content.orEmpty())
+        if (title.isBlank()) continue
+        val annTimeMs = (obj["announcementTime"] as? JsonPrimitive)?.longOrNull ?: continue
+        val pubDate = Instant.ofEpochMilli(annTimeMs).atZone(shanghaiZone).toLocalDate().toString()
+        val annId = (obj["announcementId"] as? JsonPrimitive)?.content?.trim().orEmpty()
+            .ifBlank { "${symbol}_${annTimeMs}_${title.hashCode()}" }
+        val adjunctUrl = (obj["adjunctUrl"] as? JsonPrimitive)?.content?.trim().orEmpty()
+        val detailUrl = if (adjunctUrl.isNotBlank()) {
+            if (adjunctUrl.startsWith("http")) adjunctUrl else "https://static.cninfo.com.cn/${adjunctUrl.trimStart('/')}"
+        } else {
+            "https://www.cninfo.com.cn/new/disclosure/stock?stockCode=$symbol"
+        }
+        val category = (obj["announcementTypeName"] as? JsonPrimitive)?.content?.trim().orEmpty()
+        val classified = AnnouncementRiskClassifier.classify(title, category)
+        out += StockAnnouncementItem(
+            id = annId,
+            symbol = symbol,
+            title = title,
+            publishDate = pubDate,
+            category = category,
+            riskLevel = classified.level,
+            riskTag = classified.tag,
+            sourceName = "巨潮资讯",
+            detailUrl = detailUrl
+        )
+    }
+    return out
+}
+
+internal fun parseEastmoneyAnnouncementsPayload(rawJson: String, symbol: String): List<StockAnnouncementItem>? {
+    val root = runCatching { tencentJson.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return null
+    val dataObj = root["data"] as? JsonObject ?: return null
+    val arr = dataObj["list"] as? JsonArray ?: return emptyList()
+    val out = mutableListOf<StockAnnouncementItem>()
+    for (el in arr) {
+        val obj = el as? JsonObject ?: continue
+        val title = AnnouncementRiskClassifier.cleanTitle((obj["title"] as? JsonPrimitive)?.content.orEmpty())
+        if (title.isBlank()) continue
+        val noticeDateRaw = (obj["notice_date"] as? JsonPrimitive)?.content?.trim().orEmpty()
+        val pubDate = if (noticeDateRaw.length >= 10) noticeDateRaw.substring(0, 10) else continue
+        val artCode = (obj["art_code"] as? JsonPrimitive)?.content?.trim().orEmpty()
+        val cols = (obj["columns"] as? JsonArray).orEmpty().mapNotNull { c ->
+            ((c as? JsonObject)?.get("column_name") as? JsonPrimitive)?.content?.trim()?.takeIf { it.isNotBlank() }
+        }
+        val category = cols.take(2).joinToString(" / ")
+        val detailUrl = if (artCode.isNotBlank()) {
+            "https://data.eastmoney.com/notices/detail/$symbol/$artCode.html"
+        } else {
+            "https://data.eastmoney.com/notices/stock/$symbol.html"
+        }
+        val classified = AnnouncementRiskClassifier.classify(title, category)
+        out += StockAnnouncementItem(
+            id = artCode.ifBlank { "${symbol}_${pubDate}_${title.hashCode()}" },
+            symbol = symbol,
+            title = title,
+            publishDate = pubDate,
+            category = category,
+            riskLevel = classified.level,
+            riskTag = classified.tag,
+            sourceName = "东方财富",
+            detailUrl = detailUrl
+        )
+    }
+    return out
 }

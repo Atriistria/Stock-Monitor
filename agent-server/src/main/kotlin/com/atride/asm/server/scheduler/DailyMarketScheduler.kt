@@ -90,7 +90,7 @@ class DailyMarketScheduler(
     private var cachedSyncedThinking: Boolean? = null
 
     @Volatile
-    private var lastSchedulerNote: String = "调度器已就绪（09:35开盘撮合 · 10:00早盘巡检 · 14:30尾盘巡检 · 15:10盘后复盘与研究）"
+    private var lastSchedulerNote: String = "调度器已就绪（09:35开盘撮合 · 10:00早盘持仓风控 · 14:30尾盘主力选股 · 15:10盘后估值与复盘）"
 
     /**
      * 当客户端携带了有效 X-DeepSeek-Api-Key 时，同步落库到本地 H2，
@@ -229,7 +229,7 @@ class DailyMarketScheduler(
             }
         }
 
-        // 2.5 早盘 10:00–11:25 全自动持仓巡检 + 自主选股（盘中使用上一已收盘交易日 + 实时盘口价，避免被收盘门禁拦截）
+        // 2.5 早盘 10:00–11:25 持仓风控巡检（仅复核已有持仓与在途挂单，不在早盘情绪高点冲动开新仓）
         if (!time.isBefore(MORNING_PATROL_START) && time.isBefore(MORNING_PATROL_END) &&
             !hasRanToday(KV_SCHED_MORNING_PATROL, lastMorningPatrolDate, todayStr)
         ) {
@@ -238,20 +238,21 @@ class DailyMarketScheduler(
                 val closedDateStr = AShareTradingCalendar.latestClosedTradingDate(now).toString()
                 val arenaRes = autonomousCoordinator.runArenaAllPortfoliosAsync(
                     request = com.atride.asm.server.domain.ArenaRunAllRequest(
-                        maxCandidates = 4,
-                        tradeDate = closedDateStr
+                        maxCandidates = 0,
+                        tradeDate = closedDateStr,
+                        holdingsOnly = true
                     ),
                     override = unattendedOverride,
                     triggerType = AnalysisTriggerType.DAILY_AUTO
                 )
                 lastMorningPatrolDate = todayStr
                 markRanToday(KV_SCHED_MORNING_PATROL, todayStr)
-                lastSchedulerNote = "$todayStr 10:00 早盘全自动巡检已启动（${arenaRes.startedCycles.size}个组合）"
+                lastSchedulerNote = "$todayStr 10:00 早盘持仓风控巡检已启动（${arenaRes.startedCycles.size}个组合，仅巡检持仓不开新仓）"
                 logger.info(lastSchedulerNote)
             }
         }
 
-        // 2.6 尾盘 14:30–14:55 全自动持仓巡检 + 自主选股（收盘前半小时黄金窗口，盘中实时价直接撮合调仓/低吸）
+        // 2.6 尾盘 14:30–14:55 主力选股与调仓窗口（全天趋势量能基本明朗，盘中实时价直接撮合，次日 T+1 即解锁）
         if (!time.isBefore(AFTERNOON_PATROL_START) && time.isBefore(AFTERNOON_PATROL_END) &&
             !hasRanToday(KV_SCHED_AFTERNOON_PATROL, lastAfternoonPatrolDate, todayStr)
         ) {
@@ -261,14 +262,15 @@ class DailyMarketScheduler(
                 val arenaRes = autonomousCoordinator.runArenaAllPortfoliosAsync(
                     request = com.atride.asm.server.domain.ArenaRunAllRequest(
                         maxCandidates = 4,
-                        tradeDate = closedDateStr
+                        tradeDate = closedDateStr,
+                        holdingsOnly = false
                     ),
                     override = unattendedOverride,
                     triggerType = AnalysisTriggerType.DAILY_AUTO
                 )
                 lastAfternoonPatrolDate = todayStr
                 markRanToday(KV_SCHED_AFTERNOON_PATROL, todayStr)
-                lastSchedulerNote = "$todayStr 14:30 尾盘全自动巡检已启动（${arenaRes.startedCycles.size}个组合）"
+                lastSchedulerNote = "$todayStr 14:30 尾盘主力选股与持仓巡检已启动（${arenaRes.startedCycles.size}个组合）"
                 logger.info(lastSchedulerNote)
             }
         }
@@ -327,18 +329,26 @@ class DailyMarketScheduler(
             }
 
             if (!hasRanToday(KV_SCHED_POST_CLOSE_BATCH, lastPostCloseBatchDate, todayStr)) {
-                if (unattendedOverride != null && autonomousCoordinator != null) {
+                val ranAfternoonToday = hasRanToday(KV_SCHED_AFTERNOON_PATROL, lastAfternoonPatrolDate, todayStr)
+                if (ranAfternoonToday) {
+                    // 今日 14:30 尾盘主力选股已执行，盘后只做估值与每日复盘，避免同日重复选股导致反复撤单与 Token 浪费
+                    lastPostCloseBatchDate = todayStr
+                    markRanToday(KV_SCHED_POST_CLOSE_BATCH, todayStr)
+                    lastSchedulerNote = "$todayStr 15:10 盘后估值与每日复盘已完成（14:30 尾盘主力选股已执行，不重复选股）"
+                    logger.info(lastSchedulerNote)
+                } else if (unattendedOverride != null && autonomousCoordinator != null) {
                     val arenaRes = autonomousCoordinator.runArenaAllPortfoliosAsync(
                         request = com.atride.asm.server.domain.ArenaRunAllRequest(
                             maxCandidates = 4,
-                            tradeDate = todayStr
+                            tradeDate = todayStr,
+                            holdingsOnly = false
                         ),
                         override = unattendedOverride,
                         triggerType = AnalysisTriggerType.DAILY_AUTO
                     )
                     lastPostCloseBatchDate = todayStr
                     markRanToday(KV_SCHED_POST_CLOSE_BATCH, todayStr)
-                    lastSchedulerNote = "$todayStr 15:10 盘后已为 ${arenaRes.startedCycles.size} 个实验账户全自动启动 AI 自主研究"
+                    lastSchedulerNote = "$todayStr 15:10 盘后兜底选股已启动（今日未执行14:30尾盘巡检，补跑 ${arenaRes.startedCycles.size} 个组合）"
                     logger.info(lastSchedulerNote)
                 } else if (unattendedOverride == null) {
                     lastSchedulerNote = "$todayStr 盘后结算与估值已自动完成（在 App「AI分析→设置」配置 DeepSeek Key 并打开模拟组合，即可自动启用全天候无人值守选股与复盘）"

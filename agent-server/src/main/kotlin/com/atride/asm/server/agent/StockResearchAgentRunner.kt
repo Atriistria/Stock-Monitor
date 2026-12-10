@@ -16,6 +16,7 @@ import com.atride.asm.server.domain.AnalysisTriggerType
 import com.atride.asm.server.domain.CreateAnalysisRunRequest
 import com.atride.asm.server.domain.DecisionInputSnapshotRecord
 import com.atride.asm.server.domain.DecisionValidationStatus
+import com.atride.asm.server.market.AnnouncementRadarService
 import com.atride.asm.server.market.MarketDataGateway
 import com.atride.asm.server.market.RunScopedMarketCache
 import com.atride.asm.server.storage.AgentRepository
@@ -74,6 +75,7 @@ class StockResearchAgentRunner(
     private val promptVersion: String = AgentVersions.PROMPT_VERSION,
     private val strategyVersion: String = AgentVersions.STRATEGY_VERSION,
     private val portfolioReadPort: PaperPortfolioReadPort? = null,
+    private val announcementService: AnnouncementRadarService? = null,
     private val onValidatedDecision: (suspend (com.atride.asm.server.domain.StockDecisionRecord, String?) -> Unit)? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -304,7 +306,8 @@ class StockResearchAgentRunner(
             context = toolCtx,
             marketGateway = cachedGateway,
             repository = repository,
-            portfolioReadPort = portfolioReadPort
+            portfolioReadPort = portfolioReadPort,
+            announcementService = announcementService
         )
 
         val llmCalls = AtomicInteger(0)
@@ -382,8 +385,11 @@ class StockResearchAgentRunner(
             val obsMarket = toolCtx.observedMarketSnapshot
             val obsIndicators = toolCtx.observedIndicators
             val obsBenchmark = toolCtx.observedBenchmark
+            val obsAnnouncements = toolCtx.observedAnnouncements
             val unavailable = buildList {
-                addAll(AgentVersions.PHASE1_UNAVAILABLE_SOURCES)
+                add("fundamentals")
+                if (obsAnnouncements == null) add("announcements")
+                add("news")
                 if (obsBenchmark == null) add("benchmark")
             }.distinct()
 
@@ -400,7 +406,7 @@ class StockResearchAgentRunner(
                 benchmarkSnapshotJson = obsBenchmark?.let { json.encodeToString(it) },
                 dataSourcesUsed = toolCtx.dataSourcesUsed,
                 unavailableSources = unavailable,
-                dataQualityJson = """{"marketQuality":"${obsMarket?.dataQuality ?: "MISSING"}","toolCallCount":${toolCtx.toolCallCount}}""",
+                dataQualityJson = """{"marketQuality":"${obsMarket?.dataQuality ?: "MISSING"}","toolCallCount":${toolCtx.toolCallCount},"announcementsChecked":${obsAnnouncements != null}}""",
                 createdAt = doneStr
             )
             repository.saveInputSnapshot(frozenSnapshot)
@@ -424,7 +430,8 @@ class StockResearchAgentRunner(
                 strategyVersion = run.strategyVersion,
                 triggerType = run.triggerType,
                 rerunReason = run.rerunReason,
-                now = nowDone
+                now = nowDone,
+                observedAnnouncements = obsAnnouncements
             )
             repository.saveDecisionAsLatestForDate(decision)
 
@@ -519,6 +526,12 @@ class StockResearchAgentRunner(
         return pf?.let { PromptProfileRegistry.resolve(it.promptProfileId, it.customStrategyDirective) }
     }
 
+    private fun resolveLatestReviewForPortfolio(portfolioId: String?): SelfReviewMemoryItem? {
+        val port = portfolioReadPort ?: return null
+        val pf = if (!portfolioId.isNullOrBlank()) port.getPortfolioById(portfolioId) else port.getActivePortfolio()
+        return pf?.let { port.getLatestSelfReview(it.id) }
+    }
+
     private fun buildIdempotencyKey(
         portfolioId: String?,
         symbol: String,
@@ -536,12 +549,22 @@ class StockResearchAgentRunner(
         appendLine("- portfolioId: ${run.portfolioId ?: "default"}")
         appendLine("- strategyVersion: ${run.strategyVersion}")
         appendLine("- promptVersion: ${run.promptVersion}")
-        appendLine("- analysisScope: ${AgentVersions.PHASE1_ANALYSIS_SCOPE}（当前无财报、公司公告与新闻数据源）")
+        appendLine("- analysisScope: 技术面 + 公司公告排雷（可调用 `get_announcements`；仍无完整财报财务细节与实时新闻）")
+        val latestReview = resolveLatestReviewForPortfolio(run.portfolioId)
+        val activeRules = latestReview?.nextSessionRules?.filter { it.isNotBlank() }?.take(3).orEmpty()
+        if (activeRules.isNotEmpty()) {
+            appendLine()
+            appendLine("【你上一次复盘（${latestReview!!.tradeDate}）留给自己的交易纪律（软约束）】")
+            activeRules.forEachIndexed { idx, rule ->
+                appendLine("${idx + 1}. $rule")
+            }
+            appendLine("（注：原则上应遵守你此前为自己定下的纪律以保持执行连贯性；若今日该股的真实数据与结构充分证明某条纪律不适用，允许偏离，但请在 summary 或 evidence 中简要说明破例依据。）")
+        }
         appendLine()
         appendLine("【任务目标】")
-        appendLine("请自主调用注册给你的只读工具研究该股票在 ${run.tradeDate} 收盘后的真实市场数据与你所在账户的状态：")
+        appendLine("请自主调用注册给你的只读工具研究该股票在 ${run.tradeDate} 收盘后的真实市场数据、近期公告风险与你所在账户的状态：")
         appendLine("1. 必须先调用 `get_market_snapshot` 核实原始未复权收盘价与交易状态；若缺失或停牌直接输出 `INSUFFICIENT_DATA`；")
-        appendLine("2. 之后完全由你自主决定分析方法与要调用的工具（`get_technical_indicators`、`get_daily_bars`、`get_benchmark_context`、`get_paper_position`、`get_portfolio_summary`、`get_decision_history`、`get_performance_feedback`、`get_strategy_config`）；")
+        appendLine("2. 之后完全由你自主决定分析方法与要调用的工具（`get_technical_indicators`、`get_daily_bars`、`get_benchmark_context`、`get_announcements`、`get_paper_position`、`get_portfolio_summary`、`get_decision_history`、`get_performance_feedback`、`get_strategy_config`）；准备给出 BUY 或评估持仓风控前建议调用 `get_announcements` 排查近 14 日立案/退市/减持/预亏公告及财报窗口；")
         appendLine("3. 收集足够信息后停止工具调用，直接输出严格符合 Schema 的 JSON 决策对象。")
     }
 

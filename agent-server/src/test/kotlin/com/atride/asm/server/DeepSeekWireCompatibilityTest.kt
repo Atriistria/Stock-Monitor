@@ -26,7 +26,7 @@ import kotlin.time.Clock
 class DeepSeekWireCompatibilityTest {
 
     @Test
-    fun thinkingModeMultiTurnToolCalling_preservesReasoningContentAndEncodesAll9ReadOnlyTools() {
+    fun thinkingModeMultiTurnToolCalling_preservesReasoningContentAndEncodesAll10ReadOnlyTools() {
         val tempDb = File.createTempFile("wire_test_", ".db").apply { deleteOnExit() }
         val repo = SqliteAgentRepository(tempDb.absolutePath)
         val ctx = ToolExecutionContext(
@@ -46,7 +46,7 @@ class DeepSeekWireCompatibilityTest {
         }
         val registry = StockResearchToolFactory.createToolRegistry(ctx, dummyGateway, repo)
         val descriptors = registry.tools.map { it.descriptor }
-        assertEquals(9, descriptors.size)
+        assertEquals(10, descriptors.size)
 
         val now = Clock.System.now()
         val prompt = Prompt(
@@ -85,7 +85,7 @@ class DeepSeekWireCompatibilityTest {
         assertFalse(payloadThinking.containsKey("temperature"))
 
         val toolsArr = payloadThinking["tools"]!!.jsonArray
-        assertEquals(9, toolsArr.size)
+        assertEquals(10, toolsArr.size)
         val toolNames = toolsArr.map { it.jsonObject["function"]!!.jsonObject["name"]!!.jsonPrimitive.content }
         assertTrue(toolNames.containsAll(StockResearchToolFactory.REGISTERED_TOOL_NAMES))
 
