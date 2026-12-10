@@ -33,5 +33,7 @@ agent-server/data/
 
 # Design documents, notes & mockup assets
 *.md
+!README.md
+!README_EN.md
 docs/
 assets/
