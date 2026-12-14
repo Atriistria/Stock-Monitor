@@ -9,6 +9,7 @@ import com.atride.asm.core.model.PaperPortfolio
 import com.atride.asm.core.model.PaperRiskConfig
 import com.atride.asm.core.model.PortfolioDashboard
 import com.atride.asm.core.model.PortfolioMode
+import com.atride.asm.core.model.PortfolioSelfReviewItem
 import com.atride.asm.core.model.PromptProfileId
 import com.atride.asm.core.model.RefreshValuationResult
 import com.atride.asm.core.model.SettleOrdersResult
@@ -56,6 +57,7 @@ interface PaperTradingRepository {
     suspend fun startAutonomousCycle(portfolioId: String? = null, maxCandidates: Int = 4): ApiResult<AutonomousCycleItem>
     suspend fun getAutonomousCycle(cycleId: String): ApiResult<AutonomousCycleItem>
     suspend fun runArenaAllPortfolios(maxCandidates: Int = 4): ApiResult<ArenaRunAllResult>
+    suspend fun triggerManualSelfReview(portfolioId: String): ApiResult<PortfolioSelfReviewItem>
 }
 
 class PaperTradingRepositoryImpl(
@@ -132,4 +134,7 @@ class PaperTradingRepositoryImpl(
 
     override suspend fun runArenaAllPortfolios(maxCandidates: Int): ApiResult<ArenaRunAllResult> =
         agentServerApiClient.runArenaAllPortfolios(maxCandidates)
+
+    override suspend fun triggerManualSelfReview(portfolioId: String): ApiResult<PortfolioSelfReviewItem> =
+        agentServerApiClient.triggerManualSelfReview(portfolioId)
 }

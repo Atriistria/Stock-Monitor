@@ -13,6 +13,15 @@ data class AnnouncementRiskBadge(
     val tag: String
 )
 
+enum class WatchlistSortMode {
+    DEFAULT,
+    PRICE_DESC,
+    PRICE_ASC,
+    CHANGE_DESC,
+    CHANGE_ASC,
+    RISK_FIRST
+}
+
 enum class RadarSignalFilter(val label: String) {
     ALL("全部信号"),
     BUY("买入候选"),
@@ -39,6 +48,8 @@ data class WatchlistUiState(
     val stocks: List<Stock> = emptyList(),
     val latestDecisions: Map<String, StockDecision> = emptyMap(),
     val announcementRisks: Map<String, AnnouncementRiskBadge> = emptyMap(),
+    val pinnedSymbols: Set<String> = emptySet(),
+    val sortMode: WatchlistSortMode = WatchlistSortMode.DEFAULT,
     val radarStats: RadarSignalStats = RadarSignalStats(),
     val selectedGroup: String = "全部",
     val availableGroups: List<String> = listOf("全部", "A股", "港美股", "重点监控"),

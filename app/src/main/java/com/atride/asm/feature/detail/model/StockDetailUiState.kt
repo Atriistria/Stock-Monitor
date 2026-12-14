@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.atride.asm.core.model.AgentRunSummary
 import com.atride.asm.core.model.AnnouncementDocumentContent
 import com.atride.asm.core.model.CandleBar
+import com.atride.asm.core.model.PaperPosition
 import com.atride.asm.core.model.Stock
 import com.atride.asm.core.model.StockAnnouncementDigest
 import com.atride.asm.core.model.StockAnnouncementItem
@@ -30,6 +31,7 @@ data class StockDetailUiState(
     val stock: Stock? = null,
     val isLoading: Boolean = true,
     val isWatched: Boolean = false,
+    val heldPosition: PaperPosition? = null,
     val selectedPeriod: ChartPeriod = ChartPeriod.DAILY,
     val selectedBottomSection: DetailBottomSection = DetailBottomSection.AI_DECISION,
     val isChartLoading: Boolean = false,

@@ -24,6 +24,25 @@ enum class OrdersSectionMode(val label: String) {
     FILLS("成交明细")
 }
 
+enum class TradeSideFilter(val label: String) {
+    ALL("全部方向"),
+    BUY("买入"),
+    SELL("卖出")
+}
+
+enum class OrderStatusFilter(val label: String) {
+    ALL("全部状态"),
+    ACTIVE("待成交"),
+    FILLED("已成交"),
+    EXCEPTION("撤单/拒单")
+}
+
+enum class FillPnlFilter(val label: String) {
+    ALL("全部盈亏"),
+    PROFIT("盈利"),
+    LOSS("亏损")
+}
+
 data class SimulationUiState(
     val isLoading: Boolean = false,
     val isSwitchingPortfolio: Boolean = false,
@@ -36,6 +55,10 @@ data class SimulationUiState(
     val selectedSubTab: SimulationSubTab = SimulationSubTab.OVERVIEW,
     val selectedRange: EquityRange = EquityRange.ALL,
     val ordersSectionMode: OrdersSectionMode = OrdersSectionMode.ORDERS,
+    val orderSideFilter: TradeSideFilter = TradeSideFilter.ALL,
+    val orderStatusFilter: OrderStatusFilter = OrderStatusFilter.ALL,
+    val fillSideFilter: TradeSideFilter = TradeSideFilter.ALL,
+    val fillPnlFilter: FillPnlFilter = FillPnlFilter.ALL,
     val isSettingsDialogVisible: Boolean = false,
     val isCreatePortfolioDialogVisible: Boolean = false,
     val isResetDialogVisible: Boolean = false,

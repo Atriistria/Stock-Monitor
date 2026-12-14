@@ -10,9 +10,11 @@ import com.atride.asm.core.network.ApiResult
 import com.atride.asm.data.repository.DecisionRepository
 import com.atride.asm.data.repository.PaperTradingRepository
 import com.atride.asm.data.repository.WatchlistRepository
+import com.atride.asm.feature.simulation.model.FillPnlFilter
 import com.atride.asm.feature.simulation.model.SimulationUiEffect
 import com.atride.asm.feature.simulation.model.SimulationUiIntent
 import com.atride.asm.feature.simulation.model.SimulationUiState
+import com.atride.asm.feature.simulation.model.TradeSideFilter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -55,6 +57,25 @@ class SimulationViewModel(
             is SimulationUiIntent.SelectSubTab -> setState { copy(selectedSubTab = intent.tab) }
             is SimulationUiIntent.SelectEquityRange -> setState { copy(selectedRange = intent.range) }
             is SimulationUiIntent.SelectOrdersSection -> setState { copy(ordersSectionMode = intent.mode) }
+            is SimulationUiIntent.SelectOrderSideFilter -> setState { copy(orderSideFilter = intent.filter) }
+            is SimulationUiIntent.SelectOrderStatusFilter -> setState { copy(orderStatusFilter = intent.filter) }
+            is SimulationUiIntent.SelectFillSideFilter -> setState {
+                copy(
+                    fillSideFilter = intent.filter,
+                    fillPnlFilter = if (intent.filter == TradeSideFilter.BUY) FillPnlFilter.ALL else fillPnlFilter
+                )
+            }
+            is SimulationUiIntent.SelectFillPnlFilter -> setState {
+                copy(
+                    fillPnlFilter = intent.filter,
+                    fillSideFilter = if (intent.filter != FillPnlFilter.ALL && fillSideFilter == TradeSideFilter.BUY) {
+                        TradeSideFilter.ALL
+                    } else {
+                        fillSideFilter
+                    }
+                )
+            }
+            SimulationUiIntent.TriggerManualSelfReview -> triggerManualSelfReview()
             is SimulationUiIntent.SwitchPortfolioMode -> switchMode(intent.mode)
             SimulationUiIntent.SettlePendingOrders -> settleOrders()
             SimulationUiIntent.RefreshValuationAndEval -> refreshValuation()
@@ -565,6 +586,33 @@ class SimulationViewModel(
             is ApiResult.Error -> {
                 setState { copy(isActionRunning = false, actionStatusText = null) }
                 sendEffect(SimulationUiEffect.ShowToast("撤单失败：${res.message}"))
+            }
+            ApiResult.Loading -> Unit
+        }
+    }
+
+    private suspend fun triggerManualSelfReview() {
+        if (currentState.isActionRunning) return
+        val pfId = currentState.dashboard?.portfolio?.id ?: return
+        setState {
+            copy(
+                isActionRunning = true,
+                actionStatusText = "AI 正在对照真实账本生成即时复盘报告..."
+            )
+        }
+        when (val res = paperTradingRepository.triggerManualSelfReview(pfId)) {
+            is ApiResult.Success -> {
+                setState { copy(isActionRunning = false, actionStatusText = null) }
+                sendEffect(
+                    SimulationUiEffect.ShowToast(
+                        "已完成 ${res.data.tradeDate} 即时复盘（自评 ${res.data.selfScore} 分）"
+                    )
+                )
+                loadDashboard(showSpinner = false, portfolioId = pfId)
+            }
+            is ApiResult.Error -> {
+                setState { copy(isActionRunning = false, actionStatusText = null) }
+                sendEffect(SimulationUiEffect.ShowToast("立即复盘失败：${res.message}"))
             }
             ApiResult.Loading -> Unit
         }

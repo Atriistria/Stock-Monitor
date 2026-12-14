@@ -28,6 +28,8 @@ import kotlin.math.abs
 interface WatchlistRepository {
     fun getWatchlist(): Flow<List<Stock>>
     fun isWatched(symbol: String): Flow<Boolean>
+    fun observePinnedSymbols(): Flow<Set<String>> = kotlinx.coroutines.flow.flowOf(emptySet())
+    suspend fun togglePinSymbol(symbol: String): Boolean = false
     suspend fun findStock(symbol: String): Stock?
     suspend fun addStock(stock: Stock)
     suspend fun removeStock(symbol: String)
@@ -82,6 +84,31 @@ class WatchlistRepositoryImpl(
     override fun isWatched(symbol: String): Flow<Boolean> =
         watchlistDao.observeIsWatched(symbol)
 
+    override fun observePinnedSymbols(): Flow<Set<String>> =
+        appMetaDao.observeValue(META_KEY_PINNED).map { raw ->
+            parsePinnedSet(raw)
+        }
+
+    override suspend fun togglePinSymbol(symbol: String): Boolean = withContext(Dispatchers.IO) {
+        val current = parsePinnedSet(appMetaDao.getValue(META_KEY_PINNED)).toMutableSet()
+        val nowPinned = if (current.contains(symbol)) {
+            current.remove(symbol)
+            false
+        } else {
+            current.add(symbol)
+            true
+        }
+        appMetaDao.upsert(AppMetaEntity(META_KEY_PINNED, current.joinToString(",")))
+        nowPinned
+    }
+
+    private fun parsePinnedSet(raw: String?): Set<String> =
+        raw.orEmpty()
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
+
     override suspend fun findStock(symbol: String): Stock? = withContext(Dispatchers.IO) {
         ensureSeeded()
         watchlistDao.findBySymbol(symbol)?.toDomain()
@@ -97,6 +124,10 @@ class WatchlistRepositoryImpl(
     override suspend fun removeStock(symbol: String) = withContext(Dispatchers.IO) {
         ensureSeeded()
         watchlistDao.deleteBySymbol(symbol)
+        val pinned = parsePinnedSet(appMetaDao.getValue(META_KEY_PINNED))
+        if (symbol in pinned) {
+            appMetaDao.upsert(AppMetaEntity(META_KEY_PINNED, (pinned - symbol).joinToString(",")))
+        }
     }
 
     override suspend fun searchStocks(keyword: String): ApiResult<List<StockSearchCandidate>> =
@@ -207,5 +238,6 @@ class WatchlistRepositoryImpl(
 
     private companion object {
         const val META_KEY_SEEDED = "watchlist_seeded"
+        const val META_KEY_PINNED = "watchlist_pinned_symbols"
     }
 }

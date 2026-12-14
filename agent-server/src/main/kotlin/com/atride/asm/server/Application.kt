@@ -272,7 +272,8 @@ fun main() {
             scheduler = scheduler,
             autonomousCoordinator = autonomousCoordinator,
             regimeAndHealthService = regimeAndHealthService,
-            announcementRadarService = announcementRadarService
+            announcementRadarService = announcementRadarService,
+            selfReviewAgent = selfReviewAgent
         )
     }.start(wait = true)
 }
@@ -287,7 +288,8 @@ fun Application.configureAgentServer(
     scheduler: DailyMarketScheduler,
     autonomousCoordinator: AutonomousTradingCoordinator,
     regimeAndHealthService: MarketRegimeAndHealthService? = null,
-    announcementRadarService: AnnouncementRadarService? = null
+    announcementRadarService: AnnouncementRadarService? = null,
+    selfReviewAgent: PortfolioSelfReviewAgent? = null
 ) {
     val isoFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ssXXX")
 
@@ -651,6 +653,53 @@ fun Application.configureAgentServer(
         get("/api/v1/portfolios/{id}/self-reviews") {
             val pfId = call.parameters["id"].orEmpty()
             call.respond(paperRepo.listSelfReviews(pfId, limit = 20))
+        }
+
+        post("/api/v1/portfolios/{id}/self-review") {
+            val pfId = call.parameters["id"].orEmpty()
+            val override = extractLlmOverride(call)
+            val agent = selfReviewAgent
+            if (agent == null) {
+                call.respond(
+                    HttpStatusCode.ServiceUnavailable,
+                    ApiErrorResponse("SELF_REVIEW_UNAVAILABLE", "AI 复盘模块未初始化")
+                )
+                return@post
+            }
+            if (paperRepo.getPortfolio(pfId) == null) {
+                call.respond(
+                    HttpStatusCode.NotFound,
+                    ApiErrorResponse("NOT_FOUND", "未找到模拟账户 $pfId")
+                )
+                return@post
+            }
+            val now = AShareTradingCalendar.nowShanghai()
+            val today = now.toLocalDate()
+            val tradeDate = if (AShareTradingCalendar.isTradingDay(today)) {
+                today.toString()
+            } else {
+                AShareTradingCalendar.previousTradingDay(today).toString()
+            }
+            val generated = withContext(Dispatchers.IO) {
+                agent.generateAutoReviewIfNeeded(
+                    portfolioId = pfId,
+                    tradeDate = tradeDate,
+                    triggerSource = "USER_MANUAL",
+                    override = override,
+                    force = true
+                )
+            }
+            if (generated == null) {
+                call.respond(
+                    HttpStatusCode.BadRequest,
+                    ApiErrorResponse(
+                        "SELF_REVIEW_SKIPPED",
+                        "无法生成复盘：请确认已配置 DeepSeek API Key，且该模拟账户至少存在持仓、委托、成交或历史决策记录。"
+                    )
+                )
+            } else {
+                call.respond(HttpStatusCode.OK, generated)
+            }
         }
 
         get("/api/v1/arena/comparison") {

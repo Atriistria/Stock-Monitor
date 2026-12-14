@@ -12,6 +12,11 @@ sealed interface SimulationUiIntent : UiIntent {
     data class SelectSubTab(val tab: SimulationSubTab) : SimulationUiIntent
     data class SelectEquityRange(val range: EquityRange) : SimulationUiIntent
     data class SelectOrdersSection(val mode: OrdersSectionMode) : SimulationUiIntent
+    data class SelectOrderSideFilter(val filter: TradeSideFilter) : SimulationUiIntent
+    data class SelectOrderStatusFilter(val filter: OrderStatusFilter) : SimulationUiIntent
+    data class SelectFillSideFilter(val filter: TradeSideFilter) : SimulationUiIntent
+    data class SelectFillPnlFilter(val filter: FillPnlFilter) : SimulationUiIntent
+    data object TriggerManualSelfReview : SimulationUiIntent
     data class SwitchPortfolioMode(val mode: PortfolioMode) : SimulationUiIntent
     data object SettlePendingOrders : SimulationUiIntent
     data object RefreshValuationAndEval : SimulationUiIntent

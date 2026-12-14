@@ -17,6 +17,7 @@ import com.atride.asm.data.repository.WatchlistRepository
 import com.atride.asm.feature.watchlist.model.AnnouncementRiskBadge
 import com.atride.asm.feature.watchlist.model.RadarSignalFilter
 import com.atride.asm.feature.watchlist.model.RadarSignalStats
+import com.atride.asm.feature.watchlist.model.WatchlistSortMode
 import com.atride.asm.feature.watchlist.model.WatchlistUiEffect
 import com.atride.asm.feature.watchlist.model.WatchlistUiIntent
 import com.atride.asm.feature.watchlist.model.WatchlistUiState
@@ -53,7 +54,10 @@ class WatchlistViewModel(
         when (intent) {
             is WatchlistUiIntent.SelectGroup -> {
                 setState {
-                    val filtered = applyFilters(allStocks, latestDecisionMap, intent.group, selectedSignalFilter)
+                    val filtered = applyFiltersAndSort(
+                        allStocks, latestDecisionMap, announcementRisks, pinnedSymbols,
+                        intent.group, selectedSignalFilter, sortMode
+                    )
                     copy(
                         selectedGroup = intent.group,
                         stocks = filtered,
@@ -64,7 +68,10 @@ class WatchlistViewModel(
             }
             is WatchlistUiIntent.SelectSignalFilter -> {
                 setState {
-                    val filtered = applyFilters(allStocks, latestDecisionMap, selectedGroup, intent.filter)
+                    val filtered = applyFiltersAndSort(
+                        allStocks, latestDecisionMap, announcementRisks, pinnedSymbols,
+                        selectedGroup, intent.filter, sortMode
+                    )
                     copy(
                         selectedSignalFilter = intent.filter,
                         stocks = filtered,
@@ -72,6 +79,40 @@ class WatchlistViewModel(
                             ?: filtered.firstOrNull()
                     )
                 }
+            }
+            WatchlistUiIntent.CyclePriceSort -> {
+                val next = when (currentState.sortMode) {
+                    WatchlistSortMode.PRICE_DESC -> WatchlistSortMode.PRICE_ASC
+                    WatchlistSortMode.PRICE_ASC -> WatchlistSortMode.DEFAULT
+                    else -> WatchlistSortMode.PRICE_DESC
+                }
+                applySortMode(next)
+            }
+            WatchlistUiIntent.CycleChangeSort -> {
+                val next = when (currentState.sortMode) {
+                    WatchlistSortMode.CHANGE_DESC -> WatchlistSortMode.CHANGE_ASC
+                    WatchlistSortMode.CHANGE_ASC -> WatchlistSortMode.DEFAULT
+                    else -> WatchlistSortMode.CHANGE_DESC
+                }
+                applySortMode(next)
+            }
+            WatchlistUiIntent.ToggleRiskSort -> {
+                val next = if (currentState.sortMode == WatchlistSortMode.RISK_FIRST) {
+                    WatchlistSortMode.DEFAULT
+                } else {
+                    WatchlistSortMode.RISK_FIRST
+                }
+                applySortMode(next)
+            }
+            is WatchlistUiIntent.TogglePin -> {
+                val pinned = watchlistRepository.togglePinSymbol(intent.symbol)
+                sendEffect(WatchlistUiEffect.ShowToast(if (pinned) "已置顶 ${intent.symbol}" else "已取消置顶"))
+            }
+            is WatchlistUiIntent.AskAi -> {
+                sendEffect(WatchlistUiEffect.NavigateToAskAi(intent.symbol))
+            }
+            is WatchlistUiIntent.CreateTask -> {
+                sendEffect(WatchlistUiEffect.NavigateToCreateTask(intent.symbol))
             }
             is WatchlistUiIntent.SelectStock -> {
                 setState { copy(selectedStock = intent.stock) }
@@ -207,13 +248,29 @@ class WatchlistViewModel(
         }
     }
 
+    private fun applySortMode(nextMode: WatchlistSortMode) {
+        setState {
+            val filtered = applyFiltersAndSort(
+                allStocks, latestDecisionMap, announcementRisks, pinnedSymbols,
+                selectedGroup, selectedSignalFilter, nextMode
+            )
+            copy(
+                sortMode = nextMode,
+                stocks = filtered,
+                selectedStock = filtered.firstOrNull { it.symbol == selectedStock?.symbol }
+                    ?: filtered.firstOrNull()
+            )
+        }
+    }
+
     private fun observeWatchlistAndDecisions() {
         combine(
             watchlistRepository.getWatchlist(),
-            decisionRepository.observeLatestDecisionsBySymbol()
-        ) { stocks, decisionMap ->
-            stocks to decisionMap
-        }.onEach { (stocks, decisionMap) ->
+            decisionRepository.observeLatestDecisionsBySymbol(),
+            watchlistRepository.observePinnedSymbols()
+        ) { stocks, decisionMap, pinned ->
+            Triple(stocks, decisionMap, pinned)
+        }.onEach { (stocks, decisionMap, pinned) ->
             val watchlistChanged = stocks.map { it.symbol } != allStocks.map { it.symbol }
             allStocks = stocks
             latestDecisionMap = decisionMap
@@ -223,10 +280,14 @@ class WatchlistViewModel(
             }
             val stats = computeStats(stocks, decisionMap)
             setState {
-                val filtered = applyFilters(stocks, decisionMap, selectedGroup, selectedSignalFilter)
+                val filtered = applyFiltersAndSort(
+                    stocks, decisionMap, announcementRisks, pinned,
+                    selectedGroup, selectedSignalFilter, sortMode
+                )
                 copy(
                     stocks = filtered,
                     latestDecisions = decisionMap,
+                    pinnedSymbols = pinned,
                     radarStats = stats,
                     selectedStock = filtered.firstOrNull { it.symbol == selectedStock?.symbol }
                         ?: filtered.firstOrNull()
@@ -274,7 +335,16 @@ class WatchlistViewModel(
                     }
                 }.awaitAll().filterNotNull().toMap()
             }
-            setState { copy(announcementRisks = found) }
+            setState {
+                val filtered = applyFiltersAndSort(
+                    allStocks, latestDecisionMap, found, pinnedSymbols,
+                    selectedGroup, selectedSignalFilter, sortMode
+                )
+                copy(
+                    announcementRisks = found,
+                    stocks = filtered
+                )
+            }
         }
     }
 
@@ -310,11 +380,14 @@ class WatchlistViewModel(
         )
     }
 
-    private fun applyFilters(
+    private fun applyFiltersAndSort(
         list: List<Stock>,
         decisions: Map<String, StockDecision>,
+        risks: Map<String, AnnouncementRiskBadge>,
+        pinnedSymbols: Set<String>,
         group: String,
-        signalFilter: RadarSignalFilter
+        signalFilter: RadarSignalFilter,
+        sortMode: WatchlistSortMode
     ): List<Stock> {
         val byGroup = when (group) {
             "A股" -> list.filter { it.market == MarketType.A_SHARE }
@@ -322,7 +395,7 @@ class WatchlistViewModel(
             "重点监控" -> list.filter { it.isMonitored || it.hasNewAiEvent }
             else -> list
         }
-        return when (signalFilter) {
+        val filtered = when (signalFilter) {
             RadarSignalFilter.ALL -> byGroup
             RadarSignalFilter.BUY -> byGroup.filter { decisions[it.symbol]?.action == DecisionAction.BUY }
             RadarSignalFilter.HOLD -> byGroup.filter { decisions[it.symbol]?.action == DecisionAction.HOLD }
@@ -335,5 +408,22 @@ class WatchlistViewModel(
                 decisions[it.symbol]?.action == DecisionAction.INSUFFICIENT_DATA
             }
         }
+        val sortedByMode = when (sortMode) {
+            WatchlistSortMode.DEFAULT -> filtered
+            WatchlistSortMode.PRICE_DESC -> filtered.sortedByDescending { it.currentPrice }
+            WatchlistSortMode.PRICE_ASC -> filtered.sortedBy { it.currentPrice }
+            WatchlistSortMode.CHANGE_DESC -> filtered.sortedByDescending { it.changeRate }
+            WatchlistSortMode.CHANGE_ASC -> filtered.sortedBy { it.changeRate }
+            WatchlistSortMode.RISK_FIRST -> filtered.sortedByDescending { stock ->
+                when (risks[stock.symbol]?.level) {
+                    AnnouncementRiskLevel.FATAL -> 3
+                    AnnouncementRiskLevel.WARNING -> 2
+                    else -> if (stock.hasNewAiEvent) 1 else 0
+                }
+            }
+        }
+        if (pinnedSymbols.isEmpty()) return sortedByMode
+        val (pinned, others) = sortedByMode.partition { it.symbol in pinnedSymbols }
+        return pinned + others
     }
 }

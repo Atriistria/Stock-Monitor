@@ -131,10 +131,13 @@ class StockApiServiceImpl(
                     String.format(Locale.US, "%.0f亿", totalTurnoverYuan / 100_000_000.0)
             }
 
+            val (isOpen, sessionLabel) = com.atride.asm.core.calendar.AShareTradingCalendar
+                .marketSessionStatus(marketType)
             MarketOverview(
                 marketType = marketType,
                 connectionStatus = if (indices.isNotEmpty()) "东方财富实时行情" else "暂未获取到指数数据",
-                isMarketOpen = true,
+                isMarketOpen = isOpen,
+                sessionLabel = sessionLabel,
                 lastUpdateTime = latestTime.ifBlank { "—" },
                 indices = indices,
                 upCount = upCount,

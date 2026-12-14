@@ -1,5 +1,6 @@
 package com.atride.asm.core.calendar
 
+import com.atride.asm.core.model.MarketType
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
@@ -12,13 +13,27 @@ import java.time.ZonedDateTime
 object AShareTradingCalendar {
 
     val ZONE_SHANGHAI: ZoneId = ZoneId.of("Asia/Shanghai")
+    val ZONE_HONG_KONG: ZoneId = ZoneId.of("Asia/Hong_Kong")
+    val ZONE_NEW_YORK: ZoneId = ZoneId.of("America/New_York")
 
     /** A 股收盘后确认日线数据完整的保守缓冲区（15:00 收盘 + 5 分钟行情落盘缓冲）。 */
     val POST_CLOSE_CONFIRM_TIME: LocalTime = LocalTime.of(15, 5)
+    private val CALL_AUCTION_START: LocalTime = LocalTime.of(9, 15)
     private val MORNING_OPEN: LocalTime = LocalTime.of(9, 15)
+    private val CONTINUOUS_AM_START: LocalTime = LocalTime.of(9, 30)
     private val MORNING_CLOSE: LocalTime = LocalTime.of(11, 30)
     private val AFTERNOON_OPEN: LocalTime = LocalTime.of(13, 0)
     private val AFTERNOON_CLOSE: LocalTime = LocalTime.of(15, 0)
+
+    enum class MarketSession(val uiLabel: String, val isLive: Boolean) {
+        PRE_MARKET("盘前", false),
+        CALL_AUCTION("竞价中", true),
+        CONTINUOUS_AM("交易中", true),
+        LUNCH_BREAK("午休", false),
+        CONTINUOUS_PM("交易中", true),
+        POST_CLOSE("已收盘", false),
+        CLOSED_HOLIDAY("休市", false)
+    }
 
     /**
      * 2026–2027 年沪深交易所主要法定休市日表（周六/周日由 isTradingDay 自动休市，即便法定调休上班 A 股亦不开市）。
@@ -161,5 +176,74 @@ object AShareTradingCalendar {
         val inMorning = !t.isBefore(MORNING_OPEN) && !t.isAfter(MORNING_CLOSE)
         val inAfternoon = !t.isBefore(AFTERNOON_OPEN) && !t.isAfter(AFTERNOON_CLOSE)
         return inMorning || inAfternoon
+    }
+
+    /**
+     * 判断当前 A 股精确交易时段。
+     */
+    fun currentSession(
+        now: ZonedDateTime = nowShanghai(),
+        extraHolidays: Set<LocalDate> = emptySet()
+    ): MarketSession {
+        val shanghaiNow = now.withZoneSameInstant(ZONE_SHANGHAI)
+        if (!isTradingDay(shanghaiNow.toLocalDate(), extraHolidays)) {
+            return MarketSession.CLOSED_HOLIDAY
+        }
+        val t = shanghaiNow.toLocalTime()
+        return when {
+            t.isBefore(CALL_AUCTION_START) -> MarketSession.PRE_MARKET
+            t.isBefore(CONTINUOUS_AM_START) -> MarketSession.CALL_AUCTION
+            !t.isAfter(MORNING_CLOSE) -> MarketSession.CONTINUOUS_AM
+            t.isBefore(AFTERNOON_OPEN) -> MarketSession.LUNCH_BREAK
+            !t.isAfter(AFTERNOON_CLOSE) -> MarketSession.CONTINUOUS_PM
+            else -> MarketSession.POST_CLOSE
+        }
+    }
+
+    /**
+     * 返回指定市场在 [now] 时刻的 `(isOpen, sessionLabel)`，用于行情顶栏状态灯与状态标签。
+     */
+    fun marketSessionStatus(
+        marketType: MarketType,
+        now: ZonedDateTime = nowShanghai(),
+        extraHolidays: Set<LocalDate> = emptySet()
+    ): Pair<Boolean, String> = when (marketType) {
+        MarketType.A_SHARE -> {
+            val session = currentSession(now, extraHolidays)
+            session.isLive to session.uiLabel
+        }
+        MarketType.HK_SHARE -> {
+            val hkNow = now.withZoneSameInstant(ZONE_HONG_KONG)
+            val dow = hkNow.dayOfWeek
+            if (dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY) {
+                false to "休市"
+            } else {
+                val t = hkNow.toLocalTime()
+                when {
+                    t.isBefore(LocalTime.of(9, 0)) -> false to "盘前"
+                    t.isBefore(LocalTime.of(9, 30)) -> true to "竞价中"
+                    !t.isAfter(LocalTime.of(12, 0)) -> true to "交易中"
+                    t.isBefore(LocalTime.of(13, 0)) -> false to "午休"
+                    !t.isAfter(LocalTime.of(16, 0)) -> true to "交易中"
+                    else -> false to "已收盘"
+                }
+            }
+        }
+        MarketType.US_SHARE -> {
+            val nyNow = now.withZoneSameInstant(ZONE_NEW_YORK)
+            val dow = nyNow.dayOfWeek
+            if (dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY) {
+                false to "休市"
+            } else {
+                val t = nyNow.toLocalTime()
+                when {
+                    t.isBefore(LocalTime.of(4, 0)) -> false to "已收盘"
+                    t.isBefore(LocalTime.of(9, 30)) -> false to "盘前"
+                    !t.isAfter(LocalTime.of(16, 0)) -> true to "交易中"
+                    !t.isAfter(LocalTime.of(20, 0)) -> false to "盘后"
+                    else -> false to "已收盘"
+                }
+            }
+        }
     }
 }

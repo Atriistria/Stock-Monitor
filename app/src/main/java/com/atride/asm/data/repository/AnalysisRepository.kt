@@ -25,6 +25,7 @@ import java.util.UUID
 interface AnalysisRepository {
     fun getMessages(): Flow<List<AnalysisMessage>>
     suspend fun sendMessage(query: String, symbol: String? = null)
+    suspend fun clearMessages() = Unit
 }
 
 class AnalysisRepositoryImpl(
@@ -54,6 +55,11 @@ class AnalysisRepositoryImpl(
 
     override fun getMessages(): Flow<List<AnalysisMessage>> =
         messageDao.observeAll().map { list -> list.map { it.toDomain() } }
+
+    override suspend fun clearMessages() = withContext(Dispatchers.IO) {
+        ensureSeeded()
+        messageDao.deleteAll()
+    }
 
     override suspend fun sendMessage(query: String, symbol: String?) = withContext(Dispatchers.IO) {
         ensureSeeded()

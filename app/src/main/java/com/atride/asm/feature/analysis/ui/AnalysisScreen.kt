@@ -1,5 +1,8 @@
 package com.atride.asm.feature.analysis.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -71,6 +74,7 @@ import com.atride.asm.ui.StockMonitorAdaptiveThemePreview
 import com.atride.asm.ui.StockMonitorPreview
 import com.atride.asm.ui.ThemePreviews
 import com.atride.asm.ui.component.FintechHairline
+import com.atride.asm.ui.component.StockSearchDialog
 import com.atride.asm.ui.theme.AiAccent
 import com.atride.asm.ui.theme.AiAccentContainer
 import com.atride.asm.ui.theme.AppIcons
@@ -125,6 +129,20 @@ fun AnalysisScreen(
         onIntent = viewModel::sendIntent
     )
 
+    if (state.isStockSearchOpen) {
+        StockSearchDialog(
+            keyword = state.searchKeyword,
+            isSearching = state.isSearching,
+            results = state.searchResults,
+            error = state.searchError,
+            existingSymbols = emptySet(),
+            onKeywordChange = { viewModel.sendIntent(AnalysisUiIntent.UpdateSearchKeyword(it)) },
+            onOpenDetail = { viewModel.sendIntent(AnalysisUiIntent.SelectSearchCandidate(it)) },
+            onAddWatchlist = { viewModel.sendIntent(AnalysisUiIntent.SelectSearchCandidate(it)) },
+            onDismiss = { viewModel.sendIntent(AnalysisUiIntent.CloseStockSearch) }
+        )
+    }
+
     if (state.isSettingsDialogOpen) {
         DeepSeekSettingsDialog(
             config = state.aiConfig,
@@ -153,7 +171,25 @@ fun AnalysisContent(
     onIntent: (AnalysisUiIntent) -> Unit
 ) {
     val colors = FintechTheme.colors
+    val context = LocalContext.current
     val listState = rememberLazyListState()
+    var isClearConfirmOpen by remember { mutableStateOf(false) }
+
+    val copyMessageToClipboard: (AnalysisMessage) -> Unit = { msg ->
+        val fullText = buildString {
+            append(msg.content.trim())
+            if (msg.structuredFacts.isNotEmpty()) {
+                append("\n\n关键数据依据：\n")
+                msg.structuredFacts.forEach { append("• ").append(it).append('\n') }
+            }
+            if (!msg.uncertaintyNote.isNullOrBlank()) {
+                append("\n风险提示：").append(msg.uncertaintyNote)
+            }
+        }.trim()
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("AI投研分析", fullText))
+        Toast.makeText(context, "已复制分析内容", Toast.LENGTH_SHORT).show()
+    }
 
     LaunchedEffect(state.messages.size, state.isAnalyzing) {
         val total = state.messages.size + if (state.isAnalyzing) 1 else 0
@@ -203,28 +239,53 @@ fun AnalysisContent(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(4.dp))
                                     .background(AiAccentContainer)
-                                    .clickable { onIntent(AnalysisUiIntent.ClearActiveSymbol) }
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
                                     text = state.activeSymbol,
                                     style = BadgeTextStyle.copy(fontSize = 10.sp),
-                                    color = AiAccent
+                                    color = AiAccent,
+                                    modifier = Modifier.clickable { onIntent(AnalysisUiIntent.OpenStockSearch) }
                                 )
                                 Icon(
                                     imageVector = AppIcons.Close,
                                     contentDescription = "清除分析标的",
                                     tint = AiAccent,
-                                    modifier = Modifier.size(11.dp)
+                                    modifier = Modifier
+                                        .size(11.dp)
+                                        .clickable { onIntent(AnalysisUiIntent.ClearActiveSymbol) }
+                                )
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(colors.bgSurface)
+                                    .border(0.5.dp, colors.hairline, RoundedCornerShape(4.dp))
+                                    .clickable { onIntent(AnalysisUiIntent.OpenStockSearch) }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Search,
+                                    contentDescription = "选择股票上下文",
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(10.dp)
+                                )
+                                Text(
+                                    text = "选股",
+                                    style = BadgeTextStyle.copy(fontSize = 10.sp),
+                                    color = colors.textSecondary
                                 )
                             }
                         }
                     }
                     val statusSubtitle = if (state.aiConfig.isConfigured) {
                         val thinkSuffix = if (state.aiConfig.enableThinking) " · 思考" else ""
-                        "${state.aiConfig.normalizedModel}$thinkSuffix · 实时量价上下文"
+                        "${state.aiConfig.normalizedModel}$thinkSuffix · 实时量价与公告上下文"
                     } else {
                         "未配置 API Key · 本地演示模式"
                     }
@@ -235,6 +296,20 @@ fun AnalysisContent(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+                if (state.messages.isNotEmpty()) {
+                    IconButton(
+                        onClick = { isClearConfirmOpen = true },
+                        enabled = !state.isAnalyzing,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Delete,
+                            contentDescription = "清空对话",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
                 IconButton(
                     onClick = { onIntent(AnalysisUiIntent.OpenSettingsDialog) },
@@ -300,12 +375,32 @@ fun AnalysisContent(
                     contentPadding = PaddingValues(vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (state.messages.isEmpty() && !state.isAnalyzing) {
+                        item(key = "empty_chat_hint") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 36.dp, bottom = 12.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.bgSurface)
+                                    .border(0.5.dp, colors.hairline, RoundedCornerShape(10.dp))
+                                    .padding(16.dp)
+                            ) {
+                                Text(
+                                    text = "已开启全新投研对话。可点击顶部「选股」锁定个股，或直接点击下方快捷问题，系统将自动注入实时量价、近 20 日 K 线与近 14 日公司公告。",
+                                    style = NumericStyle.copy(fontSize = 12.5.sp, lineHeight = 19.sp),
+                                    color = colors.textSecondary
+                                )
+                            }
+                        }
+                    }
                     items(state.messages, key = { it.id }) { msg ->
                         MessageBubble(
                             message = msg,
                             onCreateTask = { symbol, fact ->
                                 onIntent(AnalysisUiIntent.CreateTaskFromFact(symbol, fact))
-                            }
+                            },
+                            onCopy = { copyMessageToClipboard(msg) }
                         )
                     }
                     if (state.isAnalyzing) {
@@ -350,12 +445,32 @@ fun AnalysisContent(
                         contentPadding = PaddingValues(vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        if (state.messages.isEmpty() && !state.isAnalyzing) {
+                            item(key = "empty_chat_hint_wide") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 36.dp, bottom = 12.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colors.bgSurface)
+                                        .border(0.5.dp, colors.hairline, RoundedCornerShape(10.dp))
+                                        .padding(16.dp)
+                                ) {
+                                    Text(
+                                        text = "已开启全新投研对话。可点击顶部「选股」锁定个股，或直接点击下方快捷问题，系统将自动注入实时量价、近 20 日 K 线与近 14 日公司公告。",
+                                        style = NumericStyle.copy(fontSize = 12.5.sp, lineHeight = 19.sp),
+                                        color = colors.textSecondary
+                                    )
+                                }
+                            }
+                        }
                         items(state.messages, key = { it.id }) { msg ->
                             MessageBubble(
                                 message = msg,
                                 onCreateTask = { symbol, fact ->
                                     onIntent(AnalysisUiIntent.CreateTaskFromFact(symbol, fact))
-                                }
+                                },
+                                onCopy = { copyMessageToClipboard(msg) }
                             )
                         }
                         if (state.isAnalyzing) {
@@ -400,13 +515,49 @@ fun AnalysisContent(
                         color = colors.textPrimary
                     )
                     Text(
-                        text = "1. 客观事实与模型推论分离：提问前自动拉取东方财富实时报价与近 20 日 K 线，避免凭空编造行情。\n\n2. 时间严谨：明确标注行情基准时间、调用模型与生成时间。\n\n3. 合规边界：不输出真实交易指令，附带数据局限性与风险提示。",
+                        text = "1. 客观事实与模型推论分离：提问前自动拉取东方财富实时报价、近 20 日 K 线及巨潮/东财近 14 日公告摘要，避免凭空编造行情。\n\n2. 时间严谨：明确标注行情基准时间、调用模型与生成时间。\n\n3. 合规边界：不输出真实交易指令，附带数据局限性与风险提示。",
                         style = NumericStyle.copy(fontSize = 13.sp, lineHeight = 20.sp),
                         color = colors.textSecondary
                     )
                 }
             }
         }
+    }
+
+    if (isClearConfirmOpen) {
+        AlertDialog(
+            onDismissRequest = { isClearConfirmOpen = false },
+            containerColor = colors.bgSurface,
+            title = {
+                Text(
+                    text = "清空全部对话记录？",
+                    style = StockNameStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "将清空本地 AI 投研对话历史，不会影响个股日线决策、自选股或模拟交易账本。",
+                    style = NumericStyle.copy(fontSize = 13.sp, lineHeight = 19.sp),
+                    color = colors.textSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        isClearConfirmOpen = false
+                        onIntent(AnalysisUiIntent.ClearConversation)
+                    }
+                ) {
+                    Text("确认清空", color = colors.stockUp, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { isClearConfirmOpen = false }) {
+                    Text("取消", color = colors.textSecondary)
+                }
+            }
+        )
     }
 }
 
@@ -440,7 +591,8 @@ private fun AnalyzingBubble(modelName: String) {
 @Composable
 fun MessageBubble(
     message: AnalysisMessage,
-    onCreateTask: (stockSymbol: String, fact: String) -> Unit
+    onCreateTask: (stockSymbol: String, fact: String) -> Unit,
+    onCopy: (() -> Unit)? = null
 ) {
     val colors = FintechTheme.colors
     if (message.isFromUser) {
@@ -540,12 +692,36 @@ fun MessageBubble(
                 }
             }
 
-            if (message.evidenceSourceTime.isNotBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = message.evidenceSourceTime,
+                    text = message.evidenceSourceTime.ifBlank { message.timestamp },
                     style = CodeTextStyle.copy(fontSize = 10.sp),
-                    color = colors.textMuted
+                    color = colors.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+                if (onCopy != null) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(colors.bgCanvas)
+                            .border(0.5.dp, colors.hairline, RoundedCornerShape(4.dp))
+                            .clickable(onClick = onCopy)
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "复制",
+                            style = BadgeTextStyle.copy(fontSize = 10.sp),
+                            color = colors.textSecondary
+                        )
+                    }
+                }
             }
         }
     }

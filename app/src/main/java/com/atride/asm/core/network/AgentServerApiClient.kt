@@ -19,6 +19,7 @@ import com.atride.asm.core.model.PaperPortfolio
 import com.atride.asm.core.model.PaperRiskConfig
 import com.atride.asm.core.model.PortfolioDashboard
 import com.atride.asm.core.model.PortfolioMode
+import com.atride.asm.core.model.PortfolioSelfReviewItem
 import com.atride.asm.core.model.PromptProfileId
 import com.atride.asm.core.model.RefreshValuationResult
 import com.atride.asm.core.model.SettleOrdersResult
@@ -687,6 +688,26 @@ class AgentServerApiClient(
         val raw = resp.bodyAsText()
         if (!resp.status.isSuccess()) error("查询自主选股状态失败 (HTTP ${resp.status.value})")
         json.decodeFromString<AutonomousCycleItem>(raw)
+    }
+
+    suspend fun triggerManualSelfReview(portfolioId: String): ApiResult<PortfolioSelfReviewItem> = runSafe {
+        val cfg = configStore.currentConfig()
+        val baseUrl = cfg.normalizedAgentServerUrl
+        val resp = httpClient.post("$baseUrl/api/v1/portfolios/$portfolioId/self-review") {
+            timeout {
+                connectTimeoutMillis = 8_000
+                requestTimeoutMillis = 70_000
+                socketTimeoutMillis = 70_000
+            }
+            headers.remove(HttpHeaders.Referrer)
+            if (cfg.apiKey.isNotBlank()) header("X-DeepSeek-Api-Key", cfg.apiKey.trim())
+            header("X-DeepSeek-Base-Url", cfg.normalizedBaseUrl)
+            header("X-DeepSeek-Model", cfg.normalizedModel)
+            header("X-DeepSeek-Thinking", cfg.enableThinking.toString())
+        }
+        val raw = resp.bodyAsText()
+        if (!resp.status.isSuccess()) error("立即复盘失败 (HTTP ${resp.status.value}): $raw")
+        json.decodeFromString<PortfolioSelfReviewItem>(raw)
     }
 
     private fun ServerRunDetailDto.toDomainPayload(): AgentRunPollPayload {

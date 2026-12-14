@@ -27,6 +27,7 @@ data class MarketOverview(
     val marketType: MarketType = MarketType.A_SHARE,
     val connectionStatus: String = "连接中",
     val isMarketOpen: Boolean = true,
+    val sessionLabel: String = "",
     val lastUpdateTime: String = "",
     val indices: List<MarketIndex> = emptyList(),
     val upCount: Int = 0,

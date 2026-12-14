@@ -14,6 +14,6 @@ val viewModelModule = module {
     viewModel { WatchlistViewModel(get(), get(), get()) }
     viewModel { SimulationViewModel(get(), get(), get()) }
     viewModel { TasksViewModel(get(), get(), get()) }
-    viewModel { AnalysisViewModel(get(), get(), get()) }
-    viewModel { StockDetailViewModel(get(), get(), get()) }
+    viewModel { AnalysisViewModel(get(), get(), get(), get()) }
+    viewModel { StockDetailViewModel(get(), get(), get(), get()) }
 }

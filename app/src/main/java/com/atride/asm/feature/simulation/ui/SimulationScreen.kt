@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,11 +23,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -77,11 +81,14 @@ import com.atride.asm.core.model.StrategyHypothesisItem
 import com.atride.asm.core.model.VersionPerformanceGroup
 import com.atride.asm.feature.simulation.SimulationViewModel
 import com.atride.asm.feature.simulation.model.EquityRange
+import com.atride.asm.feature.simulation.model.FillPnlFilter
+import com.atride.asm.feature.simulation.model.OrderStatusFilter
 import com.atride.asm.feature.simulation.model.OrdersSectionMode
 import com.atride.asm.feature.simulation.model.SimulationSubTab
 import com.atride.asm.feature.simulation.model.SimulationUiEffect
 import com.atride.asm.feature.simulation.model.SimulationUiIntent
 import com.atride.asm.feature.simulation.model.SimulationUiState
+import com.atride.asm.feature.simulation.model.TradeSideFilter
 import com.atride.asm.ui.DevicePreviews
 import com.atride.asm.ui.PreviewFixtures
 import com.atride.asm.ui.StockMonitorAdaptiveThemePreview
@@ -135,6 +142,7 @@ fun SimulationScreen(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SimulationContent(
     state: SimulationUiState,
@@ -227,47 +235,63 @@ fun SimulationContent(
                     onSelect = { onIntent(SimulationUiIntent.SelectSubTab(it)) }
                 )
 
-                when (state.selectedSubTab) {
-                    SimulationSubTab.OVERVIEW -> OverviewTabContent(
-                        dashboard = dashboard,
-                        activeCycle = state.activeAutonomousCycle,
-                        selectedRange = state.selectedRange,
-                        isActionRunning = state.isActionRunning,
-                        onRangeSelected = { onIntent(SimulationUiIntent.SelectEquityRange(it)) },
-                        onSwitchMode = { onIntent(SimulationUiIntent.SwitchPortfolioMode(it)) },
-                        onSettleOrders = { onIntent(SimulationUiIntent.SettlePendingOrders) },
-                        onRefreshValuation = { onIntent(SimulationUiIntent.RefreshValuationAndEval) },
-                        onRunAutonomousDiscovery = { onIntent(SimulationUiIntent.RunAutonomousDiscovery(4)) },
-                        onRunArenaAll = { onIntent(SimulationUiIntent.RunArenaAllPortfolios(4)) },
-                        onRunBatch = { onIntent(SimulationUiIntent.RunWatchlistBatch) },
-                        onStockClick = { onIntent(SimulationUiIntent.OpenStockDetail(it)) }
-                    )
+                PullToRefreshBox(
+                    isRefreshing = state.isLoading,
+                    onRefresh = { onIntent(SimulationUiIntent.Refresh) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    when (state.selectedSubTab) {
+                        SimulationSubTab.OVERVIEW -> OverviewTabContent(
+                            dashboard = dashboard,
+                            activeCycle = state.activeAutonomousCycle,
+                            selectedRange = state.selectedRange,
+                            isActionRunning = state.isActionRunning,
+                            onRangeSelected = { onIntent(SimulationUiIntent.SelectEquityRange(it)) },
+                            onSwitchMode = { onIntent(SimulationUiIntent.SwitchPortfolioMode(it)) },
+                            onSettleOrders = { onIntent(SimulationUiIntent.SettlePendingOrders) },
+                            onRefreshValuation = { onIntent(SimulationUiIntent.RefreshValuationAndEval) },
+                            onRunAutonomousDiscovery = { onIntent(SimulationUiIntent.RunAutonomousDiscovery(4)) },
+                            onRunArenaAll = { onIntent(SimulationUiIntent.RunArenaAllPortfolios(4)) },
+                            onRunBatch = { onIntent(SimulationUiIntent.RunWatchlistBatch) },
+                            onStockClick = { onIntent(SimulationUiIntent.OpenStockDetail(it)) }
+                        )
 
-                    SimulationSubTab.POSITIONS -> PositionsTabContent(
-                        positions = dashboard.positions,
-                        portfolioHealth = dashboard.portfolioHealth,
-                        onStockClick = { onIntent(SimulationUiIntent.OpenStockDetail(it)) }
-                    )
+                        SimulationSubTab.POSITIONS -> PositionsTabContent(
+                            positions = dashboard.positions,
+                            portfolioHealth = dashboard.portfolioHealth,
+                            onStockClick = { onIntent(SimulationUiIntent.OpenStockDetail(it)) }
+                        )
 
-                    SimulationSubTab.ORDERS_FILLS -> OrdersAndFillsTabContent(
-                        orders = dashboard.orders,
-                        fills = dashboard.fills,
-                        sectionMode = state.ordersSectionMode,
-                        onSelectSection = { onIntent(SimulationUiIntent.SelectOrdersSection(it)) },
-                        onOrderClick = { onIntent(SimulationUiIntent.OpenOrderDetail(it)) },
-                        onCancelOrder = { onIntent(SimulationUiIntent.CancelPendingOrder(it)) }
-                    )
+                        SimulationSubTab.ORDERS_FILLS -> OrdersAndFillsTabContent(
+                            orders = dashboard.orders,
+                            fills = dashboard.fills,
+                            sectionMode = state.ordersSectionMode,
+                            orderSideFilter = state.orderSideFilter,
+                            orderStatusFilter = state.orderStatusFilter,
+                            fillSideFilter = state.fillSideFilter,
+                            fillPnlFilter = state.fillPnlFilter,
+                            onSelectSection = { onIntent(SimulationUiIntent.SelectOrdersSection(it)) },
+                            onSelectOrderSide = { onIntent(SimulationUiIntent.SelectOrderSideFilter(it)) },
+                            onSelectOrderStatus = { onIntent(SimulationUiIntent.SelectOrderStatusFilter(it)) },
+                            onSelectFillSide = { onIntent(SimulationUiIntent.SelectFillSideFilter(it)) },
+                            onSelectFillPnl = { onIntent(SimulationUiIntent.SelectFillPnlFilter(it)) },
+                            onOrderClick = { onIntent(SimulationUiIntent.OpenOrderDetail(it)) },
+                            onCancelOrder = { onIntent(SimulationUiIntent.CancelPendingOrder(it)) }
+                        )
 
-                    SimulationSubTab.REVIEW -> ReviewTabContent(
-                        review = dashboard.review,
-                        selfReviews = dashboard.selfReviews,
-                        arenaComparison = dashboard.arenaComparison,
-                        selectedPortfolioId = effectiveSelectedPortfolioId,
-                        evaluations = dashboard.recentEvaluations,
-                        onSelectPortfolio = { onIntent(SimulationUiIntent.SelectPortfolio(it)) },
-                        onCreateNewPortfolio = { onIntent(SimulationUiIntent.OpenCreatePortfolioDialog) },
-                        onStockClick = { onIntent(SimulationUiIntent.OpenStockDetail(it)) }
-                    )
+                        SimulationSubTab.REVIEW -> ReviewTabContent(
+                            review = dashboard.review,
+                            selfReviews = dashboard.selfReviews,
+                            arenaComparison = dashboard.arenaComparison,
+                            selectedPortfolioId = effectiveSelectedPortfolioId,
+                            evaluations = dashboard.recentEvaluations,
+                            isActionRunning = state.isActionRunning,
+                            onSelectPortfolio = { onIntent(SimulationUiIntent.SelectPortfolio(it)) },
+                            onCreateNewPortfolio = { onIntent(SimulationUiIntent.OpenCreatePortfolioDialog) },
+                            onTriggerManualReview = { onIntent(SimulationUiIntent.TriggerManualSelfReview) },
+                            onStockClick = { onIntent(SimulationUiIntent.OpenStockDetail(it)) }
+                        )
+                    }
                 }
             }
         }
@@ -1675,11 +1699,62 @@ private fun OrdersAndFillsTabContent(
     orders: List<PaperOrder>,
     fills: List<PaperFill>,
     sectionMode: OrdersSectionMode,
+    orderSideFilter: TradeSideFilter,
+    orderStatusFilter: OrderStatusFilter,
+    fillSideFilter: TradeSideFilter,
+    fillPnlFilter: FillPnlFilter,
     onSelectSection: (OrdersSectionMode) -> Unit,
+    onSelectOrderSide: (TradeSideFilter) -> Unit,
+    onSelectOrderStatus: (OrderStatusFilter) -> Unit,
+    onSelectFillSide: (TradeSideFilter) -> Unit,
+    onSelectFillPnl: (FillPnlFilter) -> Unit,
     onOrderClick: (String) -> Unit,
     onCancelOrder: (String) -> Unit
 ) {
     val colors = FintechTheme.colors
+
+    val filteredOrders = remember(orders, orderSideFilter, orderStatusFilter) {
+        orders.filter { ord ->
+            val matchSide = when (orderSideFilter) {
+                TradeSideFilter.ALL -> true
+                TradeSideFilter.BUY -> ord.side == OrderSide.BUY
+                TradeSideFilter.SELL -> ord.side == OrderSide.SELL
+            }
+            val matchStatus = when (orderStatusFilter) {
+                OrderStatusFilter.ALL -> true
+                OrderStatusFilter.ACTIVE -> ord.status == PaperOrderStatus.CREATED ||
+                    ord.status == PaperOrderStatus.PENDING ||
+                    ord.status == PaperOrderStatus.PARTIALLY_FILLED
+                OrderStatusFilter.FILLED -> ord.status == PaperOrderStatus.FILLED
+                OrderStatusFilter.EXCEPTION -> ord.status == PaperOrderStatus.CANCELLED ||
+                    ord.status == PaperOrderStatus.EXPIRED ||
+                    ord.status == PaperOrderStatus.REJECTED_RISK ||
+                    ord.status == PaperOrderStatus.REJECTED_DATA ||
+                    ord.status == PaperOrderStatus.REJECTED_EXECUTION
+            }
+            matchSide && matchStatus
+        }
+    }
+
+    val filteredFills = remember(fills, fillSideFilter, fillPnlFilter) {
+        fills.filter { fill ->
+            val matchSide = when (fillSideFilter) {
+                TradeSideFilter.ALL -> true
+                TradeSideFilter.BUY -> fill.side == OrderSide.BUY
+                TradeSideFilter.SELL -> fill.side == OrderSide.SELL
+            }
+            val matchPnl = when (fillPnlFilter) {
+                FillPnlFilter.ALL -> true
+                FillPnlFilter.PROFIT -> fill.side == OrderSide.SELL && fill.realizedPnlDelta > 0.0
+                FillPnlFilter.LOSS -> fill.side == OrderSide.SELL && fill.realizedPnlDelta < 0.0
+            }
+            matchSide && matchPnl
+        }
+    }
+
+    val winFillCount = remember(fills) { fills.count { it.side == OrderSide.SELL && it.realizedPnlDelta > 0.0 } }
+    val lossFillCount = remember(fills) { fills.count { it.side == OrderSide.SELL && it.realizedPnlDelta < 0.0 } }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -1714,51 +1789,257 @@ private fun OrdersAndFillsTabContent(
                 }
             }
         }
+
+        // 方向 + 状态/盈亏 多维筛选条
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (sectionMode == OrdersSectionMode.ORDERS) {
+                TradeSideFilter.entries.forEach { sf ->
+                    val active = orderSideFilter == sf
+                    val accent = when (sf) {
+                        TradeSideFilter.BUY -> colors.stockUp
+                        TradeSideFilter.SELL -> colors.stockDown
+                        TradeSideFilter.ALL -> colors.textPrimary
+                    }
+                    CompactFilterChip(
+                        label = sf.label,
+                        selected = active,
+                        activeColor = accent,
+                        onClick = { onSelectOrderSide(sf) }
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .width(0.5.dp)
+                        .height(14.dp)
+                        .background(colors.hairline)
+                )
+                OrderStatusFilter.entries.forEach { stf ->
+                    val active = orderStatusFilter == stf
+                    val accent = when (stf) {
+                        OrderStatusFilter.ACTIVE -> BrandPrimary
+                        OrderStatusFilter.FILLED -> colors.stockDown
+                        OrderStatusFilter.EXCEPTION -> WarningAmber
+                        OrderStatusFilter.ALL -> colors.textPrimary
+                    }
+                    CompactFilterChip(
+                        label = stf.label,
+                        selected = active,
+                        activeColor = accent,
+                        onClick = { onSelectOrderStatus(stf) }
+                    )
+                }
+            } else {
+                TradeSideFilter.entries.forEach { sf ->
+                    val active = fillSideFilter == sf
+                    val accent = when (sf) {
+                        TradeSideFilter.BUY -> colors.stockUp
+                        TradeSideFilter.SELL -> colors.stockDown
+                        TradeSideFilter.ALL -> colors.textPrimary
+                    }
+                    CompactFilterChip(
+                        label = sf.label,
+                        selected = active,
+                        activeColor = accent,
+                        onClick = { onSelectFillSide(sf) }
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .width(0.5.dp)
+                        .height(14.dp)
+                        .background(colors.hairline)
+                )
+                FillPnlFilter.entries.forEach { pf ->
+                    val active = fillPnlFilter == pf
+                    val accent = when (pf) {
+                        FillPnlFilter.PROFIT -> colors.stockUp
+                        FillPnlFilter.LOSS -> colors.stockDown
+                        FillPnlFilter.ALL -> colors.textPrimary
+                    }
+                    val label = when (pf) {
+                        FillPnlFilter.PROFIT -> "${pf.label} $winFillCount"
+                        FillPnlFilter.LOSS -> "${pf.label} $lossFillCount"
+                        FillPnlFilter.ALL -> pf.label
+                    }
+                    CompactFilterChip(
+                        label = label,
+                        selected = active,
+                        activeColor = accent,
+                        onClick = { onSelectFillPnl(pf) }
+                    )
+                }
+            }
+        }
         FintechHairline()
 
         if (sectionMode == OrdersSectionMode.ORDERS) {
+            val isFiltered = orderSideFilter != TradeSideFilter.ALL || orderStatusFilter != OrderStatusFilter.ALL
+            if (isFiltered && orders.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.bgSurface)
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "筛选结果 ${filteredOrders.size} / ${orders.size} 条委托",
+                        style = CodeTextStyle.copy(fontSize = 11.sp),
+                        color = colors.textSecondary
+                    )
+                    Text(
+                        text = "重置筛选",
+                        style = BadgeTextStyle.copy(fontSize = 10.sp),
+                        color = BrandPrimary,
+                        modifier = Modifier.clickable {
+                            onSelectOrderSide(TradeSideFilter.ALL)
+                            onSelectOrderStatus(OrderStatusFilter.ALL)
+                        }
+                    )
+                }
+                FintechHairline()
+            }
+
             if (orders.isEmpty()) {
                 EmptyStatePane(
                     title = "暂无模拟委托记录",
                     subtitle = "在自动模拟模式下，每笔 AI 买卖委托及其风控校验与撮合轨迹都会完整留痕。"
+                )
+            } else if (filteredOrders.isEmpty()) {
+                EmptyStatePane(
+                    title = "当前筛选条件下无委托记录",
+                    subtitle = "可切换上方方向或状态条件，或点击「重置筛选」查看全部委托。"
                 )
             } else {
                 LazyColumn(
                     contentPadding = PaddingValues(bottom = 16.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    itemsIndexed(orders, key = { _, it -> it.id }) { idx, ord ->
+                    itemsIndexed(filteredOrders, key = { _, it -> it.id }) { idx, ord ->
                         OrderFlatRow(
                             order = ord,
                             onClick = { onOrderClick(ord.id) },
                             onCancel = { onCancelOrder(ord.id) }
                         )
-                        if (idx < orders.lastIndex) {
+                        if (idx < filteredOrders.lastIndex) {
                             FintechHairline(modifier = Modifier.padding(horizontal = 16.dp))
                         }
                     }
                 }
             }
         } else {
+            val isFiltered = fillSideFilter != TradeSideFilter.ALL || fillPnlFilter != FillPnlFilter.ALL
+            if (isFiltered && fills.isNotEmpty()) {
+                val realizedSum = remember(filteredFills) {
+                    filteredFills.filter { it.side == OrderSide.SELL }.sumOf { it.realizedPnlDelta }
+                }
+                val hasSellInFiltered = remember(filteredFills) {
+                    filteredFills.any { it.side == OrderSide.SELL }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.bgSurface)
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "筛选 ${filteredFills.size} / ${fills.size} 笔",
+                            style = CodeTextStyle.copy(fontSize = 11.sp),
+                            color = colors.textSecondary
+                        )
+                        if (hasSellInFiltered) {
+                            Text(
+                                text = "净盈亏 ${formatSignedMoney(realizedSum)}",
+                                style = NumericStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                                color = pnlColor(realizedSum)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "重置筛选",
+                        style = BadgeTextStyle.copy(fontSize = 10.sp),
+                        color = BrandPrimary,
+                        modifier = Modifier.clickable {
+                            onSelectFillSide(TradeSideFilter.ALL)
+                            onSelectFillPnl(FillPnlFilter.ALL)
+                        }
+                    )
+                }
+                FintechHairline()
+            }
+
             if (fills.isEmpty()) {
                 EmptyStatePane(
                     title = "暂无模拟成交记录",
                     subtitle = "挂单满足撮合条件并成交后，将按真实行情 + 滑点/费用生成完整成交凭证。"
+                )
+            } else if (filteredFills.isEmpty()) {
+                EmptyStatePane(
+                    title = "当前筛选条件下无成交记录",
+                    subtitle = "盈亏筛选针对已平仓卖出成交；可切换方向/盈亏标签或点击「重置筛选」。"
                 )
             } else {
                 LazyColumn(
                     contentPadding = PaddingValues(bottom = 16.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    itemsIndexed(fills, key = { _, it -> it.id }) { idx, fill ->
+                    itemsIndexed(filteredFills, key = { _, it -> it.id }) { idx, fill ->
                         FillFlatRow(fill = fill)
-                        if (idx < fills.lastIndex) {
+                        if (idx < filteredFills.lastIndex) {
                             FintechHairline(modifier = Modifier.padding(horizontal = 16.dp))
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CompactFilterChip(
+    label: String,
+    selected: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit
+) {
+    val colors = FintechTheme.colors
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .height(24.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(if (selected) colors.bgInteractive else colors.bgSurface)
+            .border(
+                width = 0.5.dp,
+                color = if (selected) activeColor.copy(alpha = 0.55f) else colors.hairline,
+                shape = RoundedCornerShape(4.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp)
+    ) {
+        Text(
+            text = label,
+            style = BadgeTextStyle.copy(
+                fontSize = 10.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+            ),
+            color = if (selected) activeColor else colors.textSecondary,
+            maxLines = 1
+        )
     }
 }
 
@@ -1954,8 +2235,10 @@ private fun ReviewTabContent(
     arenaComparison: List<ArenaPortfolioComparisonItem>,
     selectedPortfolioId: String,
     evaluations: List<DecisionEvaluationItem>,
+    isActionRunning: Boolean,
     onSelectPortfolio: (String) -> Unit,
     onCreateNewPortfolio: () -> Unit,
+    onTriggerManualReview: () -> Unit,
     onStockClick: (String) -> Unit
 ) {
     val colors = FintechTheme.colors
@@ -1986,6 +2269,8 @@ private fun ReviewTabContent(
         item(key = "ai_self_review_journal") {
             AiSelfReviewJournalSection(
                 reviews = selfReviews,
+                isActionRunning = isActionRunning,
+                onTriggerManualReview = onTriggerManualReview,
                 onStockClick = onStockClick
             )
         }
@@ -2133,6 +2418,8 @@ private fun ReviewTabContent(
 @Composable
 private fun AiSelfReviewJournalSection(
     reviews: List<PortfolioSelfReviewItem>,
+    isActionRunning: Boolean,
+    onTriggerManualReview: () -> Unit,
     onStockClick: (String) -> Unit
 ) {
     val colors = FintechTheme.colors
@@ -2168,14 +2455,20 @@ private fun AiSelfReviewJournalSection(
             }
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(AiAccentContainer)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(if (isActionRunning) colors.bgCanvas else AiAccentContainer)
+                    .border(
+                        width = 0.5.dp,
+                        color = if (isActionRunning) colors.hairline else AiAccent.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(5.dp)
+                    )
+                    .clickable(enabled = !isActionRunning, onClick = onTriggerManualReview)
+                    .padding(horizontal = 8.dp, vertical = 3.5.dp)
             ) {
                 Text(
-                    text = "全自动闭环 · 记忆回流",
-                    style = BadgeTextStyle.copy(fontSize = 9.sp),
-                    color = AiAccent
+                    text = if (isActionRunning) "复盘中..." else "立即复盘",
+                    style = BadgeTextStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                    color = if (isActionRunning) colors.textMuted else AiAccent
                 )
             }
         }
@@ -2220,7 +2513,11 @@ private fun SelfReviewEntryBlock(
         item.selfScore >= 55 -> Color(0x22F5A623)
         else -> colors.stockUpPillBg
     }
-    val triggerLabel = if (item.triggerSource == "POST_CLOSE_AUTO") "盘后终局复盘" else "周期自动复盘"
+    val triggerLabel = when (item.triggerSource) {
+        "POST_CLOSE_AUTO" -> "盘后终局复盘"
+        "USER_MANUAL" -> "手动即时复盘"
+        else -> "周期自动复盘"
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(

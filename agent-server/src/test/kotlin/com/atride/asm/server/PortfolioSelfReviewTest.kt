@@ -201,8 +201,19 @@ class PortfolioSelfReviewTest {
         assertEquals("POST_CLOSE_AUTO", closeReview.triggerSource)
         assertEquals(2, callCount.get())
 
+        // 5. 手动强制复盘 force = true 绕过同日幂等跳过
+        val manualReview = agent.generateAutoReviewIfNeeded(
+            portfolioId = pf.id,
+            tradeDate = "2026-12-04",
+            triggerSource = "USER_MANUAL",
+            force = true
+        )
+        assertNotNull(manualReview)
+        assertEquals("USER_MANUAL", manualReview.triggerSource)
+        assertEquals(3, callCount.get())
+
         val stored = paperRepo.listSelfReviews(pf.id, limit = 10)
-        assertTrue(stored.size >= 2)
+        assertTrue(stored.size >= 3)
     }
 
     @Test

@@ -59,6 +59,7 @@ import com.atride.asm.ui.theme.CodeTextStyle
 import com.atride.asm.ui.theme.FintechTheme
 import com.atride.asm.ui.theme.MarketTagSz
 import com.atride.asm.ui.theme.NumericStyle
+import com.atride.asm.ui.theme.WarningAmber
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
@@ -194,6 +195,7 @@ fun KlineChart(
     candles: List<CandleBar>,
     isRedUp: Boolean,
     modifier: Modifier = Modifier,
+    costPrice: Double? = null,
     onScrubCandleChange: (CandleBar?) -> Unit = {}
 ) {
     val colors = FintechTheme.colors
@@ -294,6 +296,11 @@ fun KlineChart(
     if (!rawMax.isFinite() || !rawMin.isFinite()) {
         rawMax = 1.0
         rawMin = 0.0
+    }
+    val validCostPrice = costPrice?.takeIf { it.isFinite() && it > 0.0 }
+    if (validCostPrice != null && validCostPrice in (rawMin * 0.78)..(rawMax * 1.22)) {
+        if (validCostPrice > rawMax) rawMax = validCostPrice
+        if (validCostPrice < rawMin) rawMin = validCostPrice
     }
     val rawRange = (rawMax - rawMin).coerceAtLeast(rawMax * 0.006).coerceAtLeast(0.01)
     val maxPrice = rawMax + rawRange * 0.09
@@ -554,6 +561,33 @@ fun KlineChart(
                 drawExtremeCallout(peakLocalIdx, peakPrice, isPeak = true)
                 if (troughLocalIdx != peakLocalIdx) {
                     drawExtremeCallout(troughLocalIdx, troughPrice, isPeak = false)
+                }
+
+                // --- D2. 模拟持仓成本虚线参考位（左侧浮签） ---
+                if (validCostPrice != null && validCostPrice in minPrice..maxPrice) {
+                    val costY = priceToY(validCostPrice).coerceIn(mainTop + 8.dp.toPx(), mainBottom - 8.dp.toPx())
+                    drawLine(
+                        color = WarningAmber.copy(alpha = 0.78f),
+                        start = Offset(0f, costY),
+                        end = Offset(width, costY),
+                        strokeWidth = 0.9.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 5f), 0f)
+                    )
+                    val costLayout = textMeasurer.measure("成本 ${fmtP(validCostPrice)}", pillLabelStyle)
+                    val padH = 4.dp.toPx()
+                    val padV = 1.5.dp.toPx()
+                    val pillW = costLayout.size.width + padH * 2
+                    val pillH = costLayout.size.height + padV * 2
+                    drawRoundRect(
+                        color = WarningAmber,
+                        topLeft = Offset(3.dp.toPx(), costY - pillH / 2f),
+                        size = Size(pillW, pillH),
+                        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                    )
+                    drawText(
+                        textLayoutResult = costLayout,
+                        topLeft = Offset(3.dp.toPx() + padH, costY - costLayout.size.height / 2f)
+                    )
                 }
 
                 // --- E. 最新收盘虚线与右侧价签（仅在最新 K 线可见且未拖查价时显示） ---

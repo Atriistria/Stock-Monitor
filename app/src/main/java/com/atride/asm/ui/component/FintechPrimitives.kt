@@ -145,7 +145,13 @@ fun FintechTableColumnHeader(
     middleLabel: String? = null,
     priceLabel: String = "最新价",
     changeLabel: String = "涨跌幅",
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLeftClick: (() -> Unit)? = null,
+    onPriceClick: (() -> Unit)? = null,
+    onChangeClick: (() -> Unit)? = null,
+    leftActive: Boolean = false,
+    priceActive: Boolean = false,
+    changeActive: Boolean = false
 ) {
     val colors = FintechTheme.colors
     Column(modifier = modifier.fillMaxWidth()) {
@@ -158,9 +164,14 @@ fun FintechTableColumnHeader(
         ) {
             Text(
                 text = leftLabel,
-                style = CodeTextStyle.copy(fontSize = 11.sp),
-                color = colors.textMuted,
-                modifier = Modifier.weight(1.25f)
+                style = CodeTextStyle.copy(
+                    fontSize = 11.sp,
+                    fontWeight = if (leftActive) FontWeight.SemiBold else FontWeight.Normal
+                ),
+                color = if (leftActive) colors.textPrimary else colors.textMuted,
+                modifier = Modifier
+                    .weight(1.25f)
+                    .then(if (onLeftClick != null) Modifier.clickable(onClick = onLeftClick) else Modifier)
             )
             if (middleLabel != null) {
                 Text(
@@ -174,18 +185,28 @@ fun FintechTableColumnHeader(
             }
             Text(
                 text = priceLabel,
-                style = CodeTextStyle.copy(fontSize = 11.sp),
-                color = colors.textMuted,
+                style = CodeTextStyle.copy(
+                    fontSize = 11.sp,
+                    fontWeight = if (priceActive) FontWeight.SemiBold else FontWeight.Normal
+                ),
+                color = if (priceActive) colors.textPrimary else colors.textMuted,
                 textAlign = TextAlign.End,
-                modifier = Modifier.width(68.dp)
+                modifier = Modifier
+                    .width(68.dp)
+                    .then(if (onPriceClick != null) Modifier.clickable(onClick = onPriceClick) else Modifier)
             )
             Spacer(modifier = Modifier.width(12.dp))
             Text(
                 text = changeLabel,
-                style = CodeTextStyle.copy(fontSize = 11.sp),
-                color = colors.textMuted,
+                style = CodeTextStyle.copy(
+                    fontSize = 11.sp,
+                    fontWeight = if (changeActive) FontWeight.SemiBold else FontWeight.Normal
+                ),
+                color = if (changeActive) colors.textPrimary else colors.textMuted,
                 textAlign = TextAlign.End,
-                modifier = Modifier.width(74.dp)
+                modifier = Modifier
+                    .width(74.dp)
+                    .then(if (onChangeClick != null) Modifier.clickable(onClick = onChangeClick) else Modifier)
             )
         }
         FintechHairline()

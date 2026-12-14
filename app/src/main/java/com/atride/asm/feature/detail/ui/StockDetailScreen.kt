@@ -9,6 +9,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -489,6 +490,52 @@ private fun StockDetailBody(
         }
         FintechHairline()
 
+        // 2B. 模拟持仓成本联动条（当活跃模拟账户持有该标的时自动浮现）
+        state.heldPosition?.let { pos ->
+            val pnlColor = when {
+                pos.unrealizedPnl > 0.0 -> if (isRedUp) colors.stockUp else colors.stockDown
+                pos.unrealizedPnl < 0.0 -> if (isRedUp) colors.stockDown else colors.stockUp
+                else -> colors.stockFlat
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0x16F5A623))
+                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(WarningAmber.copy(alpha = 0.22f))
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                    ) {
+                        Text(
+                            text = "模拟持仓",
+                            style = BadgeTextStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                            color = WarningAmber
+                        )
+                    }
+                    Text(
+                        text = "${pos.quantity}股(可卖${pos.availableQuantity}) · 成本 ${String.format(Locale.US, "%.2f", pos.averageCost)}",
+                        style = CodeTextStyle.copy(fontSize = 11.sp),
+                        color = colors.textPrimary
+                    )
+                }
+                Text(
+                    text = String.format(Locale.US, "%+.2f (%+.2f%%)", pos.unrealizedPnl, pos.unrealizedPnlPct),
+                    style = NumericStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                    color = pnlColor
+                )
+            }
+            FintechHairline()
+        }
+
         // 3. 36.dp 无边框周期切换条（16.dp × 2.dp 圆角下划线，绝不用 FilterChip）
         FintechSegmentedTabs(
             items = ChartPeriod.entries,
@@ -563,6 +610,7 @@ private fun StockDetailBody(
                         KlineChart(
                             candles = state.candles,
                             isRedUp = isRedUp,
+                            costPrice = state.heldPosition?.averageCost,
                             onScrubCandleChange = { scrubCandle = it },
                             modifier = Modifier.fillMaxSize()
                         )
@@ -1368,7 +1416,7 @@ private fun AnnouncementRadarTerminalSection(
                     }
                 }
 
-                // 公告列表（最多 15 条，点击标题直达官方 PDF/公告页，右侧「问 AI」按需解读 0 自动 Token）
+                // 公告列表（分类快速筛选 + 应用内阅读 PDF + 右侧「问 AI」按需解读）
                 if (digest.items.isEmpty()) {
                     Box(
                         modifier = Modifier
@@ -1385,22 +1433,112 @@ private fun AnnouncementRadarTerminalSection(
                         )
                     }
                 } else {
-                    Column(
+                    var selectedFilter by remember(digest.symbol) { mutableStateOf(AnnouncementFilterChip.ALL) }
+                    val riskCount = remember(digest.items) {
+                        digest.items.count {
+                            it.riskLevel == AnnouncementRiskLevel.FATAL || it.riskLevel == AnnouncementRiskLevel.WARNING
+                        }
+                    }
+                    val earningsCount = remember(digest.items) {
+                        digest.items.count {
+                            com.atride.asm.core.rule.AnnouncementRiskClassifier.isEarningsRelatedTitle(it.title)
+                        }
+                    }
+                    val positiveCount = remember(digest.items) {
+                        digest.items.count { it.riskLevel == AnnouncementRiskLevel.POSITIVE }
+                    }
+                    val filteredItems = remember(digest.items, selectedFilter) {
+                        when (selectedFilter) {
+                            AnnouncementFilterChip.ALL -> digest.items
+                            AnnouncementFilterChip.RISK -> digest.items.filter {
+                                it.riskLevel == AnnouncementRiskLevel.FATAL || it.riskLevel == AnnouncementRiskLevel.WARNING
+                            }
+                            AnnouncementFilterChip.EARNINGS -> digest.items.filter {
+                                com.atride.asm.core.rule.AnnouncementRiskClassifier.isEarningsRelatedTitle(it.title)
+                            }
+                            AnnouncementFilterChip.POSITIVE -> digest.items.filter {
+                                it.riskLevel == AnnouncementRiskLevel.POSITIVE
+                            }
+                        }
+                    }
+
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(colors.bgSurface)
-                            .border(0.5.dp, colors.hairline, RoundedCornerShape(8.dp))
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val visibleItems = digest.items.take(15)
-                        visibleItems.forEachIndexed { idx, item ->
-                            AnnouncementFlatRow(
-                                item = item,
-                                onOpenDocument = { onOpenDocument(item) },
-                                onAskAi = { onAskAi(item) }
+                        AnnouncementFilterChip.entries.forEach { chip ->
+                            val count = when (chip) {
+                                AnnouncementFilterChip.ALL -> digest.items.size
+                                AnnouncementFilterChip.RISK -> riskCount
+                                AnnouncementFilterChip.EARNINGS -> earningsCount
+                                AnnouncementFilterChip.POSITIVE -> positiveCount
+                            }
+                            val active = chip == selectedFilter
+                            val activeFg = when (chip) {
+                                AnnouncementFilterChip.RISK -> colors.stockUp
+                                AnnouncementFilterChip.EARNINGS -> WarningAmber
+                                AnnouncementFilterChip.POSITIVE -> colors.stockDown
+                                AnnouncementFilterChip.ALL -> colors.textPrimary
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(if (active) colors.bgInteractive else colors.bgSurface)
+                                    .border(
+                                        width = 0.5.dp,
+                                        color = if (active) activeFg.copy(alpha = 0.55f) else colors.hairline,
+                                        shape = RoundedCornerShape(5.dp)
+                                    )
+                                    .clickable { selectedFilter = chip }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "${chip.label} $count",
+                                    style = BadgeTextStyle.copy(
+                                        fontSize = 10.sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                                    ),
+                                    color = if (active) activeFg else colors.textSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    if (filteredItems.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.bgSurface)
+                                .border(0.5.dp, colors.hairline, RoundedCornerShape(8.dp))
+                                .padding(14.dp)
+                        ) {
+                            Text(
+                                text = "当前筛选「${selectedFilter.label}」下暂无公告记录",
+                                style = CodeTextStyle.copy(fontSize = 12.sp),
+                                color = colors.textMuted
                             )
-                            if (idx < visibleItems.lastIndex) {
-                                FintechHairline(modifier = Modifier.padding(horizontal = 12.dp))
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.bgSurface)
+                                .border(0.5.dp, colors.hairline, RoundedCornerShape(8.dp))
+                        ) {
+                            val visibleItems = filteredItems.take(15)
+                            visibleItems.forEachIndexed { idx, item ->
+                                AnnouncementFlatRow(
+                                    item = item,
+                                    onOpenDocument = { onOpenDocument(item) },
+                                    onAskAi = { onAskAi(item) }
+                                )
+                                if (idx < visibleItems.lastIndex) {
+                                    FintechHairline(modifier = Modifier.padding(horizontal = 12.dp))
+                                }
                             }
                         }
                     }
@@ -1414,6 +1552,13 @@ private fun AnnouncementRadarTerminalSection(
             }
         }
     }
+}
+
+private enum class AnnouncementFilterChip(val label: String) {
+    ALL("全部"),
+    RISK("仅风险"),
+    EARNINGS("财报"),
+    POSITIVE("利好")
 }
 
 @Composable

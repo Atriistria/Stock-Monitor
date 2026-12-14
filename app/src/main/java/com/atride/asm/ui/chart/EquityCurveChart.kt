@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,7 +20,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,6 +35,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -44,7 +50,9 @@ import com.atride.asm.ui.theme.FintechTheme
 import com.atride.asm.ui.theme.NumericStyle
 import com.atride.asm.ui.theme.StockNameStyle
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * 扁平精密模拟账户资产曲线与沪深 300 基准对比图（仅绘制服务端真实每日收盘快照，绝不造假插点）。
@@ -192,11 +200,102 @@ fun EquityCurveCard(
         val gridColor = colors.hairline
         val zeroLineColor = colors.textMuted.copy(alpha = 0.55f)
         val benchColor = colors.avgPriceLine
+        val crosshairColor = colors.textSecondary.copy(alpha = 0.78f)
+
+        var scrubIndex by remember(visible) { mutableStateOf<Int?>(null) }
+        val activeScrubIdx = scrubIndex?.takeIf { it in visible.indices }
+
+        // 手指按压/拖拽历史查净值 HUD（松手即回归简洁模式）
+        if (activeScrubIdx != null) {
+            val snap = visible[activeScrubIdx]
+            val pfRet = portfolioReturns[activeScrubIdx]
+            val benchRet = benchmarkReturns[activeScrubIdx]
+            val retColor = when {
+                pfRet > 0.005 -> colors.stockUp
+                pfRet < -0.005 -> colors.stockDown
+                else -> colors.textSecondary
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(colors.bgCanvas)
+                    .border(0.5.dp, colors.hairline, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "${snap.tradeDate} · 总资产 ¥${String.format(Locale.US, "%,.2f", snap.totalAsset)}",
+                        style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = buildString {
+                            append("回撤 ${String.format(Locale.US, "%.2f%%", snap.drawdownPct)}")
+                            if (benchRet != null) {
+                                append(" · 沪深300 ${formatSignedPct(benchRet)}")
+                            }
+                        },
+                        style = CodeTextStyle.copy(fontSize = 10.sp),
+                        color = colors.textMuted
+                    )
+                }
+                Text(
+                    text = formatSignedPct(pfRet),
+                    style = NumericStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                    color = retColor
+                )
+            }
+        }
 
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(154.dp)
+                .pointerInput(visible) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startX = down.position.x
+                        val startY = down.position.y
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        val count = visible.size
+                        fun idxForX(x: Float): Int =
+                            ((x / w) * (count - 1)).roundToInt().coerceIn(0, count - 1)
+
+                        scrubIndex = idxForX(startX)
+                        var horizontalLocked = false
+                        var moved = false
+
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+
+                                val dx = change.position.x - startX
+                                val dy = change.position.y - startY
+                                if (!moved && (abs(dx) > 6f || abs(dy) > 6f)) {
+                                    moved = true
+                                    if (abs(dx) >= abs(dy) * 0.8f) {
+                                        horizontalLocked = true
+                                    } else {
+                                        // 纵向手势立即归还外层滚动，避免卡住列表上下滑
+                                        break
+                                    }
+                                }
+                                if (horizontalLocked) {
+                                    change.consume()
+                                    scrubIndex = idxForX(change.position.x)
+                                }
+                            }
+                        } finally {
+                            scrubIndex = null
+                        }
+                    }
+                }
         ) {
             val w = size.width
             val h = size.height
@@ -271,6 +370,36 @@ fun EquityCurveCard(
                 color = pfColor,
                 style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
+
+            // 查净值十字标线与高亮点
+            if (activeScrubIdx != null) {
+                val sx = activeScrubIdx * stepX
+                val sy = yOf(portfolioReturns[activeScrubIdx])
+                drawLine(
+                    color = crosshairColor,
+                    start = Offset(sx, 0f),
+                    end = Offset(sx, h),
+                    strokeWidth = 0.9.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f)
+                )
+                benchmarkReturns[activeScrubIdx]?.let { bVal ->
+                    drawCircle(
+                        color = benchColor,
+                        radius = 3.2.dp.toPx(),
+                        center = Offset(sx, yOf(bVal))
+                    )
+                }
+                drawCircle(
+                    color = pfColor.copy(alpha = 0.28f),
+                    radius = 7.dp.toPx(),
+                    center = Offset(sx, sy)
+                )
+                drawCircle(
+                    color = pfColor,
+                    radius = 3.8.dp.toPx(),
+                    center = Offset(sx, sy)
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -290,6 +419,7 @@ fun EquityCurveCard(
                     if (benchLast != null) {
                         append(" · 沪深300 ${formatSignedPct(benchLast)}")
                     }
+                    append(" · 滑动查净值")
                 },
                 style = CodeTextStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
                 color = colors.textSecondary

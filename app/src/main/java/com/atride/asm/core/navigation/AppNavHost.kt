@@ -94,6 +94,12 @@ fun AppNavHost(
             WatchlistScreen(
                 onNavigateToDetail = { symbol ->
                     navController.navigateToStockDetail(symbol)
+                },
+                onNavigateToAskAi = { symbol ->
+                    navController.navigateToTopLevelWithArgs(AppRoute.Analysis(symbol = symbol))
+                },
+                onNavigateToCreateTask = { symbol ->
+                    navController.navigateToTopLevelWithArgs(AppRoute.Tasks(symbol = symbol))
                 }
             )
         }

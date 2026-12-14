@@ -58,15 +58,16 @@ class PortfolioSelfReviewAgent(
     }
 
     /**
-     * 幂等自动复盘入口：
+     * 幂等自动复盘入口（支持手动强制复盘 `force = true`）：
      * - 账户没有任何真实活动（0 持仓、0 成交、0 委托、0 决策）时跳过，不空耗模型调用；
-     * - 同一交易日若已复盘且自上次复盘后没有新增成交，则跳过（`POST_CLOSE_AUTO` 始终允许覆盖盘中旧复盘以记录收盘终局账本）。
+     * - 同一交易日若已复盘且自上次复盘后没有新增成交，则跳过（`POST_CLOSE_AUTO` 始终允许覆盖盘中旧复盘以记录收盘终局账本，`force = true` 绕过同日幂等跳过）。
      */
     suspend fun generateAutoReviewIfNeeded(
         portfolioId: String,
         tradeDate: String,
         triggerSource: String = "POST_CLOSE_AUTO",
-        override: LlmRuntimeOverride = LlmRuntimeOverride()
+        override: LlmRuntimeOverride = LlmRuntimeOverride(),
+        force: Boolean = false
     ): PortfolioSelfReviewRecord? {
         val effectiveApiKey = if (config.allowClientKeyOverride) {
             override.apiKey?.trim()?.takeIf { it.isNotBlank() } ?: config.deepSeekApiKey
@@ -87,7 +88,7 @@ class PortfolioSelfReviewAgent(
         }
 
         val existingToday = paperRepo.findLatestSelfReviewForDate(portfolio.id, tradeDate)
-        if (existingToday != null) {
+        if (!force && existingToday != null) {
             val latestFillAt = fills.firstOrNull()?.filledAt.orEmpty()
             val hasNewFillSinceReview = latestFillAt.isNotBlank() && latestFillAt > existingToday.createdAt
             val isUpgradeToPostClose = triggerSource == "POST_CLOSE_AUTO" && existingToday.triggerSource != "POST_CLOSE_AUTO"

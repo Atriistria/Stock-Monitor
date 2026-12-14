@@ -1,12 +1,15 @@
 package com.atride.asm.data.ai
 
+import com.atride.asm.core.model.AnnouncementRiskLevel
 import com.atride.asm.core.model.CandleBar
 import com.atride.asm.core.model.MarketOverview
 import com.atride.asm.core.model.MarketType
 import com.atride.asm.core.model.MonitorRule
 import com.atride.asm.core.model.Stock
+import com.atride.asm.core.model.StockAnnouncementDigest
 import com.atride.asm.core.network.ApiResult
 import com.atride.asm.core.network.StockApiService
+import com.atride.asm.core.rule.AnnouncementRiskClassifier
 import com.atride.asm.data.local.db.WatchlistDao
 import com.atride.asm.data.local.db.toDomain
 import io.ktor.client.HttpClient
@@ -261,7 +264,7 @@ class DeepSeekAiAnalysisService(
 
         val target = resolveTargetStock(request, watchedStocks)
         if (target != null) {
-            val (quoteResult, klineResult) = coroutineScope {
+            val (quoteResult, klineResult, announcementResult) = coroutineScope {
                 val q = async { stockApiService.getStockQuote(target.symbol, target.secIdHint) }
                 val k = async {
                     stockApiService.getKlines(
@@ -271,12 +274,26 @@ class DeepSeekAiAnalysisService(
                         secIdHint = target.secIdHint
                     )
                 }
-                q.await() to k.await()
+                val a = async {
+                    if (AnnouncementRiskClassifier.isSupportedAShare(target.symbol)) {
+                        runCatching {
+                            stockApiService.getStockAnnouncements(
+                                symbol = target.symbol,
+                                lookbackDays = 30,
+                                forceRefresh = false
+                            )
+                        }.getOrNull()
+                    } else {
+                        null
+                    }
+                }
+                Triple(q.await(), k.await(), a.await())
             }
 
             val quote = (quoteResult as? ApiResult.Success)?.data
             val klines = (klineResult as? ApiResult.Success)?.data.orEmpty()
-            return formatSingleStockContext(target.symbol, quote, klines)
+            val announcements = (announcementResult as? ApiResult.Success)?.data
+            return formatSingleStockContext(target.symbol, quote, klines, announcements)
         }
 
         val overviewResult = stockApiService.getMarketOverview(MarketType.A_SHARE)
@@ -317,7 +334,8 @@ class DeepSeekAiAnalysisService(
     private fun formatSingleStockContext(
         symbol: String,
         quote: Stock?,
-        klines: List<CandleBar>
+        klines: List<CandleBar>,
+        announcements: StockAnnouncementDigest? = null
     ): MarketContextSnapshot {
         val sb = StringBuilder()
         val facts = mutableListOf<String>()
@@ -375,7 +393,34 @@ class DeepSeekAiAnalysisService(
             sb.appendLine("近期日K线：暂未获取到数据。")
         }
 
-        sb.appendLine("说明：当前未接入外部新闻/公告全文检索，如问题涉及公告或突发消息，请明确说明暂无最新公告数据支撑，不得编造。")
+        if (announcements != null && announcements.isSupportedMarket) {
+            sb.appendLine()
+            sb.appendLine("【近14/30日公司公告与财报窗口（来源：${announcements.sourceUsed.ifBlank { "巨潮资讯/东方财富" }}）】")
+            sb.appendLine("14日风险定级：${announcements.highestRisk14d.uiLabel}" +
+                (announcements.highestRiskTag14d?.let { "（$it）" } ?: ""))
+            if (announcements.fatalAlerts14d.isNotEmpty()) {
+                sb.appendLine("致命风险预警：${announcements.fatalAlerts14d.take(3).joinToString("；")}")
+                facts += "近14日公告硬雷预警：${announcements.fatalAlerts14d.first()}"
+            }
+            if (announcements.warningAlerts14d.isNotEmpty()) {
+                sb.appendLine("负面关注公告：${announcements.warningAlerts14d.take(3).joinToString("；")}")
+            }
+            announcements.earningsWindow?.takeIf { it.hasRecentOrUpcoming }?.let { win ->
+                sb.appendLine("财报窗口：${win.label} - ${win.summary}")
+            }
+            if (announcements.items.isNotEmpty()) {
+                sb.appendLine("最新公开公告标题（最多5条）：")
+                announcements.items.take(5).forEach { ann ->
+                    val tag = ann.riskTag.ifBlank { ann.riskLevel.uiLabel }
+                    sb.appendLine("- [${ann.publishDate}][$tag] ${ann.title}")
+                }
+            } else {
+                sb.appendLine("近30日暂无公开公司公告。")
+            }
+            sb.appendLine("说明：以上仅包含已采集的官方公告标题与风险分级，未包含公告 PDF 全文与财报明细，请勿编造未提供的财务数字。")
+        } else {
+            sb.appendLine("说明：当前未采集到该标的的官方公告列表，如问题涉及公告或突发消息，请明确说明暂无最新公告数据支撑，不得编造。")
+        }
         return MarketContextSnapshot(
             contextText = sb.toString(),
             quoteTimestamp = timestamp,

@@ -9,6 +9,7 @@ import com.atride.asm.core.network.ApiResult
 import com.atride.asm.data.repository.AgentRunExecutionResult
 import com.atride.asm.data.repository.DecisionRepository
 import com.atride.asm.data.repository.MarketRepository
+import com.atride.asm.data.repository.PaperTradingRepository
 import com.atride.asm.data.repository.WatchlistRepository
 import com.atride.asm.feature.detail.model.ChartPeriod
 import com.atride.asm.feature.detail.model.StockDetailUiEffect
@@ -22,7 +23,8 @@ import kotlinx.coroutines.launch
 class StockDetailViewModel(
     private val marketRepository: MarketRepository,
     private val watchlistRepository: WatchlistRepository,
-    private val decisionRepository: DecisionRepository
+    private val decisionRepository: DecisionRepository,
+    private val paperTradingRepository: PaperTradingRepository? = null
 ) : BaseViewModel<StockDetailUiState, StockDetailUiIntent, StockDetailUiEffect>(StockDetailUiState()) {
 
     private var stockJob: Job? = null
@@ -31,6 +33,7 @@ class StockDetailViewModel(
     private var decisionJob: Job? = null
     private var announcementJob: Job? = null
     private var announcementDocJob: Job? = null
+    private var heldPositionJob: Job? = null
     private var boundSymbol: String? = null
 
     override suspend fun handleIntent(intent: StockDetailUiIntent) {
@@ -201,11 +204,13 @@ class StockDetailViewModel(
         watchJob?.cancel()
         decisionJob?.cancel()
         announcementJob?.cancel()
+        heldPositionJob?.cancel()
         setState {
             copy(
                 symbol = symbol,
                 isLoading = true,
                 error = null,
+                heldPosition = null,
                 selectedBottomSection = com.atride.asm.feature.detail.model.DetailBottomSection.AI_DECISION,
                 trendSeries = null,
                 candles = emptyList(),
@@ -257,6 +262,24 @@ class StockDetailViewModel(
 
         loadChart(symbol, currentState.selectedPeriod)
         loadAnnouncements(symbol, forceRefresh = false)
+        loadHeldPositionSilently(symbol)
+    }
+
+    /**
+     * 静默查询当前活跃模拟账户是否持有该标的；若后端未启动则静默忽略，不影响行情与 K 线主流程。
+     */
+    private fun loadHeldPositionSilently(symbol: String) {
+        val repo = paperTradingRepository ?: return
+        heldPositionJob?.cancel()
+        heldPositionJob = viewModelScope.launch {
+            val res = runCatching { repo.loadDashboard(null) }.getOrNull()
+            if (res is ApiResult.Success) {
+                val matched = res.data.positions.firstOrNull { it.symbol == symbol && it.quantity > 0 }
+                if (currentState.symbol == symbol) {
+                    setState { copy(heldPosition = matched) }
+                }
+            }
+        }
     }
 
     private fun loadAnnouncements(symbol: String, forceRefresh: Boolean) {

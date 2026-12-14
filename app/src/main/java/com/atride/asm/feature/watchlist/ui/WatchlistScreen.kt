@@ -1,9 +1,11 @@
 package com.atride.asm.feature.watchlist.ui
 
 import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,14 +26,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,6 +60,7 @@ import com.atride.asm.feature.watchlist.WatchlistViewModel
 import com.atride.asm.feature.watchlist.model.AnnouncementRiskBadge
 import com.atride.asm.feature.watchlist.model.RadarSignalFilter
 import com.atride.asm.feature.watchlist.model.RadarSignalStats
+import com.atride.asm.feature.watchlist.model.WatchlistSortMode
 import com.atride.asm.feature.watchlist.model.WatchlistUiEffect
 import com.atride.asm.feature.watchlist.model.WatchlistUiIntent
 import com.atride.asm.feature.watchlist.model.WatchlistUiState
@@ -92,7 +101,9 @@ import kotlin.math.abs
 @Composable
 fun WatchlistScreen(
     viewModel: WatchlistViewModel = koinViewModel(),
-    onNavigateToDetail: (String) -> Unit = {}
+    onNavigateToDetail: (String) -> Unit = {},
+    onNavigateToAskAi: (String) -> Unit = {},
+    onNavigateToCreateTask: (String) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -102,6 +113,8 @@ fun WatchlistScreen(
         viewModel.effect.collect { effect ->
             when (effect) {
                 is WatchlistUiEffect.NavigateToDetail -> onNavigateToDetail(effect.symbol)
+                is WatchlistUiEffect.NavigateToAskAi -> onNavigateToAskAi(effect.symbol)
+                is WatchlistUiEffect.NavigateToCreateTask -> onNavigateToCreateTask(effect.symbol)
                 is WatchlistUiEffect.ShowToast -> Toast.makeText(context, effect.message, Toast.LENGTH_SHORT).show()
             }
         }
@@ -129,6 +142,7 @@ fun WatchlistScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WatchlistContent(
     state: WatchlistUiState,
@@ -136,6 +150,20 @@ fun WatchlistContent(
     onIntent: (WatchlistUiIntent) -> Unit
 ) {
     val colors = FintechTheme.colors
+    var actionTargetStock by remember { mutableStateOf<Stock?>(null) }
+
+    val leftHeaderLabel = if (state.sortMode == WatchlistSortMode.RISK_FIRST) "风险优先 ↓" else "名称代码"
+    val priceHeaderLabel = when (state.sortMode) {
+        WatchlistSortMode.PRICE_DESC -> "最新价 ↓"
+        WatchlistSortMode.PRICE_ASC -> "最新价 ↑"
+        else -> "最新价"
+    }
+    val changeHeaderLabel = when (state.sortMode) {
+        WatchlistSortMode.CHANGE_DESC -> "涨跌幅 ↓"
+        WatchlistSortMode.CHANGE_ASC -> "涨跌幅 ↑"
+        else -> "涨跌幅"
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -188,41 +216,55 @@ fun WatchlistContent(
 
         if (windowInfo.isCompactWidth) {
             FintechTableColumnHeader(
-                leftLabel = "名称代码",
+                leftLabel = leftHeaderLabel,
                 middleLabel = "日内走势",
-                priceLabel = "最新价",
-                changeLabel = "涨跌幅"
+                priceLabel = priceHeaderLabel,
+                changeLabel = changeHeaderLabel,
+                onLeftClick = { onIntent(WatchlistUiIntent.ToggleRiskSort) },
+                onPriceClick = { onIntent(WatchlistUiIntent.CyclePriceSort) },
+                onChangeClick = { onIntent(WatchlistUiIntent.CycleChangeSort) },
+                leftActive = state.sortMode == WatchlistSortMode.RISK_FIRST,
+                priceActive = state.sortMode == WatchlistSortMode.PRICE_DESC || state.sortMode == WatchlistSortMode.PRICE_ASC,
+                changeActive = state.sortMode == WatchlistSortMode.CHANGE_DESC || state.sortMode == WatchlistSortMode.CHANGE_ASC
             )
 
-            when {
-                state.isLoading && state.stocks.isEmpty() -> {
-                    FintechShimmerRowSkeleton(rowCount = 7)
-                }
-                state.stocks.isEmpty() -> {
-                    EmptyWatchlistBlock(
-                        isFiltered = state.selectedSignalFilter != RadarSignalFilter.ALL || state.selectedGroup != "全部",
-                        onClearFilter = {
-                            onIntent(WatchlistUiIntent.SelectSignalFilter(RadarSignalFilter.ALL))
-                            onIntent(WatchlistUiIntent.SelectGroup("全部"))
-                        },
-                        onOpenSearch = { onIntent(WatchlistUiIntent.OpenSearchDialog) }
-                    )
-                }
-                else -> {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 16.dp)
-                    ) {
-                        itemsIndexed(state.stocks, key = { _, stock -> stock.symbol }) { idx, stock ->
-                            GoldenWatchlistRow(
-                                stock = stock,
-                                decision = state.latestDecisions[stock.symbol],
-                                announcementRisk = state.announcementRisks[stock.symbol],
-                                isSelected = false,
-                                onClick = { onIntent(WatchlistUiIntent.StockClicked(stock.symbol)) }
-                            )
-                            if (idx < state.stocks.lastIndex) {
-                                FintechHairline(modifier = Modifier.padding(horizontal = 16.dp))
+            PullToRefreshBox(
+                isRefreshing = state.isLoading,
+                onRefresh = { onIntent(WatchlistUiIntent.Refresh) },
+                modifier = Modifier.fillMaxSize()
+            ) {
+                when {
+                    state.isLoading && state.stocks.isEmpty() -> {
+                        FintechShimmerRowSkeleton(rowCount = 7)
+                    }
+                    state.stocks.isEmpty() -> {
+                        EmptyWatchlistBlock(
+                            isFiltered = state.selectedSignalFilter != RadarSignalFilter.ALL || state.selectedGroup != "全部",
+                            onClearFilter = {
+                                onIntent(WatchlistUiIntent.SelectSignalFilter(RadarSignalFilter.ALL))
+                                onIntent(WatchlistUiIntent.SelectGroup("全部"))
+                            },
+                            onOpenSearch = { onIntent(WatchlistUiIntent.OpenSearchDialog) }
+                        )
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 16.dp)
+                        ) {
+                            itemsIndexed(state.stocks, key = { _, stock -> stock.symbol }) { idx, stock ->
+                                GoldenWatchlistRow(
+                                    stock = stock,
+                                    decision = state.latestDecisions[stock.symbol],
+                                    announcementRisk = state.announcementRisks[stock.symbol],
+                                    isPinned = stock.symbol in state.pinnedSymbols,
+                                    isSelected = false,
+                                    onClick = { onIntent(WatchlistUiIntent.StockClicked(stock.symbol)) },
+                                    onLongClick = { actionTargetStock = stock }
+                                )
+                                if (idx < state.stocks.lastIndex) {
+                                    FintechHairline(modifier = Modifier.padding(horizontal = 16.dp))
+                                }
                             }
                         }
                     }
@@ -237,10 +279,16 @@ fun WatchlistContent(
                         .fillMaxHeight()
                 ) {
                     FintechTableColumnHeader(
-                        leftLabel = "名称代码",
+                        leftLabel = leftHeaderLabel,
                         middleLabel = "日内走势",
-                        priceLabel = "最新价",
-                        changeLabel = "涨跌幅"
+                        priceLabel = priceHeaderLabel,
+                        changeLabel = changeHeaderLabel,
+                        onLeftClick = { onIntent(WatchlistUiIntent.ToggleRiskSort) },
+                        onPriceClick = { onIntent(WatchlistUiIntent.CyclePriceSort) },
+                        onChangeClick = { onIntent(WatchlistUiIntent.CycleChangeSort) },
+                        leftActive = state.sortMode == WatchlistSortMode.RISK_FIRST,
+                        priceActive = state.sortMode == WatchlistSortMode.PRICE_DESC || state.sortMode == WatchlistSortMode.PRICE_ASC,
+                        changeActive = state.sortMode == WatchlistSortMode.CHANGE_DESC || state.sortMode == WatchlistSortMode.CHANGE_ASC
                     )
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -251,8 +299,10 @@ fun WatchlistContent(
                                 stock = stock,
                                 decision = state.latestDecisions[stock.symbol],
                                 announcementRisk = state.announcementRisks[stock.symbol],
+                                isPinned = stock.symbol in state.pinnedSymbols,
                                 isSelected = state.selectedStock?.symbol == stock.symbol,
-                                onClick = { onIntent(WatchlistUiIntent.SelectStock(stock)) }
+                                onClick = { onIntent(WatchlistUiIntent.SelectStock(stock)) },
+                                onLongClick = { actionTargetStock = stock }
                             )
                             if (idx < state.stocks.lastIndex) {
                                 FintechHairline(modifier = Modifier.padding(horizontal = 16.dp))
@@ -283,6 +333,31 @@ fun WatchlistContent(
                 }
             }
         }
+    }
+
+    actionTargetStock?.let { target ->
+        val isPinned = target.symbol in state.pinnedSymbols
+        WatchlistStockActionDialog(
+            stock = target,
+            isPinned = isPinned,
+            onTogglePin = {
+                actionTargetStock = null
+                onIntent(WatchlistUiIntent.TogglePin(target.symbol))
+            },
+            onAskAi = {
+                actionTargetStock = null
+                onIntent(WatchlistUiIntent.AskAi(target.symbol))
+            },
+            onCreateTask = {
+                actionTargetStock = null
+                onIntent(WatchlistUiIntent.CreateTask(target.symbol))
+            },
+            onRemove = {
+                actionTargetStock = null
+                onIntent(WatchlistUiIntent.RemoveStock(target.symbol))
+            },
+            onDismiss = { actionTargetStock = null }
+        )
     }
 }
 
@@ -491,13 +566,16 @@ private fun RadarStatsStrip(
  * 严禁 Card 阴影包裹；固定 64.dp 核心行高 + 16.dp 水平留白；
  * 左侧(名称 + 板块标/代码) | 中间(64.dp × 28.dp 迷你分时) | 右侧(跳价数字 + 74.dp × 30.dp 涨跌幅胶囊)。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GoldenWatchlistRow(
     stock: Stock,
     decision: StockDecision?,
     isSelected: Boolean,
     onClick: () -> Unit,
-    announcementRisk: AnnouncementRiskBadge? = null
+    announcementRisk: AnnouncementRiskBadge? = null,
+    isPinned: Boolean = false,
+    onLongClick: (() -> Unit)? = null
 ) {
     val colors = FintechTheme.colors
     val isRedUp = stock.market.isRedUp()
@@ -513,7 +591,16 @@ fun GoldenWatchlistRow(
         modifier = Modifier
             .fillMaxWidth()
             .background(if (isSelected) colors.bgInteractive else Color.Transparent)
-            .fintechRowClickable(onClick = onClick)
+            .then(
+                if (onLongClick != null) {
+                    Modifier.combinedClickable(
+                        onClick = onClick,
+                        onLongClick = onLongClick
+                    )
+                } else {
+                    Modifier.fintechRowClickable(onClick = onClick)
+                }
+            )
     ) {
         Row(
             modifier = Modifier
@@ -531,6 +618,20 @@ fun GoldenWatchlistRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
+                    if (isPinned) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(BrandPrimary.copy(alpha = 0.16f))
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = "顶",
+                                style = BadgeTextStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                                color = BrandPrimary
+                            )
+                        }
+                    }
                     Text(
                         text = stock.name,
                         style = StockNameStyle,
@@ -839,6 +940,100 @@ private fun QuickMetricCell(label: String, value: String) {
             text = value,
             style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
             color = colors.textPrimary
+        )
+    }
+}
+
+@Composable
+private fun WatchlistStockActionDialog(
+    stock: Stock,
+    isPinned: Boolean,
+    onTogglePin: () -> Unit,
+    onAskAi: () -> Unit,
+    onCreateTask: () -> Unit,
+    onRemove: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = FintechTheme.colors
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.bgSurface,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                MarketBoardTag(symbol = stock.symbol, market = stock.market)
+                Text(
+                    text = "${stock.name} (${stock.symbol})",
+                    style = StockNameStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                WatchlistActionSheetItem(
+                    title = if (isPinned) "取消置顶" else "置顶到自选顶部",
+                    subtitle = if (isPinned) "恢复按当前排序规则展示" else "始终排在自选列表最前方",
+                    accent = BrandPrimary,
+                    onClick = onTogglePin
+                )
+                WatchlistActionSheetItem(
+                    title = "问 AI 分析该股",
+                    subtitle = "携带实时行情与公告上下文直接进入 AI 对话",
+                    accent = AiAccent,
+                    onClick = onAskAi
+                )
+                WatchlistActionSheetItem(
+                    title = "创建价格/异动监控",
+                    subtitle = "为 ${stock.name} 配置自动盯盘提醒规则",
+                    accent = colors.textPrimary,
+                    onClick = onCreateTask
+                )
+                WatchlistActionSheetItem(
+                    title = "移出自选股",
+                    subtitle = "从本地及服务端自选列表删除该标的",
+                    accent = colors.stockUp,
+                    onClick = onRemove
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("关闭", color = colors.textSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun WatchlistActionSheetItem(
+    title: String,
+    subtitle: String,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    val colors = FintechTheme.colors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(colors.bgCanvas)
+            .border(0.5.dp, colors.hairline, RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = title,
+            style = NumericStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+            color = accent
+        )
+        Text(
+            text = subtitle,
+            style = CodeTextStyle.copy(fontSize = 11.sp),
+            color = colors.textMuted
         )
     }
 }

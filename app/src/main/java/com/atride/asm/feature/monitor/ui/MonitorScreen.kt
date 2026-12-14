@@ -26,10 +26,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -131,6 +133,7 @@ fun MonitorScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MonitorContent(
     state: MonitorUiState,
@@ -138,6 +141,12 @@ fun MonitorContent(
     onIntent: (MonitorUiIntent) -> Unit
 ) {
     val colors = FintechTheme.colors
+    val fallbackStatus = remember(state.selectedMarket) {
+        com.atride.asm.core.calendar.AShareTradingCalendar.marketSessionStatus(state.selectedMarket)
+    }
+    val effectiveIsOpen = state.marketOverview?.isMarketOpen ?: fallbackStatus.first
+    val effectiveSessionLabel = state.marketOverview?.sessionLabel?.takeIf { it.isNotBlank() } ?: fallbackStatus.second
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -145,17 +154,23 @@ fun MonitorContent(
     ) {
         MonitorTerminalHeader(
             selectedMarket = state.selectedMarket,
-            isMarketOpen = state.marketOverview?.isMarketOpen ?: false,
+            isMarketOpen = effectiveIsOpen,
+            sessionLabel = effectiveSessionLabel,
             onMarketSelect = { onIntent(MonitorUiIntent.SelectMarket(it)) },
             onSearchClick = { onIntent(MonitorUiIntent.OpenSearchDialog) },
             onRefresh = { onIntent(MonitorUiIntent.Refresh) }
         )
 
         if (windowInfo.isCompactWidth) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 16.dp)
+            PullToRefreshBox(
+                isRefreshing = state.isLoading || state.isRankingLoading,
+                onRefresh = { onIntent(MonitorUiIntent.Refresh) },
+                modifier = Modifier.fillMaxSize()
             ) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 16.dp)
+                ) {
                 state.marketOverview?.let { overview ->
                     item(key = "index_ticker_bar") {
                         IndexTickerBar(
@@ -227,6 +242,7 @@ fun MonitorContent(
                         }
                     }
                 }
+            }
             }
         } else {
             // 宽屏双栏精密布局（无 Card 阴影，0.5.dp 纵向极细分割线分隔左右盘面）
@@ -341,6 +357,7 @@ private fun rankMetricHeaderLabel(rankType: MarketRankType): String = when (rank
 private fun MonitorTerminalHeader(
     selectedMarket: MarketType,
     isMarketOpen: Boolean,
+    sessionLabel: String,
     onMarketSelect: (MarketType) -> Unit,
     onSearchClick: () -> Unit,
     onRefresh: () -> Unit
@@ -402,13 +419,34 @@ private fun MonitorTerminalHeader(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
+                val dotColor = when {
+                    isMarketOpen -> colors.stockDown
+                    sessionLabel == "午休" || sessionLabel == "盘前" || sessionLabel == "盘后" -> WarningAmber
+                    else -> colors.textMuted
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(if (isMarketOpen) colors.stockDown else colors.textMuted)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(colors.bgSurface)
+                        .border(0.5.dp, colors.hairline, RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    Text(
+                        text = sessionLabel.ifBlank { if (isMarketOpen) "交易中" else "已休市" },
+                        style = BadgeTextStyle.copy(fontSize = 9.sp),
+                        color = if (isMarketOpen) colors.textPrimary else colors.textSecondary,
+                        maxLines = 1
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier

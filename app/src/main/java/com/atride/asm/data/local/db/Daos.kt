@@ -12,6 +12,9 @@ interface AppMetaDao {
     @Query("SELECT value FROM app_meta WHERE `key` = :key LIMIT 1")
     suspend fun getValue(key: String): String?
 
+    @Query("SELECT value FROM app_meta WHERE `key` = :key LIMIT 1")
+    fun observeValue(key: String): Flow<String?>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: AppMetaEntity)
 }
@@ -86,6 +89,9 @@ interface AnalysisMessageDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(entities: List<AnalysisMessageEntity>)
+
+    @Query("DELETE FROM analysis_messages")
+    suspend fun deleteAll()
 }
 
 @Dao

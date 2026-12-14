@@ -2,6 +2,7 @@ package com.atride.asm.feature.analysis.model
 
 import androidx.compose.runtime.Immutable
 import com.atride.asm.core.model.AnalysisMessage
+import com.atride.asm.core.model.StockSearchCandidate
 import com.atride.asm.core.mvi.UiState
 import com.atride.asm.data.ai.AiProviderConfig
 
@@ -10,8 +11,13 @@ data class AnalysisUiState(
     val messages: List<AnalysisMessage> = emptyList(),
     val inputQuery: String = "",
     val isAnalyzing: Boolean = false,
-    /** 从股票详情页带入的分析对象，后续追问都以它为上下文 */
+    /** 从股票详情页或顶部选股带入的分析对象，后续追问都以它为上下文 */
     val activeSymbol: String? = null,
+    val isStockSearchOpen: Boolean = false,
+    val searchKeyword: String = "",
+    val isSearching: Boolean = false,
+    val searchResults: List<StockSearchCandidate> = emptyList(),
+    val searchError: String? = null,
     val aiConfig: AiProviderConfig = AiProviderConfig(),
     val isSettingsDialogOpen: Boolean = false,
     val isTestingConnection: Boolean = false,

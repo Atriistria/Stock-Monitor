@@ -2,21 +2,30 @@ package com.atride.asm.feature.analysis
 
 import androidx.lifecycle.viewModelScope
 import com.atride.asm.core.mvi.BaseViewModel
+import com.atride.asm.core.network.ApiResult
+import com.atride.asm.core.network.SecIdResolver
 import com.atride.asm.data.ai.AiAnalysisService
 import com.atride.asm.data.ai.AiConfigStore
 import com.atride.asm.data.ai.AiProviderConfig
 import com.atride.asm.data.repository.AnalysisRepository
+import com.atride.asm.data.repository.WatchlistRepository
 import com.atride.asm.feature.analysis.model.AnalysisUiEffect
 import com.atride.asm.feature.analysis.model.AnalysisUiIntent
 import com.atride.asm.feature.analysis.model.AnalysisUiState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
 
 class AnalysisViewModel(
     private val analysisRepository: AnalysisRepository,
     private val aiConfigStore: AiConfigStore,
-    private val aiAnalysisService: AiAnalysisService
+    private val aiAnalysisService: AiAnalysisService,
+    private val watchlistRepository: WatchlistRepository? = null
 ) : BaseViewModel<AnalysisUiState, AnalysisUiIntent, AnalysisUiEffect>(AnalysisUiState()) {
+
+    private var searchJob: Job? = null
 
     init {
         observeMessages()
@@ -32,6 +41,50 @@ class AnalysisViewModel(
             }
             AnalysisUiIntent.ClearActiveSymbol -> {
                 setState { copy(activeSymbol = null) }
+            }
+            AnalysisUiIntent.ClearConversation -> {
+                if (currentState.isAnalyzing) return
+                analysisRepository.clearMessages()
+                sendEffect(AnalysisUiEffect.ShowToast("已清空对话记录"))
+            }
+            AnalysisUiIntent.OpenStockSearch -> {
+                setState {
+                    copy(
+                        isStockSearchOpen = true,
+                        searchKeyword = "",
+                        searchResults = emptyList(),
+                        searchError = null
+                    )
+                }
+            }
+            AnalysisUiIntent.CloseStockSearch -> {
+                searchJob?.cancel()
+                setState {
+                    copy(
+                        isStockSearchOpen = false,
+                        isSearching = false,
+                        searchError = null
+                    )
+                }
+            }
+            is AnalysisUiIntent.UpdateSearchKeyword -> {
+                setState { copy(searchKeyword = intent.keyword, searchError = null) }
+                triggerStockSearch(intent.keyword)
+            }
+            is AnalysisUiIntent.SelectSearchCandidate -> {
+                searchJob?.cancel()
+                SecIdResolver.cache(intent.candidate.symbol, intent.candidate.secId)
+                setState {
+                    copy(
+                        activeSymbol = intent.candidate.symbol,
+                        isStockSearchOpen = false,
+                        isSearching = false,
+                        searchError = null
+                    )
+                }
+                sendEffect(
+                    AnalysisUiEffect.ShowToast("已切换分析标的：${intent.candidate.name} (${intent.candidate.symbol})")
+                )
             }
             is AnalysisUiIntent.UpdateInput -> {
                 setState { copy(inputQuery = intent.text) }
@@ -145,6 +198,29 @@ class AnalysisViewModel(
                         }
                     }
                 )
+            }
+        }
+    }
+
+    private fun triggerStockSearch(keyword: String) {
+        val repo = watchlistRepository ?: return
+        searchJob?.cancel()
+        val trimmed = keyword.trim()
+        if (trimmed.isEmpty()) {
+            setState { copy(isSearching = false, searchResults = emptyList(), searchError = null) }
+            return
+        }
+        searchJob = viewModelScope.launch {
+            delay(320)
+            setState { copy(isSearching = true, searchError = null) }
+            when (val res = repo.searchStocks(trimmed)) {
+                is ApiResult.Success -> setState {
+                    copy(isSearching = false, searchResults = res.data, searchError = null)
+                }
+                is ApiResult.Error -> setState {
+                    copy(isSearching = false, searchResults = emptyList(), searchError = res.message)
+                }
+                ApiResult.Loading -> Unit
             }
         }
     }
