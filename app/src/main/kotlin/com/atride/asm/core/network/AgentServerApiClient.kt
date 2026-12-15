@@ -304,6 +304,7 @@ class AgentServerApiClient(
                 header("X-DeepSeek-Base-Url", cfg.normalizedBaseUrl)
                 header("X-DeepSeek-Model", cfg.normalizedModel)
                 header("X-DeepSeek-Thinking", cfg.enableThinking.toString())
+                header("X-DeepSeek-Reasoning-Effort", cfg.reasoningEffortHeaderValue)
             }
         }
         val body = resp.bodyAsText()
@@ -341,6 +342,7 @@ class AgentServerApiClient(
             header("X-DeepSeek-Base-Url", cfg.normalizedBaseUrl)
             header("X-DeepSeek-Model", cfg.normalizedModel)
             header("X-DeepSeek-Thinking", cfg.enableThinking.toString())
+            header("X-DeepSeek-Reasoning-Effort", cfg.reasoningEffortHeaderValue)
             setBody(TextContent(reqBody, ContentType.Application.Json))
         }
         val raw = resp.bodyAsText()
@@ -462,6 +464,7 @@ class AgentServerApiClient(
             header("X-DeepSeek-Base-Url", cfg.normalizedBaseUrl)
             header("X-DeepSeek-Model", cfg.normalizedModel)
             header("X-DeepSeek-Thinking", cfg.enableThinking.toString())
+            header("X-DeepSeek-Reasoning-Effort", cfg.reasoningEffortHeaderValue)
             setBody(TextContent(body, ContentType.Application.Json))
         }
         val raw = resp.bodyAsText()
@@ -501,6 +504,7 @@ class AgentServerApiClient(
                 header("X-DeepSeek-Base-Url", cfg.normalizedBaseUrl)
                 header("X-DeepSeek-Model", cfg.normalizedModel)
                 header("X-DeepSeek-Thinking", cfg.enableThinking.toString())
+                header("X-DeepSeek-Reasoning-Effort", cfg.reasoningEffortHeaderValue)
             }
             if (!portfolioId.isNullOrBlank()) parameter("portfolioId", portfolioId)
         }
@@ -648,6 +652,7 @@ class AgentServerApiClient(
             header("X-DeepSeek-Base-Url", cfg.normalizedBaseUrl)
             header("X-DeepSeek-Model", cfg.normalizedModel)
             header("X-DeepSeek-Thinking", cfg.enableThinking.toString())
+            header("X-DeepSeek-Reasoning-Effort", cfg.reasoningEffortHeaderValue)
             setBody(TextContent(body, ContentType.Application.Json))
         }
         val raw = resp.bodyAsText()
@@ -669,6 +674,7 @@ class AgentServerApiClient(
             header("X-DeepSeek-Base-Url", cfg.normalizedBaseUrl)
             header("X-DeepSeek-Model", cfg.normalizedModel)
             header("X-DeepSeek-Thinking", cfg.enableThinking.toString())
+            header("X-DeepSeek-Reasoning-Effort", cfg.reasoningEffortHeaderValue)
             setBody(TextContent(body, ContentType.Application.Json))
         }
         val raw = resp.bodyAsText()
@@ -696,17 +702,26 @@ class AgentServerApiClient(
         val resp = httpClient.post("$baseUrl/api/v1/portfolios/$portfolioId/self-review") {
             timeout {
                 connectTimeoutMillis = 8_000
-                requestTimeoutMillis = 70_000
-                socketTimeoutMillis = 70_000
+                requestTimeoutMillis = 200_000
+                socketTimeoutMillis = 200_000
             }
             headers.remove(HttpHeaders.Referrer)
             if (cfg.apiKey.isNotBlank()) header("X-DeepSeek-Api-Key", cfg.apiKey.trim())
             header("X-DeepSeek-Base-Url", cfg.normalizedBaseUrl)
             header("X-DeepSeek-Model", cfg.normalizedModel)
             header("X-DeepSeek-Thinking", cfg.enableThinking.toString())
+            header("X-DeepSeek-Reasoning-Effort", cfg.reasoningEffortHeaderValue)
         }
         val raw = resp.bodyAsText()
-        if (!resp.status.isSuccess()) error("立即复盘失败 (HTTP ${resp.status.value}): $raw")
+        if (!resp.status.isSuccess()) {
+            val serverMsg = runCatching {
+                json.parseToJsonElement(raw).let { el ->
+                    (el as? kotlinx.serialization.json.JsonObject)?.get("message")
+                        ?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+                }
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+            error(serverMsg ?: "HTTP ${resp.status.value}: $raw")
+        }
         json.decodeFromString<PortfolioSelfReviewItem>(raw)
     }
 

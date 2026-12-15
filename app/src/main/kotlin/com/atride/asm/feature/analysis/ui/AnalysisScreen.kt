@@ -36,7 +36,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
@@ -150,14 +149,21 @@ fun AnalysisScreen(
             testMessage = state.connectionTestMessage,
             testSuccess = state.connectionTestSuccess,
             onDismiss = { viewModel.sendIntent(AnalysisUiIntent.CloseSettingsDialog) },
-            onTest = { apiKey, baseUrl, model, enableThinking ->
+            onTest = { apiKey, baseUrl, model, enableThinking, reasoningEffort ->
                 viewModel.sendIntent(
-                    AnalysisUiIntent.TestAiConnection(apiKey, baseUrl, model, enableThinking)
+                    AnalysisUiIntent.TestAiConnection(apiKey, baseUrl, model, enableThinking, reasoningEffort)
                 )
             },
-            onSave = { apiKey, baseUrl, model, enableThinking, agentServerUrl ->
+            onSave = { apiKey, baseUrl, model, enableThinking, reasoningEffort, agentServerUrl ->
                 viewModel.sendIntent(
-                    AnalysisUiIntent.SaveAiConfig(apiKey, baseUrl, model, enableThinking, agentServerUrl)
+                    AnalysisUiIntent.SaveAiConfig(
+                        apiKey = apiKey,
+                        baseUrl = baseUrl,
+                        model = model,
+                        enableThinking = enableThinking,
+                        reasoningEffort = reasoningEffort,
+                        agentServerBaseUrl = agentServerUrl
+                    )
                 )
             }
         )
@@ -284,7 +290,11 @@ fun AnalysisContent(
                         }
                     }
                     val statusSubtitle = if (state.aiConfig.isConfigured) {
-                        val thinkSuffix = if (state.aiConfig.enableThinking) " · 思考" else ""
+                        val thinkSuffix = if (state.aiConfig.enableThinking) {
+                            " · 思考(${state.aiConfig.normalizedReasoningEffort})"
+                        } else {
+                            ""
+                        }
                         "${state.aiConfig.normalizedModel}$thinkSuffix · 实时量价与公告上下文"
                     } else {
                         "未配置 API Key · 本地演示模式"
@@ -824,14 +834,22 @@ private fun DeepSeekSettingsDialog(
     testMessage: String?,
     testSuccess: Boolean?,
     onDismiss: () -> Unit,
-    onTest: (apiKey: String, baseUrl: String, model: String, enableThinking: Boolean) -> Unit,
-    onSave: (apiKey: String, baseUrl: String, model: String, enableThinking: Boolean, agentServerUrl: String) -> Unit
+    onTest: (apiKey: String, baseUrl: String, model: String, enableThinking: Boolean, reasoningEffort: String) -> Unit,
+    onSave: (
+        apiKey: String,
+        baseUrl: String,
+        model: String,
+        enableThinking: Boolean,
+        reasoningEffort: String,
+        agentServerUrl: String
+    ) -> Unit
 ) {
     val colors = FintechTheme.colors
     var apiKey by remember(config) { mutableStateOf(if (config.isFromLocalProperties) "" else config.apiKey) }
     var baseUrl by remember(config) { mutableStateOf(config.normalizedBaseUrl) }
     var modelName by remember(config) { mutableStateOf(config.normalizedModel) }
     var enableThinking by remember(config) { mutableStateOf(config.enableThinking) }
+    var reasoningEffort by remember(config) { mutableStateOf(config.normalizedReasoningEffort) }
     var agentServerUrl by remember(config) { mutableStateOf(config.normalizedAgentServerUrl) }
     var showKey by remember { mutableStateOf(false) }
 
@@ -916,25 +934,56 @@ private fun DeepSeekSettingsDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "盘面分析开启深度思考",
-                            style = NumericStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-                            color = colors.textPrimary
-                        )
-                        Text(
-                            text = "规则解析固定关闭以保持低延迟",
-                            style = CodeTextStyle.copy(fontSize = 11.sp),
-                            color = colors.textMuted
-                        )
+                    Text(
+                        text = "深度思考等级（盘面分析 + 模拟盘决策/复盘）",
+                        style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                        color = colors.textPrimary
+                    )
+                    val effortOptions = listOf(
+                        "none" to "关闭",
+                        "low" to "low",
+                        "high" to "high",
+                        "max" to "max"
+                    )
+                    val selectedKey = if (enableThinking) reasoningEffort else "none"
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        effortOptions.forEach { (key, label) ->
+                            val active = selectedKey == key
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(30.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (active) colors.bgInteractive else colors.bgCanvas)
+                                    .border(0.5.dp, if (active) BrandPrimary else colors.hairline, RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        if (key == "none") {
+                                            enableThinking = false
+                                        } else {
+                                            enableThinking = true
+                                            reasoningEffort = key
+                                        }
+                                    }
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
+                                    color = if (active) BrandPrimary else colors.textSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Switch(checked = enableThinking, onCheckedChange = { enableThinking = it })
+                    Text(
+                        text = "默认 deepseek-flash + high；规则解析与连通性测试固定关闭以保持低延迟",
+                        style = CodeTextStyle.copy(fontSize = 10.sp),
+                        color = colors.textMuted
+                    )
                 }
 
                 OutlinedTextField(
@@ -979,7 +1028,7 @@ private fun DeepSeekSettingsDialog(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(
                     enabled = !isTesting && (apiKey.isNotBlank() || config.isConfigured),
-                    onClick = { onTest(apiKey, baseUrl, modelName, enableThinking) }
+                    onClick = { onTest(apiKey, baseUrl, modelName, enableThinking, reasoningEffort) }
                 ) {
                     Text("测试连接", color = BrandPrimary)
                 }
@@ -987,7 +1036,7 @@ private fun DeepSeekSettingsDialog(
                     enabled = !isTesting,
                     colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
                     shape = RoundedCornerShape(6.dp),
-                    onClick = { onSave(apiKey, baseUrl, modelName, enableThinking, agentServerUrl) }
+                    onClick = { onSave(apiKey, baseUrl, modelName, enableThinking, reasoningEffort, agentServerUrl) }
                 ) {
                     Text("保存")
                 }
@@ -1035,8 +1084,8 @@ private fun DeepSeekSettingsDialogPreview() {
             testMessage = "DeepSeek 连接正常 · deepseek-flash (210ms)",
             testSuccess = true,
             onDismiss = {},
-            onTest = { _, _, _, _ -> },
-            onSave = { _, _, _, _, _ -> }
+            onTest = { _, _, _, _, _ -> },
+            onSave = { _, _, _, _, _, _ -> }
         )
     }
 }

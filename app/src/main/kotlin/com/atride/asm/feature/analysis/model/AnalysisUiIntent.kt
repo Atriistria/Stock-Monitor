@@ -22,12 +22,14 @@ sealed interface AnalysisUiIntent : UiIntent {
         val baseUrl: String,
         val model: String,
         val enableThinking: Boolean,
+        val reasoningEffort: String,
         val agentServerBaseUrl: String
     ) : AnalysisUiIntent
     data class TestAiConnection(
         val apiKey: String,
         val baseUrl: String,
         val model: String,
-        val enableThinking: Boolean
+        val enableThinking: Boolean,
+        val reasoningEffort: String
     ) : AnalysisUiIntent
 }

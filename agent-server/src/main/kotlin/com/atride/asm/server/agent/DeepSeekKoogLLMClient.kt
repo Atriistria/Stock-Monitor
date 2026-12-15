@@ -49,8 +49,8 @@ import kotlin.time.Clock
 class DeepSeekKoogLLMClient(
     private val apiKey: String,
     private val baseUrl: String = "https://api.deepseek.com",
-    private val enableThinking: Boolean = false,
-    private val reasoningEffort: String = "low",
+    private val enableThinking: Boolean = true,
+    private val reasoningEffort: String = DEFAULT_REASONING_EFFORT,
     private val httpClient: HttpClient = createDefaultClient()
 ) : LLMClient() {
 
@@ -176,8 +176,9 @@ class DeepSeekKoogLLMClient(
                 put("type", if (enableThinking) "enabled" else "disabled")
             })
             if (enableThinking) {
-                put("reasoning_effort", reasoningEffort)
-                put("max_tokens", 8192)
+                val normalizedEffort = normalizeReasoningEffort(reasoningEffort)
+                put("reasoning_effort", normalizedEffort)
+                put("max_tokens", thinkingMaxTokens(normalizedEffort))
             } else {
                 put("temperature", prompt.params.temperature ?: 0.15)
                 put("max_tokens", 4096)
@@ -341,6 +342,49 @@ class DeepSeekKoogLLMClient(
     )
 
     companion object {
+        const val DEFAULT_REASONING_EFFORT: String = "high"
+
+        fun normalizeReasoningEffort(raw: String?): String = when (raw?.trim()?.lowercase()) {
+            "minimal", "low" -> "low"
+            "medium", "high", "xhigh" -> "high"
+            "max", "ultra" -> "max"
+            else -> DEFAULT_REASONING_EFFORT
+        }
+
+        fun thinkingMaxTokens(effort: String): Int = when (normalizeReasoningEffort(effort)) {
+            "low" -> 12_288
+            "max" -> 32_768
+            else -> 24_576
+        }
+
+        fun defaultFactory(): LlmClientFactory = object : LlmClientFactory {
+            override fun create(
+                apiKey: String,
+                baseUrl: String,
+                modelId: String,
+                enableThinking: Boolean
+            ): Pair<LLMClient, LLModel> = create(
+                apiKey = apiKey,
+                baseUrl = baseUrl,
+                modelId = modelId,
+                enableThinking = enableThinking,
+                reasoningEffort = DEFAULT_REASONING_EFFORT
+            )
+
+            override fun create(
+                apiKey: String,
+                baseUrl: String,
+                modelId: String,
+                enableThinking: Boolean,
+                reasoningEffort: String
+            ): Pair<LLMClient, LLModel> = DeepSeekKoogLLMClient(
+                apiKey = apiKey,
+                baseUrl = baseUrl,
+                enableThinking = enableThinking,
+                reasoningEffort = normalizeReasoningEffort(reasoningEffort)
+            ) to buildDeepSeekModel(modelId)
+        }
+
         fun buildDeepSeekModel(modelId: String): LLModel = LLModel(
             provider = LLMProvider.DeepSeek,
             id = modelId.trim().ifBlank { "deepseek-flash" },
@@ -350,22 +394,22 @@ class DeepSeekKoogLLMClient(
                 LLMCapability.Temperature
             ),
             contextLength = 1_000_000L,
-            maxOutputTokens = 8_192L
+            maxOutputTokens = 32_768L
         )
 
         fun createDefaultClient(): HttpClient = HttpClient(OkHttp) {
             engine {
                 config {
                     connectTimeout(15, TimeUnit.SECONDS)
-                    readTimeout(90, TimeUnit.SECONDS)
+                    readTimeout(180, TimeUnit.SECONDS)
                     writeTimeout(30, TimeUnit.SECONDS)
                     retryOnConnectionFailure(true)
                 }
             }
             install(HttpTimeout) {
                 connectTimeoutMillis = 15_000
-                requestTimeoutMillis = 90_000
-                socketTimeoutMillis = 90_000
+                requestTimeoutMillis = 180_000
+                socketTimeoutMillis = 180_000
             }
         }
     }

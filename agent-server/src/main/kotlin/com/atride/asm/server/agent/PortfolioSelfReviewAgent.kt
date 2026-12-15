@@ -40,13 +40,7 @@ class PortfolioSelfReviewAgent(
     private val agentRepo: AgentRepository,
     private val paperRepo: PaperTradingRepository,
     private val analyticsService: PortfolioAnalyticsService,
-    private val llmClientFactory: LlmClientFactory = LlmClientFactory { key, baseUrl, modelId, thinking ->
-        DeepSeekKoogLLMClient(
-            apiKey = key,
-            baseUrl = baseUrl,
-            enableThinking = thinking
-        ) to DeepSeekKoogLLMClient.buildDeepSeekModel(modelId)
-    },
+    private val llmClientFactory: LlmClientFactory = DeepSeekKoogLLMClient.defaultFactory(),
     private val clockProvider: () -> ZonedDateTime = { AShareTradingCalendar.nowShanghai() }
 ) {
     private val logger = LoggerFactory.getLogger(PortfolioSelfReviewAgent::class.java)
@@ -68,15 +62,54 @@ class PortfolioSelfReviewAgent(
         triggerSource: String = "POST_CLOSE_AUTO",
         override: LlmRuntimeOverride = LlmRuntimeOverride(),
         force: Boolean = false
+    ): PortfolioSelfReviewRecord? = executeReviewInternal(
+        portfolioId = portfolioId,
+        tradeDate = tradeDate,
+        triggerSource = triggerSource,
+        override = override,
+        force = force,
+        throwOnError = false
+    )
+
+    /**
+     * 手动触发即时复盘：绕过同日幂等限制，并将缺失 Key、空账本、重复并发、上游模型错误或 JSON 解析异常原样抛出。
+     */
+    suspend fun generateManualReview(
+        portfolioId: String,
+        tradeDate: String,
+        triggerSource: String = "USER_MANUAL",
+        override: LlmRuntimeOverride = LlmRuntimeOverride()
+    ): PortfolioSelfReviewRecord = executeReviewInternal(
+        portfolioId = portfolioId,
+        tradeDate = tradeDate,
+        triggerSource = triggerSource,
+        override = override,
+        force = true,
+        throwOnError = true
+    ) ?: throw IllegalStateException("AI 复盘未返回有效结果")
+
+    private suspend fun executeReviewInternal(
+        portfolioId: String,
+        tradeDate: String,
+        triggerSource: String,
+        override: LlmRuntimeOverride,
+        force: Boolean,
+        throwOnError: Boolean
     ): PortfolioSelfReviewRecord? {
         val effectiveApiKey = if (config.allowClientKeyOverride) {
             override.apiKey?.trim()?.takeIf { it.isNotBlank() } ?: config.deepSeekApiKey
         } else {
             config.deepSeekApiKey
         }
-        if (effectiveApiKey.isBlank()) return null
+        if (effectiveApiKey.isBlank()) {
+            if (throwOnError) throw IllegalArgumentException("未配置 DeepSeek API Key，请在「AI 投研」右上角设置中填写 API Key")
+            return null
+        }
 
-        val portfolio = paperRepo.getPortfolio(portfolioId) ?: return null
+        val portfolio = paperRepo.getPortfolio(portfolioId) ?: run {
+            if (throwOnError) throw IllegalArgumentException("未找到模拟账户 $portfolioId")
+            return null
+        }
         val positions = paperRepo.listPositions(portfolio.id, includeZero = false)
         val orders = paperRepo.listOrders(portfolio.id, limit = 60)
         val fills = paperRepo.listFills(portfolio.id, limit = 60)
@@ -84,6 +117,7 @@ class PortfolioSelfReviewAgent(
             .filter { it.portfolioId == portfolio.id || it.portfolioId == null }
 
         if (positions.isEmpty() && orders.isEmpty() && fills.isEmpty() && recentDecisions.isEmpty()) {
+            if (throwOnError) throw IllegalArgumentException("该模拟账户尚无持仓、委托、成交或历史决策记录，暂无需复盘")
             return null
         }
 
@@ -98,6 +132,7 @@ class PortfolioSelfReviewAgent(
         }
 
         if (!inFlightPortfolios.add(portfolio.id)) {
+            if (throwOnError) throw IllegalStateException("该账户复盘正在生成中，请稍候刷新查看")
             return existingToday
         }
 
@@ -124,6 +159,10 @@ class PortfolioSelfReviewAgent(
                 config.deepSeekBaseUrl
             }
             val effectiveModel = override.modelId?.trim()?.takeIf { it.isNotBlank() } ?: config.deepSeekModel
+            val effectiveThinking = override.enableThinking ?: config.deepSeekThinking
+            val effectiveReasoningEffort = DeepSeekKoogLLMClient.normalizeReasoningEffort(
+                override.reasoningEffort ?: config.deepSeekReasoningEffort
+            )
 
             val profileDesc = when (resolvedProfile.id) {
                 PromptProfileId.AUTONOMOUS_FREE -> "方法论完全自主探索，在硬边界内追求长期风险调整正收益"
@@ -151,14 +190,24 @@ class PortfolioSelfReviewAgent(
                 apiKey = effectiveApiKey,
                 baseUrl = effectiveBaseUrl,
                 modelId = effectiveModel,
-                enableThinking = false
+                enableThinking = effectiveThinking,
+                reasoningEffort = effectiveReasoningEffort
             )
             val koogPrompt = prompt("portfolio_self_review_${portfolio.id}") {
                 system(SELF_REVIEW_SYSTEM_PROMPT)
                 user(ledgerPrompt)
             }
 
-            val assistantMsg = withTimeout(60_000L) {
+            val reviewTimeoutMs = if (effectiveThinking) {
+                when (effectiveReasoningEffort) {
+                    "max" -> 240_000L
+                    "high" -> 180_000L
+                    else -> 120_000L
+                }
+            } else {
+                60_000L
+            }
+            val assistantMsg = withTimeout(reviewTimeoutMs) {
                 llmClient.execute(koogPrompt, llModel, emptyList())
             }
             val rawAssistantText = assistantMsg.parts
@@ -182,7 +231,10 @@ class PortfolioSelfReviewAgent(
             logger.info("AI 自动复盘完成 [${portfolio.name}/${tradeDate}] 自评 ${record.selfScore}分: ${record.headline}")
             record
         } catch (e: Exception) {
-            logger.warn("AI 自动复盘失败 [${portfolio.id}/$tradeDate]: ${e.message}")
+            logger.warn("AI 自动复盘失败 [${portfolio.id}/$tradeDate]: ${e.message}", e)
+            if (throwOnError) {
+                throw IllegalStateException("AI 复盘失败：${e.message ?: e::class.simpleName}", e)
+            }
             null
         } finally {
             inFlightPortfolios.remove(portfolio.id)

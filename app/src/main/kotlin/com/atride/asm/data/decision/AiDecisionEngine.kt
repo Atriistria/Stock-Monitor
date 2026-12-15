@@ -77,6 +77,7 @@ class DeepSeekDecisionModelClient(
         val model = config.normalizedModel
         val endpoint = "${config.normalizedBaseUrl}/chat/completions"
         val enableThinking = config.enableThinking
+        val reasoningEffort = config.normalizedReasoningEffort
         val useDeepSeekThinking = config.isDeepSeekEndpoint
 
         val payload = DeepSeekChatRequest(
@@ -86,14 +87,22 @@ class DeepSeekDecisionModelClient(
                 DeepSeekMessage(role = "user", content = userPrompt)
             ),
             temperature = if (enableThinking) null else 0.15,
-            maxTokens = if (enableThinking) 8192 else 1400,
+            maxTokens = if (enableThinking) {
+                when (reasoningEffort) {
+                    "max" -> 32_768
+                    "high" -> 24_576
+                    else -> 12_288
+                }
+            } else {
+                1400
+            },
             responseFormat = DeepSeekResponseFormat("json_object"),
             thinking = if (useDeepSeekThinking) {
                 DeepSeekThinking(if (enableThinking) "enabled" else "disabled")
             } else {
                 null
             },
-            reasoningEffort = if (useDeepSeekThinking && enableThinking) "low" else null
+            reasoningEffort = if (useDeepSeekThinking && enableThinking) reasoningEffort else null
         )
 
         try {
@@ -101,8 +110,8 @@ class DeepSeekDecisionModelClient(
             val response = httpClient.post(endpoint) {
                 timeout {
                     connectTimeoutMillis = 15_000
-                    requestTimeoutMillis = if (enableThinking) 90_000 else 60_000
-                    socketTimeoutMillis = if (enableThinking) 90_000 else 60_000
+                    requestTimeoutMillis = if (enableThinking) 180_000 else 60_000
+                    socketTimeoutMillis = if (enableThinking) 180_000 else 60_000
                 }
                 headers.remove(HttpHeaders.Referrer)
                 header(HttpHeaders.Authorization, "Bearer ${config.apiKey.trim()}")

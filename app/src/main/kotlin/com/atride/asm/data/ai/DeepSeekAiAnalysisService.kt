@@ -64,7 +64,11 @@ class DeepSeekAiAnalysisService(
 
             val marketContext = buildMarketContext(request)
             val nowTime = currentTimeString()
-            val modeLabel = if (config.enableThinking) "${config.normalizedModel}·思考" else config.normalizedModel
+            val modeLabel = if (config.enableThinking) {
+                "${config.normalizedModel}·思考(${config.normalizedReasoningEffort})"
+            } else {
+                config.normalizedModel
+            }
             val evidenceTime = buildString {
                 if (marketContext.quoteTimestamp.isNotBlank()) {
                     append("行情基准 ${marketContext.quoteTimestamp} · ")
@@ -92,7 +96,15 @@ class DeepSeekAiAnalysisService(
                 systemPrompt = ANALYSIS_SYSTEM_PROMPT,
                 userPrompt = userPrompt,
                 temperature = 0.25,
-                maxTokens = if (config.enableThinking) 8192 else 1024,
+                maxTokens = if (config.enableThinking) {
+                    when (config.normalizedReasoningEffort) {
+                        "max" -> 32_768
+                        "high" -> 24_576
+                        else -> 12_288
+                    }
+                } else {
+                    1024
+                },
                 enableThinking = config.enableThinking,
                 requireJsonObject = true
             )
@@ -193,7 +205,11 @@ class DeepSeekAiAnalysisService(
         } else {
             null
         }
-        val effort = if (useDeepSeekThinkingParam && enableThinking) "low" else null
+        val effort = if (useDeepSeekThinkingParam && enableThinking) {
+            config.normalizedReasoningEffort
+        } else {
+            null
+        }
 
         val payload = DeepSeekChatRequest(
             model = model,
@@ -213,8 +229,8 @@ class DeepSeekAiAnalysisService(
             val response = httpClient.post(endpoint) {
                 timeout {
                     connectTimeoutMillis = 15_000
-                    requestTimeoutMillis = if (enableThinking) 90_000 else 60_000
-                    socketTimeoutMillis = if (enableThinking) 90_000 else 60_000
+                    requestTimeoutMillis = if (enableThinking) 180_000 else 60_000
+                    socketTimeoutMillis = if (enableThinking) 180_000 else 60_000
                 }
                 headers.remove(HttpHeaders.Referrer)
                 header(HttpHeaders.Authorization, "Bearer ${config.apiKey.trim()}")

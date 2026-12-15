@@ -1,5 +1,6 @@
 package com.atride.asm.server.scheduler
 
+import com.atride.asm.server.agent.DeepSeekKoogLLMClient
 import com.atride.asm.server.agent.LlmRuntimeOverride
 import com.atride.asm.server.agent.PortfolioSelfReviewAgent
 import com.atride.asm.server.agent.StockResearchAgentRunner
@@ -90,6 +91,9 @@ class DailyMarketScheduler(
     private var cachedSyncedThinking: Boolean? = null
 
     @Volatile
+    private var cachedSyncedReasoningEffort: String? = null
+
+    @Volatile
     private var lastSchedulerNote: String = "调度器已就绪（09:35开盘撮合 · 10:00早盘持仓风控 · 14:30尾盘主力选股 · 15:10盘后估值与复盘）"
 
     /**
@@ -102,11 +106,18 @@ class DailyMarketScheduler(
         val baseUrl = override.baseUrl?.trim()?.takeIf { it.isNotBlank() }
         val model = override.modelId?.trim()?.takeIf { it.isNotBlank() }
         val thinking = override.enableThinking
+        val persistedEffort = when {
+            thinking == false -> "none"
+            !override.reasoningEffort.isNullOrBlank() -> DeepSeekKoogLLMClient.normalizeReasoningEffort(override.reasoningEffort)
+            thinking == true -> config.deepSeekReasoningEffort
+            else -> null
+        }
 
         if (cachedSyncedApiKey == key &&
             cachedSyncedBaseUrl == baseUrl &&
             cachedSyncedModel == model &&
-            cachedSyncedThinking == thinking
+            cachedSyncedThinking == thinking &&
+            cachedSyncedReasoningEffort == persistedEffort
         ) {
             return
         }
@@ -114,12 +125,16 @@ class DailyMarketScheduler(
         if (baseUrl != null) paperRepo.setKv(KV_RUNTIME_BASE_URL, baseUrl)
         if (model != null) paperRepo.setKv(KV_RUNTIME_MODEL, model)
         if (thinking != null) paperRepo.setKv(KV_RUNTIME_THINKING, thinking.toString())
+        if (persistedEffort != null) paperRepo.setKv(KV_RUNTIME_REASONING_EFFORT, persistedEffort)
 
         cachedSyncedApiKey = key
         cachedSyncedBaseUrl = baseUrl
         cachedSyncedModel = model
         cachedSyncedThinking = thinking
-        logger.info("已同步 App 端 DeepSeek 运行配置至本地调度器（model=${model ?: config.deepSeekModel}），无人值守自动巡检已就绪")
+        cachedSyncedReasoningEffort = persistedEffort
+        logger.info(
+            "已同步 App 端 DeepSeek 运行配置至本地调度器（model=${model ?: config.deepSeekModel}, thinking=${thinking ?: config.deepSeekThinking}, effort=${persistedEffort ?: config.deepSeekReasoningEffort}），无人值守自动巡检已就绪"
+        )
     }
 
     fun resolveUnattendedLlmOverride(): LlmRuntimeOverride? {
@@ -136,16 +151,26 @@ class DailyMarketScheduler(
         val model = cachedSyncedModel ?: paperRepo.getKv(KV_RUNTIME_MODEL)?.trim()?.takeIf { it.isNotBlank() }?.also {
             cachedSyncedModel = it
         }
-        val thinking = cachedSyncedThinking ?: paperRepo.getKv(KV_RUNTIME_THINKING)?.let {
-            it.equals("true", ignoreCase = true)
-        }?.also {
-            cachedSyncedThinking = it
+        val storedEffort = cachedSyncedReasoningEffort
+            ?: paperRepo.getKv(KV_RUNTIME_REASONING_EFFORT)?.trim()?.takeIf { it.isNotBlank() }?.also {
+                cachedSyncedReasoningEffort = it
+            }
+        val (thinking, reasoningEffort) = when {
+            storedEffort == null -> config.deepSeekThinking to config.deepSeekReasoningEffort
+            storedEffort.equals("none", ignoreCase = true) -> false to null
+            else -> {
+                val t = cachedSyncedThinking ?: paperRepo.getKv(KV_RUNTIME_THINKING)?.let {
+                    it.equals("true", ignoreCase = true)
+                }?.also { cachedSyncedThinking = it } ?: true
+                t to DeepSeekKoogLLMClient.normalizeReasoningEffort(storedEffort)
+            }
         }
         return LlmRuntimeOverride(
             apiKey = key,
             baseUrl = baseUrl,
             modelId = model,
-            enableThinking = thinking
+            enableThinking = thinking,
+            reasoningEffort = reasoningEffort
         )
     }
 
@@ -507,6 +532,7 @@ class DailyMarketScheduler(
         private const val KV_RUNTIME_BASE_URL = "runtime_llm_base_url"
         private const val KV_RUNTIME_MODEL = "runtime_llm_model"
         private const val KV_RUNTIME_THINKING = "runtime_llm_thinking"
+        private const val KV_RUNTIME_REASONING_EFFORT = "runtime_llm_reasoning_effort"
 
         private const val KV_SCHED_OPEN_SETTLEMENT = "sched_open_settlement"
         private const val KV_SCHED_MORNING_PATROL = "sched_morning_patrol"

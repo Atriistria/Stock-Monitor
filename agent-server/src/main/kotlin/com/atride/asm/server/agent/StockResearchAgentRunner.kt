@@ -41,7 +41,8 @@ data class LlmRuntimeOverride(
     val apiKey: String? = null,
     val baseUrl: String? = null,
     val modelId: String? = null,
-    val enableThinking: Boolean? = null
+    val enableThinking: Boolean? = null,
+    val reasoningEffort: String? = null
 )
 
 fun interface LlmClientFactory {
@@ -51,6 +52,14 @@ fun interface LlmClientFactory {
         modelId: String,
         enableThinking: Boolean
     ): Pair<LLMClient, LLModel>
+
+    fun create(
+        apiKey: String,
+        baseUrl: String,
+        modelId: String,
+        enableThinking: Boolean,
+        reasoningEffort: String
+    ): Pair<LLMClient, LLModel> = create(apiKey, baseUrl, modelId, enableThinking)
 }
 
 /**
@@ -64,13 +73,7 @@ class StockResearchAgentRunner(
     private val config: ServerConfig,
     private val marketGateway: MarketDataGateway,
     private val repository: AgentRepository,
-    private val llmClientFactory: LlmClientFactory = LlmClientFactory { key, baseUrl, modelId, thinking ->
-        DeepSeekKoogLLMClient(
-            apiKey = key,
-            baseUrl = baseUrl,
-            enableThinking = thinking
-        ) to DeepSeekKoogLLMClient.buildDeepSeekModel(modelId)
-    },
+    private val llmClientFactory: LlmClientFactory = DeepSeekKoogLLMClient.defaultFactory(),
     private val clockProvider: () -> ZonedDateTime = { AShareTradingCalendar.nowShanghai() },
     private val promptVersion: String = AgentVersions.PROMPT_VERSION,
     private val strategyVersion: String = AgentVersions.STRATEGY_VERSION,
@@ -284,6 +287,9 @@ class StockResearchAgentRunner(
         }
         val effectiveModel = run.modelId
         val effectiveThinking = override.enableThinking ?: config.deepSeekThinking
+        val effectiveReasoningEffort = DeepSeekKoogLLMClient.normalizeReasoningEffort(
+            override.reasoningEffort ?: config.deepSeekReasoningEffort
+        )
 
         val cachedGateway = RunScopedMarketCache(marketGateway)
         val toolCtx = ToolExecutionContext(
@@ -319,7 +325,8 @@ class StockResearchAgentRunner(
             apiKey = effectiveApiKey,
             baseUrl = effectiveBaseUrl,
             modelId = effectiveModel,
-            enableThinking = effectiveThinking
+            enableThinking = effectiveThinking,
+            reasoningEffort = effectiveReasoningEffort
         )
         val promptExecutor = PromptExecutor.builder()
             .addClient(llmClient)

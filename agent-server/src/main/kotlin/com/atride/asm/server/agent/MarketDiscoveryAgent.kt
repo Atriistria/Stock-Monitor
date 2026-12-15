@@ -60,13 +60,7 @@ data class DiscoveryAgentResult(
 class MarketDiscoveryAgent(
     private val config: ServerConfig,
     private val marketGateway: MarketDataGateway,
-    private val llmClientFactory: LlmClientFactory = LlmClientFactory { key, baseUrl, modelId, thinking ->
-        DeepSeekKoogLLMClient(
-            apiKey = key,
-            baseUrl = baseUrl,
-            enableThinking = thinking
-        ) to DeepSeekKoogLLMClient.buildDeepSeekModel(modelId)
-    },
+    private val llmClientFactory: LlmClientFactory = DeepSeekKoogLLMClient.defaultFactory(),
     private val portfolioReadPort: PaperPortfolioReadPort? = null,
     private val regimeAndHealthService: com.atride.asm.server.analytics.MarketRegimeAndHealthService? = null,
     private val announcementService: AnnouncementRadarService? = null
@@ -97,6 +91,9 @@ class MarketDiscoveryAgent(
         }
         val effectiveModel = override.modelId?.trim()?.takeIf { it.isNotBlank() } ?: config.deepSeekModel
         val effectiveThinking = override.enableThinking ?: config.deepSeekThinking
+        val effectiveReasoningEffort = DeepSeekKoogLLMClient.normalizeReasoningEffort(
+            override.reasoningEffort ?: config.deepSeekReasoningEffort
+        )
 
         val totalAsset = portfolio.totalAsset.coerceAtLeast(portfolio.initialCash)
         val singleOrderBudget = computeEffectiveBuyBudget(portfolio, openPositions)
@@ -311,7 +308,8 @@ class MarketDiscoveryAgent(
             apiKey = effectiveApiKey,
             baseUrl = effectiveBaseUrl,
             modelId = effectiveModel,
-            enableThinking = effectiveThinking
+            enableThinking = effectiveThinking,
+            reasoningEffort = effectiveReasoningEffort
         )
         val promptExecutor = PromptExecutor.builder().addClient(llmClient).build()
         val agent = AIAgent.builder()
@@ -346,8 +344,18 @@ class MarketDiscoveryAgent(
             appendLine("由你自主决定本轮研究方法、是否选股以及挑选哪 0~$safeMaxCandidates 只标的进入深度研究；如有新观察，欢迎在 `strategyHypothesis` 中记录新的策略假设。最后只输出合法 JSON。")
         }
 
+        val discoveryTimeoutMs = if (effectiveThinking) {
+            when (effectiveReasoningEffort) {
+                "max" -> 300_000L
+                "high" -> 240_000L
+                else -> 150_000L
+            }
+        } else {
+            90_000L
+        }
+
         try {
-            val rawOut = withTimeout(90_000L) { agent.run(goal) }
+            val rawOut = withTimeout(discoveryTimeoutMs) { agent.run(goal) }
             val parsed = parseAndValidateDiscovery(
                 rawOutput = rawOut,
                 observedPool = observedPool,

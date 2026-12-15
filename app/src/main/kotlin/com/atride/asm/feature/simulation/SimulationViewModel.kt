@@ -611,6 +611,7 @@ class SimulationViewModel(
                 loadDashboard(showSpinner = false, portfolioId = pfId)
             }
             is ApiResult.Error -> {
+                android.util.Log.w("SimulationViewModel", "triggerManualSelfReview failed: ${res.message}")
                 setState { copy(isActionRunning = false, actionStatusText = null) }
                 sendEffect(SimulationUiEffect.ShowToast("立即复盘失败：${res.message}"))
             }

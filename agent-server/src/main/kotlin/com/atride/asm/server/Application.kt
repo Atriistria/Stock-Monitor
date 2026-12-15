@@ -326,14 +326,33 @@ fun Application.configureAgentServer(
     }
 
     fun extractLlmOverride(call: io.ktor.server.application.ApplicationCall): LlmRuntimeOverride {
-        val override = LlmRuntimeOverride(
+        val rawEffort = call.request.header("X-DeepSeek-Reasoning-Effort")?.trim()?.takeIf { it.isNotBlank() }
+        val effortDisablesThinking = rawEffort.equals("none", ignoreCase = true) || rawEffort.equals("off", ignoreCase = true)
+        val rawThinking = call.request.header("X-DeepSeek-Thinking")?.let { it.equals("true", ignoreCase = true) }
+        val rawOverride = LlmRuntimeOverride(
             apiKey = call.request.header("X-DeepSeek-Api-Key"),
             baseUrl = call.request.header("X-DeepSeek-Base-Url"),
             modelId = call.request.header("X-DeepSeek-Model"),
-            enableThinking = call.request.header("X-DeepSeek-Thinking")?.let { it.equals("true", ignoreCase = true) }
+            enableThinking = if (effortDisablesThinking) false else rawThinking,
+            reasoningEffort = rawEffort?.takeUnless { effortDisablesThinking }?.let {
+                com.atride.asm.server.agent.DeepSeekKoogLLMClient.normalizeReasoningEffort(it)
+            }
         )
-        scheduler.syncClientLlmOverrideIfAllowed(override)
-        return override
+        scheduler.syncClientLlmOverrideIfAllowed(rawOverride)
+        val persisted = scheduler.resolveUnattendedLlmOverride()
+        val mergedThinking = rawOverride.enableThinking ?: persisted?.enableThinking
+        val mergedEffort = if (mergedThinking == false) {
+            null
+        } else {
+            rawOverride.reasoningEffort ?: persisted?.reasoningEffort
+        }
+        return LlmRuntimeOverride(
+            apiKey = rawOverride.apiKey?.trim()?.takeIf { it.isNotBlank() } ?: persisted?.apiKey,
+            baseUrl = rawOverride.baseUrl?.trim()?.takeIf { it.isNotBlank() } ?: persisted?.baseUrl,
+            modelId = rawOverride.modelId?.trim()?.takeIf { it.isNotBlank() } ?: persisted?.modelId,
+            enableThinking = mergedThinking,
+            reasoningEffort = mergedEffort
+        )
     }
 
     fun buildArenaComparison(
@@ -680,26 +699,29 @@ fun Application.configureAgentServer(
             } else {
                 AShareTradingCalendar.previousTradingDay(today).toString()
             }
-            val generated = withContext(Dispatchers.IO) {
-                agent.generateAutoReviewIfNeeded(
-                    portfolioId = pfId,
-                    tradeDate = tradeDate,
-                    triggerSource = "USER_MANUAL",
-                    override = override,
-                    force = true
-                )
-            }
-            if (generated == null) {
+            val generated = try {
+                withContext(Dispatchers.IO) {
+                    agent.generateManualReview(
+                        portfolioId = pfId,
+                        tradeDate = tradeDate,
+                        triggerSource = "USER_MANUAL",
+                        override = override
+                    )
+                }
+            } catch (e: IllegalArgumentException) {
                 call.respond(
                     HttpStatusCode.BadRequest,
-                    ApiErrorResponse(
-                        "SELF_REVIEW_SKIPPED",
-                        "无法生成复盘：请确认已配置 DeepSeek API Key，且该模拟账户至少存在持仓、委托、成交或历史决策记录。"
-                    )
+                    ApiErrorResponse("SELF_REVIEW_SKIPPED", e.message ?: "无法生成复盘")
                 )
-            } else {
-                call.respond(HttpStatusCode.OK, generated)
+                return@post
+            } catch (e: IllegalStateException) {
+                call.respond(
+                    HttpStatusCode.BadGateway,
+                    ApiErrorResponse("SELF_REVIEW_FAILED", e.message ?: "AI 复盘生成失败")
+                )
+                return@post
             }
+            call.respond(HttpStatusCode.OK, generated)
         }
 
         get("/api/v1/arena/comparison") {

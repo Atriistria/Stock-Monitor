@@ -70,19 +70,39 @@ class DeepSeekWireCompatibilityTest {
             )
         )
 
-        val thinkingClient = DeepSeekKoogLLMClient(apiKey = "sk-test", enableThinking = true)
+        val thinkingClient = DeepSeekKoogLLMClient(apiKey = "sk-test")
         val payloadThinking = thinkingClient.buildRequestJson(
             prompt = prompt,
-            model = DeepSeekKoogLLMClient.buildDeepSeekModel("deepseek-v4-pro"),
+            model = DeepSeekKoogLLMClient.buildDeepSeekModel("deepseek-flash"),
             tools = descriptors
         )
         thinkingClient.close()
 
-        assertEquals("deepseek-v4-pro", payloadThinking["model"]!!.jsonPrimitive.content)
+        assertEquals("deepseek-flash", payloadThinking["model"]!!.jsonPrimitive.content)
         assertEquals("enabled", payloadThinking["thinking"]!!.jsonObject["type"]!!.jsonPrimitive.content)
-        assertEquals("low", payloadThinking["reasoning_effort"]!!.jsonPrimitive.content)
-        assertEquals(8192, payloadThinking["max_tokens"]!!.jsonPrimitive.content.toInt())
+        assertEquals("high", payloadThinking["reasoning_effort"]!!.jsonPrimitive.content)
+        assertEquals(24_576, payloadThinking["max_tokens"]!!.jsonPrimitive.content.toInt())
         assertFalse(payloadThinking.containsKey("temperature"))
+
+        val lowThinkingClient = DeepSeekKoogLLMClient(apiKey = "sk-test", enableThinking = true, reasoningEffort = "low")
+        val payloadLow = lowThinkingClient.buildRequestJson(
+            prompt = prompt,
+            model = DeepSeekKoogLLMClient.buildDeepSeekModel("deepseek-flash"),
+            tools = descriptors
+        )
+        lowThinkingClient.close()
+        assertEquals("low", payloadLow["reasoning_effort"]!!.jsonPrimitive.content)
+        assertEquals(12_288, payloadLow["max_tokens"]!!.jsonPrimitive.content.toInt())
+
+        val maxThinkingClient = DeepSeekKoogLLMClient(apiKey = "sk-test", enableThinking = true, reasoningEffort = "max")
+        val payloadMax = maxThinkingClient.buildRequestJson(
+            prompt = prompt,
+            model = DeepSeekKoogLLMClient.buildDeepSeekModel("deepseek-v4-pro"),
+            tools = descriptors
+        )
+        maxThinkingClient.close()
+        assertEquals("max", payloadMax["reasoning_effort"]!!.jsonPrimitive.content)
+        assertEquals(32_768, payloadMax["max_tokens"]!!.jsonPrimitive.content.toInt())
 
         val toolsArr = payloadThinking["tools"]!!.jsonArray
         assertEquals(10, toolsArr.size)

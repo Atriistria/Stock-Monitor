@@ -66,19 +66,20 @@ class UnattendedSchedulerTest {
         assertFalse(scheduler1.hasEffectiveApiKey())
         assertFalse(scheduler1.getStatus().unattendedLlmAutoRunReady)
 
-        // 2. App 打开模拟组合后透传 X-DeepSeek-Api-Key 自动同步落库
+        // 2. App 打开模拟组合后透传 X-DeepSeek-Api-Key 自动同步落库（含默认 flash + high 思考配置）
         scheduler1.syncClientLlmOverrideIfAllowed(
             LlmRuntimeOverride(
                 apiKey = "sk-app-synced-key",
                 baseUrl = "https://api.deepseek.com",
                 modelId = "deepseek-flash",
-                enableThinking = false
+                enableThinking = true,
+                reasoningEffort = "high"
             )
         )
         assertTrue(scheduler1.hasEffectiveApiKey())
         assertTrue(scheduler1.getStatus().unattendedLlmAutoRunReady)
 
-        // 3. 模拟 Termux 重启后新实例自动从 H2 恢复已同步的 Key
+        // 3. 模拟 Termux 重启后新实例自动从 H2 恢复已同步的 Key、模型与思考等级
         val scheduler2 = DailyMarketScheduler(
             config = config,
             agentRepo = baseRepo,
@@ -92,7 +93,33 @@ class UnattendedSchedulerTest {
         assertNotNull(restored)
         assertEquals("sk-app-synced-key", restored.apiKey)
         assertEquals("deepseek-flash", restored.modelId)
+        assertEquals(true, restored.enableThinking)
+        assertEquals("high", restored.reasoningEffort)
         assertTrue(scheduler2.getStatus().unattendedLlmAutoRunReady)
+
+        // 4. 显式关闭思考同步后应持久化为 disabled
+        scheduler2.syncClientLlmOverrideIfAllowed(
+            LlmRuntimeOverride(
+                apiKey = "sk-app-synced-key",
+                baseUrl = "https://api.deepseek.com",
+                modelId = "deepseek-flash",
+                enableThinking = false,
+                reasoningEffort = null
+            )
+        )
+        val scheduler3 = DailyMarketScheduler(
+            config = config,
+            agentRepo = baseRepo,
+            paperRepo = paperRepo,
+            runner = runner,
+            paperTradingEngine = engine,
+            analyticsService = analytics,
+            clockProvider = fixedClock
+        )
+        val restoredOff = scheduler3.resolveUnattendedLlmOverride()
+        assertNotNull(restoredOff)
+        assertEquals(false, restoredOff.enableThinking)
+        assertEquals(null, restoredOff.reasoningEffort)
     }
 
     @Test

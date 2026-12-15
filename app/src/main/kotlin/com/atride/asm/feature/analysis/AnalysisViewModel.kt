@@ -135,11 +135,13 @@ class AnalysisViewModel(
                 }
             }
             is AnalysisUiIntent.SaveAiConfig -> {
+                val normalizedEffort = AiProviderConfig.normalizeReasoningEffort(intent.reasoningEffort)
                 aiConfigStore.saveConfig(
                     apiKey = intent.apiKey,
                     baseUrl = intent.baseUrl,
                     model = intent.model,
                     enableThinking = intent.enableThinking,
+                    reasoningEffort = normalizedEffort,
                     agentServerBaseUrl = intent.agentServerBaseUrl
                 )
                 setState {
@@ -152,7 +154,7 @@ class AnalysisViewModel(
                 }
                 val savedModel = intent.model.trim().ifBlank { AiProviderConfig.DEFAULT_MODEL }
                 val toast = if (intent.apiKey.isNotBlank() || currentState.aiConfig.isFromLocalProperties) {
-                    val modeTag = if (intent.enableThinking) " · 深度思考" else ""
+                    val modeTag = if (intent.enableThinking) " · 思考($normalizedEffort)" else " · 非思考"
                     "模型配置已保存（$savedModel$modeTag）"
                 } else {
                     "已清空自定义 API Key"
@@ -175,7 +177,8 @@ class AnalysisViewModel(
                         apiKey = effectiveKey,
                         baseUrl = intent.baseUrl,
                         model = intent.model,
-                        enableThinking = intent.enableThinking
+                        enableThinking = intent.enableThinking,
+                        reasoningEffort = intent.reasoningEffort
                     )
                 )
                 result.fold(
