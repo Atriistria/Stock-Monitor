@@ -1,8 +1,8 @@
 <div align="center">
 
-# StockMonitor · AI 股票盯盘与多策略模拟交易终端
+# StockMonitor · AI Stock Terminal & Multi-Strategy Paper Trading System
 
-**中文** | [English](./README_EN.md)
+**English** | [中文](./README_ZH.md)
 
 [![CI - Test & Build Release](https://github.com/Atriistria/Stock-Monitor/actions/workflows/ci.yml/badge.svg)](https://github.com/Atriistria/Stock-Monitor/actions/workflows/ci.yml)
 ![Android](https://img.shields.io/badge/Android-API%2026%2B-3DDC84?logo=android&logoColor=white)
@@ -10,66 +10,69 @@
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material3-4285F4?logo=jetpackcompose&logoColor=white)
 ![Koog Agent](https://img.shields.io/badge/JetBrains%20Koog-1.4.0-000000)
 
-一套面向个人投资者的 **Android 原生金融终端 + 独立 JVM AI Agent 投研模拟后端**。<br/>
-主打高可用多源实时行情、A 股公告排雷与应用内原生 PDF 阅读、零写权限 AI 自主选股、多策略同场模拟对照（Arena）与盘后自我复盘闭环。
+An **Android native financial terminal + standalone JVM AI Agent research & paper-trading backend** built for individual investors.<br/>
+Features multi-source resilient quotes & pro K-line charts, A-share announcement risk radar with a native in-app PDF reader, read-only AI stock research, multi-strategy Arena benchmarking, post-close self-review loops, and Jetpack Macrobenchmark + Baseline Profile startup optimization.
 
 </div>
 
 ---
 
-## 核心特性
+## Key Features
 
-- **极简金融终端与三源容灾专业 K 线**
-  - 支持 A 股 / 港股 / 美股实时行情与盘中异动监控，提供分时、5 日、日 K / 周 K / 月 K（含 MA 均线、成交量与副图技术指标、手势缩放与十字查价 HUD）。
-  - 腾讯财经 + 新浪财经 + 东方财富三源自动回退，规避单一免费接口限流断流。
-  - 完整深色 / 浅色双主题持久化与自适应平板分栏布局。
-- **A 股公告排雷与原生 PDF 阅读器**
-  - **巨潮资讯（Cninfo）+ 东方财富**双源拉取近 30 日公司公告，本地 0 Token 确定性划分「致命硬雷 / 负面关注 / 利好催化 / 常规」及财报密集窗口提醒。
-  - 基于 Android 原生 `PdfRenderer` 在应用内直接分页渲染公告 PDF（支持双击/按钮缩放、LRU 防 OOM 缓存与东财纯文本正文回退），一键携带当前公告标题向 AI 提问解读。
-  - 自选列表与模拟持仓默认保持干净，仅在命中高危或负面公告时挂轻量风险角标。
-- **AI 自主投研与多策略同场对照（Arena）**
-  - 基于 **JetBrains Koog 1.4.0 + DeepSeek** 的多轮工具调用 Agent，内置 **10 个严格只读业务工具**（未复权行情、日 K、技术指标、沪深 300 基准、近 30 日公告排雷、账户持仓、资金买力、历史决策、绩效反馈与策略配置）。
-  - 支持多套策略人格（自主探索型 / 保守防守型 / 结构化均衡型）在同一行情、同一费率与同一规则下独立记账、横向对比净值与超额收益。
-- **市场环境识别 & 持仓健康度诊断（0 Token）**
-  - 每日交叉评估沪深 300、上证指数与创业板指趋势评分与 20 日波动率，划分「多头进攻 / 震荡轮动 / 弱势防守 / 极端避险」四档并给出建议总仓位上限。
-  - 逐票诊断止损预警、单票集中度、AI 看空未减仓、长期横盘与近 14 日公告风险。
-- **真实 A 股物理风控 + 盘后复盘记忆闭环**
-  - **AI 零资金/下单写权限**：所有决策必须通过确定性后置校验（防伪造参考价、防未来数据泄漏）再交由独立交易引擎执行，严守 1x 现金、主板 100 股 / 科创板 200 股、T+1、涨跌停/停牌不成交、严格限价击穿、真实滑点与佣金印花税；近 14 日命中立案/退市/停牌核查的致命公告自动硬拦截新建买单（不阻断已有持仓止损卖出）。
-  - 无人值守排班：**09:35 开盘撮合 → 10:00 早盘持仓风控（不开新仓）→ 14:30 尾盘主力选股 → 15:10 盘后终局估值与 AI 自我复盘**，并将最近一期复盘纪律作为软约束自动注入次日决策上下文。
+- **Minimalist Fintech Terminal & 3-Source Resilient Pro Charts**
+  - Real-time A-share, HK-share, and US-share quotes with live market session status, pull-to-refresh, intraday anomaly feed, 1D/5D trends, and Daily/Weekly/Monthly candlesticks (MA overlays, VOL/MACD/KDJ/RSI sub-charts, pinch zoom, crosshair HUD, and simulated holding cost reference line).
+  - Automatic 3-source fallback (**Tencent Finance → Sina Finance → Eastmoney**) to avoid single-source throttling and stream drops.
+  - Persistent Light / Dark themes, watchlist header sorting & pinning, long-press quick actions, and adaptive tablet split-pane layouts.
+- **A-Share Announcement Risk Radar & In-App Native PDF Reader**
+  - Dual-source disclosure fetching (**Cninfo official API + Eastmoney fallback**) covering 30-day notices with deterministic 0-token risk classification (`FATAL` / `WARNING` / `POSITIVE` / `NEUTRAL`), category filter chips, and statutory earnings window alerts.
+  - Built-in zero-dependency native PDF viewer powered by Android `PdfRenderer` (lazy pagination, 6-page LRU memory cache, double-tap & button zoom, plain-text fallback, and 1-tap **"Ask AI"** with pre-filled notice context).
+  - Clean watchlist & positions lists by default—compact risk badges appear only when a stock triggers a `FATAL` or `WARNING` notice.
+- **Autonomous AI Research & Multi-Strategy Arena**
+  - Multi-turn tool-calling agents built with **JetBrains Koog 1.4.0 + DeepSeek**, equipped with **10 strictly read-only tools** (raw unadjusted quotes, daily bars, technical indicators, CSI 300 benchmark, 30-day announcement radar, positions, buying power, decision history, performance feedback, and strategy config).
+  - Run multiple strategy personas (*Autonomous Free* / *Defensive Conservative* / *Structured Balanced*) side by side under identical market data, rules, and fee models to benchmark returns and drawdowns—complete with scrubbable equity curves and multi-dimensional order/fill filters (side, status, and realized P&L).
+- **Market Regime Detection & Portfolio Health Diagnostics (0-Token)**
+  - Deterministic cross-index scoring across CSI 300, Shanghai Composite, and ChiNext classifying the market into *Bull Offensive*, *Range Rotation*, *Weak Defensive*, or *Extreme Risk-Off* with suggested position caps.
+  - Per-position health scoring covering stop-loss alerts, single-stock concentration, bearish AI signals, stagnant holdings, and 14-day announcement risks.
+- **Realistic A-Share Risk Guardrails & Self-Review Memory Loop**
+  - **Zero write permissions for AI**: every decision passes deterministic post-validation (anti-hallucination price check & anti-lookahead date gating) before entering the independent paper-trading engine enforcing 1x cash, 100/200-share lot alignment, **T+1**, limit-up/down & suspension blocks, strict limit-order piercing, slippage, and realistic fees/stamp duty. Stocks with 14-day `FATAL` notices (SEC investigation, delisting warning, trading halt check) are hard-blocked from new `BUY` orders while preserving `SELL` stop-loss exits.
+  - Unattended daily cadence: **09:35 Open Settlement → 10:00 Morning Holdings-Only Risk Patrol → 14:30 Main Discovery & Rebalance Window → 15:10 Post-Close Valuation & Self-Review** (plus on-demand manual review), automatically injecting the latest review's top 3 discipline rules as soft constraints into the next session.
+- **Production Performance Engineering (`:benchmarks` + Baseline Profile)**
+  - Dedicated `:benchmarks` Macrobenchmark & Baseline Profile module covering cold start (TTID/TTFD), 5-tab switching, watchlist/ranking scrolling, and K-line canvas interactions.
+  - Ships pre-compiled `baseline-prof.txt` + `startup-prof.txt` with DEX layout optimization enabled (`assets/dexopt/baseline.prof` adds only ~9.5 KB to the Release APK while cutting first cold start by ~19% on Android 14).
 
 ---
 
-## 界面预览
+## Screenshots
 
-> 截图位预留：后续可直接将实机截图放至 `docs/screenshots/`（需在 `.gitignore` 放行对应图片）并替换下方链接。
+> Placeholder section: drop device screenshots into `docs/screenshots/` (and whitelist image assets in `.gitignore`) when ready.
 
-| 盯盘与市场异动 | 个股 K 线与公告排雷 | 应用内 PDF 阅读 | 模拟交易与多策略复盘 |
+| Live Monitor & Wire | Stock K-Line & Announcements | In-App PDF Reader | Paper Arena & Self-Review |
 | :---: | :---: | :---: | :---: |
-| *(待补充截图)* | *(待补充截图)* | *(待补充截图)* | *(待补充截图)* |
+| *(Coming soon)* | *(Coming soon)* | *(Coming soon)* | *(Coming soon)* |
 
 ---
 
-## 系统架构
+## Architecture
 
 ```mermaid
 flowchart LR
     subgraph Android["Android Client (:app · Compose + Room + Ktor)"]
-        UI["盯盘 / 自选 / 模拟 / 监控 / AI"]
-        PDF["原生 PdfRenderer 公告阅读器"]
-        Repo["行情/公告直连网关 & 本地缓存"]
+        UI["Monitor / Watchlist / Simulation / Tasks / AI"]
+        PDF["Native PdfRenderer Viewer"]
+        Repo["Direct Market & Disclosure Client + Local Cache"]
     end
 
     subgraph Server["Standalone Agent Server (agent-server · Ktor + Koog + H2)"]
         Sched["DailyMarketScheduler\n09:35 / 10:00 / 14:30 / 15:10"]
         Agents["MarketDiscoveryAgent\nStockResearchAgent\nPortfolioSelfReviewAgent"]
-        Tools["10 Read-Only Tools\n(零账户写权限)"]
-        Engine["确定性风控 & 模拟撮合引擎\n(T+1 / 涨跌停 / 1x 现金 / 硬雷拦截)"]
+        Tools["10 Read-Only Tools\n(Zero Write Access)"]
+        Engine["Deterministic Risk & Paper Execution Engine\n(T+1 / Price Limits / 1x Cash / Fatal Notice Guard)"]
         DB[("Embedded H2 SSOT")]
     end
 
     subgraph External["External APIs"]
-        Market["腾讯 / 新浪 / 东方财富 行情"]
-        Ann["巨潮资讯 (Cninfo) / 东财公告"]
+        Market["Tencent / Sina / Eastmoney Quotes"]
+        Ann["Cninfo / Eastmoney Disclosures"]
         LLM["DeepSeek API (OpenAI-Compatible)"]
     end
 
@@ -82,97 +85,112 @@ flowchart LR
     Tools --> Market
     Tools --> Ann
     Agents <--> LLM
-    Agents -->|"仅输出 JSON 决策"| Engine
+    Agents -->|"Validated JSON Decisions Only"| Engine
     Engine <--> DB
 ```
 
 ---
 
-## 技术栈与项目结构
+## Tech Stack & Project Structure
 
-| 模块 | 目录 | 核心技术 |
+| Module | Path | Stack |
 | :--- | :--- | :--- |
-| **Android 客户端** | `app/` | Kotlin 2.2 · Jetpack Compose (Material 3) · MVI · Koin 4 · Ktor 3 · Room 2.8 · Navigation Compose · R8 Full Mode (~2.4 MB Release APK) |
-| **独立 AI 服务端** | `agent-server/` | Kotlin 2.3 (JVM 17) · Ktor Server CIO · JetBrains Koog 1.4.0 · Embedded H2（纯 Java，支持 Windows / Linux / 手机 Termux ARM64） |
-| **持续集成** | `.github/workflows/ci.yml` | GitHub Actions 双并行流水线（自动跑单测并构建 Release APK 与 `agent-server-all.jar`） |
+| **Android App** | `app/` | Kotlin 2.2 · Jetpack Compose (Material 3) · MVI · Koin 4 · Ktor 3 · Room 2.8 · Navigation Compose · Baseline Profile + R8 Full Mode (~2.5 MB Release APK) |
+| **Benchmarks** | `benchmarks/` | Jetpack Macrobenchmark 1.5 · Baseline Profile Plugin 1.5 · UI Automator 2.4 · Startup & FrameTiming Benchmarks |
+| **Agent Server** | `agent-server/` | Kotlin 2.3 (JVM 17) · Ktor Server CIO · JetBrains Koog 1.4.0 · Embedded H2 (Pure Java — runs on Windows, Linux, and Android Termux ARM64) |
+| **CI/CD** | `.github/workflows/ci.yml` | GitHub Actions parallel pipelines for unit testing and Release APK / FatJar packaging |
 
 ```text
 StockMonitor/
-├── app/                         # Android 原生应用模块
-│   ├── src/main/java/com/atride/asm/
-│   │   ├── core/                # 模型、导航、网络网关、确定性指标与公告风控规则
-│   │   ├── data/                # Room 数据库、AI 配置存储、业务仓库
+├── app/                         # Android client module
+│   ├── src/main/kotlin/com/atride/asm/
+│   │   ├── core/                # Models, navigation, calendar, network gateways, indicators & risk classifiers
+│   │   ├── data/                # Room database, AI config store, repositories
 │   │   ├── feature/             # monitor / watchlist / detail / simulation / tasks / analysis
-│   │   └── ui/                  # Fintech 主题、专业 K 线画布、原生 PDF 弹窗与 Previews
-│   └── src/test/                # Android 单元测试
-├── agent-server/                # 独立 Gradle 工程（可单文件 JAR 部署到电脑或手机 Termux）
+│   │   └── ui/                  # Fintech theme, K-line canvas, native PDF dialog & Compose Previews
+│   ├── src/release/generated/baselineProfiles/ # Pre-compiled ART Baseline & Startup Profiles
+│   └── src/test/kotlin/         # Android unit tests
+├── benchmarks/                  # Macrobenchmark & Baseline Profile generator module
+│   └── src/main/kotlin/com/atride/asm/benchmarks/
+│       ├── BaselineProfileGenerator.kt
+│       ├── StartupBenchmark.kt
+│       ├── TabSwitchBenchmark.kt
+│       ├── FeedAndWatchlistScrollBenchmark.kt
+│       └── StockDetailKlineBenchmark.kt
+├── agent-server/                # Standalone Gradle project (single-JAR deployment)
 │   ├── src/main/kotlin/com/atride/asm/server/
-│   │   ├── agent/               # Koog 选股、个股深度研究、自动复盘与 10 个只读工具
-│   │   ├── analytics/           # 市场环境识别、持仓健康度、净值与回撤分析
-│   │   ├── domain/              # A 股交易日历（含 2027 节假日）、校验器、公告分类器
-│   │   ├── market/              # 三源行情网关 & 双源公告缓存服务
-│   │   ├── scheduler/           # 交易日历定时调度器与自主周期编排器
-│   │   ├── storage/             # 嵌入式 H2 账本唯一事实源（SSOT）
-│   │   └── trading/             # 2026 A 股模拟风控与原子撮合引擎
-│   └── src/test/                # 48 个核心领域、风控、协议与闭环单元测试
-└── .github/workflows/ci.yml     # GitHub Actions CI 工作流
+│   │   ├── agent/               # Koog discovery, deep research, self-review & 10 read-only tools
+│   │   ├── analytics/           # Market regime, portfolio health, equity & drawdown analytics
+│   │   ├── domain/              # A-share calendar (incl. 2027 holidays), validators & classifiers
+│   │   ├── market/              # 3-source market gateway & dual-source announcement radar
+│   │   ├── scheduler/           # Trading-calendar scheduler & autonomous cycle coordinator
+│   │   ├── storage/             # Embedded H2 ledger single source of truth (SSOT)
+│   │   └── trading/             # A-share deterministic risk manager & atomic execution engine
+│   └── src/test/kotlin/         # Domain, risk, wire-protocol, self-review & lifecycle unit tests
+└── .github/workflows/ci.yml     # GitHub Actions CI workflow
 ```
 
 ---
 
-## 快速开始
+## Quick Start
 
-### 环境要求
-- **Android 客户端**：JDK 21（Amazon Corretto，见 `gradle/gradle-daemon-jvm.properties`）+ Android Studio（Android SDK 37）
-- **Agent 服务端**：JDK 17+（本地开发或手机 Termux `openjdk-17`）
+### Prerequisites
+- **Android App**: JDK 21 (Amazon Corretto, matching `gradle/gradle-daemon-jvm.properties`) + Android Studio (Android SDK 37)
+- **Agent Server**: JDK 17+ (desktop or Termux `openjdk-17` on Android)
 
-### 1. 启动 Agent 服务端
+### 1. Run the Agent Server
 
-> 注意：`agent-server` 是独立 Gradle 工程，执行命令时需通过 `-p agent-server` 指定目录。
+> Note: `agent-server` is a standalone Gradle project—pass `-p agent-server` when invoking the root wrapper.
 
-**本地开发运行：**
+**Local development:**
 ```bash
-# 可选：通过环境变量提供 DeepSeek Key（也可直接在 App 内「AI → 设置」填写后自动同步给服务端）
+# Optional: supply DeepSeek key via env var (or configure in App → AI → Settings to sync automatically)
 export DEEPSEEK_API_KEY="sk-your-key"
 ./gradlew -p agent-server run
 ```
 
-**打包单文件 FatJar（适合部署到手机 Termux 或个人服务器）：**
+**Build & run standalone FatJar (ideal for Termux or VPS deployment):**
 ```bash
 ./gradlew -p agent-server fatJar
 java -jar agent-server/build/libs/agent-server-all.jar
 ```
-服务端默认监听 `http://127.0.0.1:8080`，健康检查接口：`GET /health`。
+The server listens on `http://127.0.0.1:8080` by default (`GET /health`).
 
-### 2. 编译与运行 Android 客户端
+### 2. Build & Run the Android App
 
-1. 使用 Android Studio 打开仓库根目录，或命令行构建：
+1. Open the repository root in Android Studio, or build from CLI:
    ```bash
    ./gradlew :app:assembleRelease
    ```
-   产物输出：`app/build/outputs/apk/release/app-release.apk`。
-2. （可选）在根目录 `local.properties` 中配置默认测试 Key（该文件已加入 `.gitignore`，不会提交到仓库）：
+   Output APK: `app/build/outputs/apk/release/app-release.apk`.
+2. *(Optional)* Add a default key in root `local.properties` (gitignored):
    ```properties
    DEEPSEEK_API_KEY=sk-your-key
    ```
-   也可在安装后直接打开 App → **「AI」Tab → 右上角设置**，填入 DeepSeek API Key 与服务端地址（手机本地 Termux 填 `http://127.0.0.1:8080`）。
+   Or launch the app, open **AI → Settings**, and enter your DeepSeek API Key and server URL (`http://127.0.0.1:8080` for local Termux).
 
 ---
 
-## 测试与 CI/CD
+## Testing, Benchmarks & CI/CD
 
 ```bash
-# 运行服务端全部单元测试并打包 FatJar
+# Run all server unit tests and package FatJar
 ./gradlew -p agent-server test fatJar
 
-# 运行 Android 单元测试并构建 R8 Release APK
+# Run Android unit tests and assemble R8 Release APK (with bundled Baseline Profile)
 ./gradlew :app:testDebugUnitTest :app:assembleRelease
+
+# Regenerate Baseline & Startup Profiles on a connected physical Android 13+ device
+./gradlew :app:generateReleaseBaselineProfile
+
+# Run Macrobenchmarks on a connected physical device
+./gradlew :benchmarks:connectedBenchmarkReleaseAndroidTest
 ```
 
-每次推送到 `main` 或发起 Pull Request 时，[GitHub Actions CI](./.github/workflows/ci.yml) 会自动并行运行两端单元测试并构建最新产物，可在仓库 **Actions** 页面的 Artifacts 中直接下载 `stock-monitor-release-apk` 与 `agent-server-all-jar`。
+Every push or pull request to `main` triggers [GitHub Actions CI](./.github/workflows/ci.yml), running both test suites in parallel and publishing downloadable `stock-monitor-release-apk` and `agent-server-all-jar` artifacts under the **Actions** tab.
 
 ---
 
-## 免责声明
+## Disclaimer
 
-本项目仅供软件工程、AI Agent 架构与 A 股模拟交易规则的技术研究与个人学习使用。项目中所有行情展示、公告分级、持仓诊断、AI 研究结论及模拟盘收益均**不构成任何真实的证券投资建议或收益承诺**。股市有风险，实盘投资请审慎独立决策。
+This project is intended strictly for software engineering, AI agent architecture research, and paper-trading experimentation. Market data displays, disclosure risk classifications, portfolio health diagnostics, AI research outputs, and simulated trading performance do **not** constitute financial or investment advice. Trade responsibly at your own risk.

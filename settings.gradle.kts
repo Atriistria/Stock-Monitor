@@ -24,4 +24,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "StockMonitor"
 include(":app")
+include(":benchmarks")
  

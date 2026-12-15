@@ -2,6 +2,7 @@ import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
+    alias(libs.plugins.androidx.baselineprofile)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
@@ -56,6 +57,13 @@ android {
     }
 }
 
+baselineProfile {
+    // 开启 DEX 布局优化（利用 startup-prof.txt 将冷启动类紧凑排布到主 DEX）
+    dexLayoutOptimization = true
+    // 关闭构建期自动生成，避免无真机环境（如 GitHub Actions CI）打包失败；需更新 Profile 时手动执行 :app:generateReleaseBaselineProfile
+    automaticGenerationDuringBuild = false
+}
+
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
@@ -98,6 +106,10 @@ dependencies {
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
+
+    // Baseline Profile
+    implementation(libs.androidx.profileinstaller)
+    baselineProfile(project(":benchmarks"))
 
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
