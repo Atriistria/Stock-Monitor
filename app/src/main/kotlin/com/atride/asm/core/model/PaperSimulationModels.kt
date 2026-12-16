@@ -78,6 +78,7 @@ data class PaperPortfolio(
     val status: PortfolioStatus = PortfolioStatus.ACTIVE,
     val promptProfileId: PromptProfileId = PromptProfileId.AUTONOMOUS_FREE,
     val customStrategyDirective: String = "",
+    val llmProfileId: String? = null,
     val riskConfig: PaperRiskConfig = PaperRiskConfig(),
     val feeConfig: FeeAndSlippageConfig = FeeAndSlippageConfig(),
     val tradingRuleVersion: String = "CN_A_2026_07",
@@ -459,6 +460,9 @@ data class ArenaPortfolioComparisonItem(
     val name: String,
     val promptProfileId: PromptProfileId = PromptProfileId.AUTONOMOUS_FREE,
     val promptVersion: String = "",
+    val llmProfileId: String? = null,
+    val llmProfileName: String = "",
+    val boundModelLabel: String = "",
     val initialCash: Double = 50_000.0,
     val totalAsset: Double = 50_000.0,
     val cashBalance: Double = 50_000.0,
@@ -571,6 +575,22 @@ data class PortfolioHealthReport(
 )
 
 @Serializable
+data class ServerLlmProfileSummary(
+    val id: String = "",
+    val name: String = "",
+    val dialect: String = "DEEPSEEK",
+    val baseUrl: String = "",
+    val hasApiKey: Boolean = false,
+    val apiKeyMasked: String = "",
+    val modelId: String = "",
+    val enableThinking: Boolean = true,
+    val reasoningEffort: String = "high",
+    val isDefault: Boolean = false,
+    val displayModelTag: String = "",
+    val updatedAt: String = ""
+)
+
+@Serializable
 data class PortfolioDashboard(
     val portfolio: PaperPortfolio,
     val allActivePortfolios: List<PaperPortfolio> = emptyList(),
@@ -586,7 +606,8 @@ data class PortfolioDashboard(
     val arenaComparison: List<ArenaPortfolioComparisonItem> = emptyList(),
     val scheduler: SchedulerStatusInfo = SchedulerStatusInfo(),
     val marketRegime: MarketRegimeSnapshot? = null,
-    val portfolioHealth: PortfolioHealthReport? = null
+    val portfolioHealth: PortfolioHealthReport? = null,
+    val llmProfiles: List<ServerLlmProfileSummary> = emptyList()
 )
 
 @Serializable

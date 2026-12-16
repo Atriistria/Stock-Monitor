@@ -5,6 +5,7 @@ import com.atride.asm.core.model.PaperRiskConfig
 import com.atride.asm.core.model.PortfolioMode
 import com.atride.asm.core.model.PromptProfileId
 import com.atride.asm.core.mvi.UiIntent
+import com.atride.asm.data.ai.LlmProviderProfile
 
 sealed interface SimulationUiIntent : UiIntent {
     data object Refresh : SimulationUiIntent
@@ -29,7 +30,8 @@ sealed interface SimulationUiIntent : UiIntent {
         val name: String,
         val initialCash: Double,
         val promptProfileId: PromptProfileId,
-        val customDirective: String
+        val customDirective: String,
+        val llmProfileId: String? = null
     ) : SimulationUiIntent
 
     data object OpenSettingsDialog : SimulationUiIntent
@@ -39,6 +41,7 @@ sealed interface SimulationUiIntent : UiIntent {
         val mode: PortfolioMode,
         val promptProfileId: PromptProfileId,
         val customDirective: String,
+        val llmProfileId: String? = null,
         val riskConfig: PaperRiskConfig,
         val feeConfig: FeeAndSlippageConfig
     ) : SimulationUiIntent
@@ -50,4 +53,7 @@ sealed interface SimulationUiIntent : UiIntent {
     data object CloseOrderDetail : SimulationUiIntent
     data class CancelPendingOrder(val orderId: String) : SimulationUiIntent
     data class OpenStockDetail(val symbol: String) : SimulationUiIntent
+    data class QuickAddLlmProfile(val profile: LlmProviderProfile, val makeDefault: Boolean = false) : SimulationUiIntent
+    data class TestQuickLlmProfile(val profile: LlmProviderProfile) : SimulationUiIntent
+    data object ClearQuickLlmTestState : SimulationUiIntent
 }

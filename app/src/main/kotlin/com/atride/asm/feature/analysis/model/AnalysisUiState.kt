@@ -19,6 +19,7 @@ data class AnalysisUiState(
     val searchResults: List<StockSearchCandidate> = emptyList(),
     val searchError: String? = null,
     val aiConfig: AiProviderConfig = AiProviderConfig(),
+    val boundPortfolioNamesByProfileId: Map<String, List<String>> = emptyMap(),
     val isSettingsDialogOpen: Boolean = false,
     val isTestingConnection: Boolean = false,
     val connectionTestMessage: String? = null,

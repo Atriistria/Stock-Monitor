@@ -57,6 +57,11 @@ class PaperTradingEngine(
             mode = req.mode ?: existing.mode,
             promptProfileId = req.promptProfileId ?: existing.promptProfileId,
             customStrategyDirective = req.customStrategyDirective?.trim() ?: existing.customStrategyDirective,
+            llmProfileId = when {
+                req.clearLlmProfileBinding -> null
+                req.llmProfileId != null -> req.llmProfileId.trim().takeIf { it.isNotBlank() }
+                else -> existing.llmProfileId
+            },
             riskConfig = req.riskConfig?.let {
                 if (it.configVersion == "RISK_V1_2026_12") it.copy(configVersion = "RISK_CUSTOM") else it
             } ?: existing.riskConfig,

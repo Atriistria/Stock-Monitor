@@ -26,8 +26,10 @@ import com.atride.asm.core.model.SettleOrdersResult
 import com.atride.asm.core.model.Stock
 import com.atride.asm.core.model.StockDecision
 import com.atride.asm.data.ai.AiConfigStore
+import com.atride.asm.data.ai.LlmProviderProfile
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
@@ -229,6 +231,8 @@ data class UpdatePortfolioConfigReqDto(
     val mode: PortfolioMode? = null,
     val promptProfileId: PromptProfileId? = null,
     val customStrategyDirective: String? = null,
+    val llmProfileId: String? = null,
+    val clearLlmProfileBinding: Boolean = false,
     val riskConfig: PaperRiskConfig? = null,
     val feeConfig: FeeAndSlippageConfig? = null
 )
@@ -239,7 +243,38 @@ data class CreatePortfolioReqDto(
     val initialCash: Double = 50_000.0,
     val promptProfileId: PromptProfileId = PromptProfileId.AUTONOMOUS_FREE,
     val customStrategyDirective: String = "",
+    val llmProfileId: String? = null,
     val mode: PortfolioMode = PortfolioMode.AUTO_SIMULATION
+)
+
+@Serializable
+data class SyncLlmProfileItemDto(
+    val id: String,
+    val name: String,
+    val dialect: String,
+    val baseUrl: String,
+    val apiKey: String,
+    val modelId: String,
+    val enableThinking: Boolean,
+    val reasoningEffort: String,
+    val isDefault: Boolean
+)
+
+@Serializable
+data class SyncLlmProfilesReqDto(
+    val profiles: List<SyncLlmProfileItemDto>,
+    val activeProfileId: String? = null
+)
+
+@Serializable
+data class SyncLlmProfilesRespDto(
+    val unboundPortfolioIds: List<String> = emptyList()
+)
+
+@Serializable
+data class DeleteLlmProfileRespDto(
+    val deletedProfileId: String = "",
+    val fallbackPortfolioIds: List<String> = emptyList()
 )
 
 @Serializable
@@ -305,6 +340,8 @@ class AgentServerApiClient(
                 header("X-DeepSeek-Model", cfg.normalizedModel)
                 header("X-DeepSeek-Thinking", cfg.enableThinking.toString())
                 header("X-DeepSeek-Reasoning-Effort", cfg.reasoningEffortHeaderValue)
+                header("X-LLM-Dialect", cfg.effectiveDialect.name)
+                header("X-LLM-Profile-Id", cfg.activeProfileId)
             }
         }
         val body = resp.bodyAsText()
@@ -343,6 +380,8 @@ class AgentServerApiClient(
             header("X-DeepSeek-Model", cfg.normalizedModel)
             header("X-DeepSeek-Thinking", cfg.enableThinking.toString())
             header("X-DeepSeek-Reasoning-Effort", cfg.reasoningEffortHeaderValue)
+            header("X-LLM-Dialect", cfg.effectiveDialect.name)
+            header("X-LLM-Profile-Id", cfg.activeProfileId)
             setBody(TextContent(reqBody, ContentType.Application.Json))
         }
         val raw = resp.bodyAsText()
@@ -465,6 +504,8 @@ class AgentServerApiClient(
             header("X-DeepSeek-Model", cfg.normalizedModel)
             header("X-DeepSeek-Thinking", cfg.enableThinking.toString())
             header("X-DeepSeek-Reasoning-Effort", cfg.reasoningEffortHeaderValue)
+            header("X-LLM-Dialect", cfg.effectiveDialect.name)
+            header("X-LLM-Profile-Id", cfg.activeProfileId)
             setBody(TextContent(body, ContentType.Application.Json))
         }
         val raw = resp.bodyAsText()
@@ -505,6 +546,8 @@ class AgentServerApiClient(
                 header("X-DeepSeek-Model", cfg.normalizedModel)
                 header("X-DeepSeek-Thinking", cfg.enableThinking.toString())
                 header("X-DeepSeek-Reasoning-Effort", cfg.reasoningEffortHeaderValue)
+                header("X-LLM-Dialect", cfg.effectiveDialect.name)
+                header("X-LLM-Profile-Id", cfg.activeProfileId)
             }
             if (!portfolioId.isNullOrBlank()) parameter("portfolioId", portfolioId)
         }
@@ -653,6 +696,8 @@ class AgentServerApiClient(
             header("X-DeepSeek-Model", cfg.normalizedModel)
             header("X-DeepSeek-Thinking", cfg.enableThinking.toString())
             header("X-DeepSeek-Reasoning-Effort", cfg.reasoningEffortHeaderValue)
+            header("X-LLM-Dialect", cfg.effectiveDialect.name)
+            header("X-LLM-Profile-Id", cfg.activeProfileId)
             setBody(TextContent(body, ContentType.Application.Json))
         }
         val raw = resp.bodyAsText()
@@ -675,6 +720,8 @@ class AgentServerApiClient(
             header("X-DeepSeek-Model", cfg.normalizedModel)
             header("X-DeepSeek-Thinking", cfg.enableThinking.toString())
             header("X-DeepSeek-Reasoning-Effort", cfg.reasoningEffortHeaderValue)
+            header("X-LLM-Dialect", cfg.effectiveDialect.name)
+            header("X-LLM-Profile-Id", cfg.activeProfileId)
             setBody(TextContent(body, ContentType.Application.Json))
         }
         val raw = resp.bodyAsText()
@@ -711,6 +758,8 @@ class AgentServerApiClient(
             header("X-DeepSeek-Model", cfg.normalizedModel)
             header("X-DeepSeek-Thinking", cfg.enableThinking.toString())
             header("X-DeepSeek-Reasoning-Effort", cfg.reasoningEffortHeaderValue)
+            header("X-LLM-Dialect", cfg.effectiveDialect.name)
+            header("X-LLM-Profile-Id", cfg.activeProfileId)
         }
         val raw = resp.bodyAsText()
         if (!resp.status.isSuccess()) {
@@ -723,6 +772,54 @@ class AgentServerApiClient(
             error(serverMsg ?: "HTTP ${resp.status.value}: $raw")
         }
         json.decodeFromString<PortfolioSelfReviewItem>(raw)
+    }
+
+    suspend fun syncLlmProfiles(
+        profiles: List<LlmProviderProfile>,
+        activeProfileId: String
+    ): ApiResult<List<String>> = runSafe {
+        val baseUrl = configStore.currentConfig().normalizedAgentServerUrl
+        val payload = SyncLlmProfilesReqDto(
+            profiles = profiles.map { p ->
+                SyncLlmProfileItemDto(
+                    id = p.id,
+                    name = p.name,
+                    dialect = p.dialect.name,
+                    baseUrl = p.normalizedBaseUrl,
+                    apiKey = p.apiKey.trim(),
+                    modelId = p.normalizedModel,
+                    enableThinking = p.enableThinking && p.dialect.supportsThinking,
+                    reasoningEffort = p.normalizedReasoningEffort,
+                    isDefault = p.id == activeProfileId
+                )
+            },
+            activeProfileId = activeProfileId
+        )
+        val resp = httpClient.put("$baseUrl/api/v1/llm-profiles") {
+            timeout {
+                connectTimeoutMillis = 5_000
+                requestTimeoutMillis = 10_000
+            }
+            headers.remove(HttpHeaders.Referrer)
+            setBody(TextContent(json.encodeToString(payload), ContentType.Application.Json))
+        }
+        val raw = resp.bodyAsText()
+        if (!resp.status.isSuccess()) error("同步多模型方案至后端失败 (HTTP ${resp.status.value}): $raw")
+        runCatching { json.decodeFromString<SyncLlmProfilesRespDto>(raw).unboundPortfolioIds }.getOrDefault(emptyList())
+    }
+
+    suspend fun deleteLlmProfileOnServer(profileId: String): ApiResult<List<String>> = runSafe {
+        val baseUrl = configStore.currentConfig().normalizedAgentServerUrl
+        val resp = httpClient.delete("$baseUrl/api/v1/llm-profiles/$profileId") {
+            timeout {
+                connectTimeoutMillis = 5_000
+                requestTimeoutMillis = 10_000
+            }
+            headers.remove(HttpHeaders.Referrer)
+        }
+        val raw = resp.bodyAsText()
+        if (!resp.status.isSuccess()) error("删除服务端模型方案失败 (HTTP ${resp.status.value}): $raw")
+        runCatching { json.decodeFromString<DeleteLlmProfileRespDto>(raw).fallbackPortfolioIds }.getOrDefault(emptyList())
     }
 
     private fun ServerRunDetailDto.toDomainPayload(): AgentRunPollPayload {

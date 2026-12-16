@@ -14,6 +14,7 @@ import com.atride.asm.data.local.db.WatchlistDao
 import com.atride.asm.data.local.db.toDomain
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
+import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -64,11 +65,7 @@ class DeepSeekAiAnalysisService(
 
             val marketContext = buildMarketContext(request)
             val nowTime = currentTimeString()
-            val modeLabel = if (config.enableThinking) {
-                "${config.normalizedModel}·思考(${config.normalizedReasoningEffort})"
-            } else {
-                config.normalizedModel
-            }
+            val modeLabel = config.displayModeLabel
             val evidenceTime = buildString {
                 if (marketContext.quoteTimestamp.isNotBlank()) {
                     append("行情基准 ${marketContext.quoteTimestamp} · ")
@@ -96,16 +93,8 @@ class DeepSeekAiAnalysisService(
                 systemPrompt = ANALYSIS_SYSTEM_PROMPT,
                 userPrompt = userPrompt,
                 temperature = 0.25,
-                maxTokens = if (config.enableThinking) {
-                    when (config.normalizedReasoningEffort) {
-                        "max" -> 32_768
-                        "high" -> 24_576
-                        else -> 12_288
-                    }
-                } else {
-                    1024
-                },
-                enableThinking = config.enableThinking,
+                maxTokens = 1024,
+                enableThinking = config.enableThinking && config.effectiveDialect.supportsThinking,
                 requireJsonObject = true
             )
 
@@ -118,7 +107,7 @@ class DeepSeekAiAnalysisService(
                 },
                 onFailure = { err ->
                     AnalysisResponse(
-                        content = "DeepSeek 接口调用失败：${err.message ?: "网络或服务异常"}。\n请检查右上角 API Key、模型名称与网络连通性后重试。",
+                        content = "${config.effectiveDialect.displayName} 接口调用失败：${err.message ?: "网络或服务异常"}。\n请检查右上角 API Key、模型名称与网络连通性后重试。",
                         structuredFacts = marketContext.fallbackFacts,
                         evidenceSourceTime = evidenceTime,
                         uncertaintyNote = "本次未能完成在线 AI 归因，以上仅保留已采集的实时行情快照。"
@@ -182,9 +171,63 @@ class DeepSeekAiAnalysisService(
                 enableThinking = false,
                 requireJsonObject = true
             ).map {
-                "连接成功（${config.normalizedModel}）"
+                "${config.effectiveDialect.displayName} 连接成功（${config.normalizedModel}）"
             }
         }
+
+    override suspend fun fetchAvailableModels(
+        apiKey: String,
+        baseUrl: String,
+        dialect: LlmProviderDialect
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("请先填写 API Key 再拉取模型列表"))
+        }
+        val cleanBase = baseUrl.trim().trimEnd('/').ifBlank { dialect.defaultBaseUrl }
+        if (cleanBase.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("请先填写接口 Base URL"))
+        }
+        val endpoint = "$cleanBase/models"
+        try {
+            val response = httpClient.get(endpoint) {
+                timeout {
+                    connectTimeoutMillis = 12_000
+                    requestTimeoutMillis = 20_000
+                    socketTimeoutMillis = 20_000
+                }
+                headers.remove(HttpHeaders.Referrer)
+                header(HttpHeaders.Authorization, "Bearer $cleanKey")
+                if (dialect == LlmProviderDialect.OPENROUTER) {
+                    header("HTTP-Referer", "https://github.com/Atriistria/Stock-Monitor")
+                    header("X-Title", "StockMonitor")
+                }
+            }
+            val rawBody = response.bodyAsText()
+            if (!response.status.isSuccess()) {
+                val apiErrorMsg = runCatching {
+                    DeepSeekParsers.json.decodeFromString<DeepSeekChatResponse>(rawBody).error?.message
+                }.getOrNull()
+                val friendly = when (response.status.value) {
+                    401 -> "${dialect.displayName} API Key 无效或未授权 (HTTP 401)"
+                    403 -> "${dialect.displayName} 无权访问模型列表 (HTTP 403)"
+                    404 -> "${dialect.displayName} 端点不支持 /models 自动发现，可直接手动输入模型 ID"
+                    else -> apiErrorMsg?.let { "HTTP ${response.status.value}: $it" } ?: "HTTP ${response.status.value}"
+                }
+                return@withContext Result.failure(IllegalStateException(friendly))
+            }
+            val parsed = parseOpenAiModelsList(rawBody)
+            if (parsed.isEmpty()) {
+                Result.failure(IllegalStateException("接口返回空模型列表，可直接手动输入模型 ID"))
+            } else {
+                Result.success(parsed)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
     private suspend fun callChatCompletion(
         config: AiProviderConfig,
@@ -196,32 +239,19 @@ class DeepSeekAiAnalysisService(
         requireJsonObject: Boolean
     ): Result<String> {
         val model = config.normalizedModel
+        val dialect = config.effectiveDialect
         val endpoint = "${config.normalizedBaseUrl}/chat/completions"
-        val useDeepSeekThinkingParam = config.isDeepSeekEndpoint
 
-        // DeepSeek V4.1 默认开启思考模式；通过显式 thinking.type 控制开关，思考模式下不传 temperature
-        val thinkingObj = if (useDeepSeekThinkingParam) {
-            DeepSeekThinking(type = if (enableThinking) "enabled" else "disabled")
-        } else {
-            null
-        }
-        val effort = if (useDeepSeekThinkingParam && enableThinking) {
-            config.normalizedReasoningEffort
-        } else {
-            null
-        }
-
-        val payload = DeepSeekChatRequest(
+        val payload = LlmDialectRequestBuilder.buildChatRequest(
+            dialect = dialect,
             model = model,
-            messages = listOf(
-                DeepSeekMessage(role = "system", content = systemPrompt),
-                DeepSeekMessage(role = "user", content = userPrompt)
-            ),
-            temperature = if (enableThinking) null else temperature,
-            maxTokens = maxTokens,
-            responseFormat = if (requireJsonObject) DeepSeekResponseFormat("json_object") else null,
-            thinking = thinkingObj,
-            reasoningEffort = effort
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            temperature = temperature,
+            nonThinkingMaxTokens = maxTokens,
+            enableThinking = enableThinking && dialect.supportsThinking,
+            reasoningEffort = config.normalizedReasoningEffort,
+            requireJsonObject = requireJsonObject
         )
 
         return try {
@@ -234,6 +264,10 @@ class DeepSeekAiAnalysisService(
                 }
                 headers.remove(HttpHeaders.Referrer)
                 header(HttpHeaders.Authorization, "Bearer ${config.apiKey.trim()}")
+                if (dialect == LlmProviderDialect.OPENROUTER) {
+                    header("HTTP-Referer", "https://github.com/Atriistria/Stock-Monitor")
+                    header("X-Title", "StockMonitor")
+                }
                 setBody(TextContent(requestBodyJson, ContentType.Application.Json))
             }
 
@@ -243,10 +277,10 @@ class DeepSeekAiAnalysisService(
                     DeepSeekParsers.json.decodeFromString<DeepSeekChatResponse>(rawBody).error?.message
                 }.getOrNull()
                 val friendlyError = when (response.status.value) {
-                    401 -> "API Key 无效或未授权 (HTTP 401)"
-                    402 -> "DeepSeek 账户余额不足 (HTTP 402)"
-                    429 -> "请求过于频繁或触发限流，请稍后重试 (HTTP 429)"
-                    500, 502, 503 -> "DeepSeek 服务暂时繁忙 (HTTP ${response.status.value})"
+                    401 -> "${dialect.displayName} API Key 无效或未授权 (HTTP 401)"
+                    402 -> "${dialect.displayName} 账户余额不足 (HTTP 402)"
+                    429 -> "${dialect.displayName} 请求过于频繁或触发限流，请稍后重试 (HTTP 429)"
+                    500, 502, 503 -> "${dialect.displayName} 服务暂时繁忙 (HTTP ${response.status.value})"
                     else -> apiErrorMsg?.let { "HTTP ${response.status.value}: $it" }
                         ?: "HTTP ${response.status.value}"
                 }
@@ -256,7 +290,7 @@ class DeepSeekAiAnalysisService(
             val parsed = DeepSeekParsers.json.decodeFromString<DeepSeekChatResponse>(rawBody)
             val content = parsed.choices.firstOrNull()?.message?.content?.trim()
             if (content.isNullOrBlank()) {
-                Result.failure(IllegalStateException("DeepSeek 返回空内容"))
+                Result.failure(IllegalStateException("${dialect.displayName} 返回空内容"))
             } else {
                 Result.success(content)
             }

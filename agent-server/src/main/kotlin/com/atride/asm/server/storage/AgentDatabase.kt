@@ -118,6 +118,7 @@ class SqliteAgentRepository(dbPath: String) : AgentRepository {
                 );
                 """.trimIndent()
             )
+            st.execute("ALTER TABLE analysis_runs ADD COLUMN IF NOT EXISTS cost_estimate_usd DOUBLE PRECISION NOT NULL DEFAULT 0.0;")
             st.execute("CREATE INDEX IF NOT EXISTS idx_runs_idempotency ON analysis_runs (idempotency_key, status);")
             st.execute("CREATE INDEX IF NOT EXISTS idx_runs_symbol_date ON analysis_runs (symbol, trade_date);")
 
@@ -226,9 +227,9 @@ class SqliteAgentRepository(dbPath: String) : AgentRepository {
                 id, symbol, stock_name, trade_date, portfolio_id, trigger_type, status,
                 agent_id, model_id, prompt_version, tool_schema_version, strategy_version,
                 started_at, completed_at, duration_ms, iteration_count, tool_call_count,
-                input_tokens, output_tokens, total_tokens, cost_estimate_cny,
+                input_tokens, output_tokens, total_tokens, cost_estimate_cny, cost_estimate_usd,
                 result_decision_id, error_code, error_message, idempotency_key, rerun_reason
-            ) KEY (id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) KEY (id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent()
         ).use { ps ->
             ps.setString(1, run.id)
@@ -252,11 +253,12 @@ class SqliteAgentRepository(dbPath: String) : AgentRepository {
             ps.setInt(19, run.outputTokens)
             ps.setInt(20, run.totalTokens)
             ps.setDouble(21, run.costEstimateCny)
-            ps.setString(22, run.resultDecisionId)
-            ps.setString(23, run.errorCode)
-            ps.setString(24, run.errorMessage)
-            ps.setString(25, run.idempotencyKey)
-            ps.setString(26, run.rerunReason)
+            ps.setDouble(22, run.costEstimateUsd)
+            ps.setString(23, run.resultDecisionId)
+            ps.setString(24, run.errorCode)
+            ps.setString(25, run.errorMessage)
+            ps.setString(26, run.idempotencyKey)
+            ps.setString(27, run.rerunReason)
             ps.executeUpdate()
         }
         Unit
@@ -517,6 +519,7 @@ class SqliteAgentRepository(dbPath: String) : AgentRepository {
         outputTokens = getInt("output_tokens"),
         totalTokens = getInt("total_tokens"),
         costEstimateCny = getDouble("cost_estimate_cny"),
+        costEstimateUsd = runCatching { getDouble("cost_estimate_usd") }.getOrDefault(0.0),
         resultDecisionId = getString("result_decision_id"),
         errorCode = getString("error_code"),
         errorMessage = getString("error_message"),

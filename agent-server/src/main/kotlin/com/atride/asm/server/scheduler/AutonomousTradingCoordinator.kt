@@ -1,5 +1,6 @@
 package com.atride.asm.server.scheduler
 
+import com.atride.asm.server.agent.LlmProfileResolver
 import com.atride.asm.server.agent.LlmRuntimeOverride
 import com.atride.asm.server.agent.MarketDiscoveryAgent
 import com.atride.asm.server.agent.PortfolioSelfReviewAgent
@@ -55,6 +56,7 @@ class AutonomousTradingCoordinator(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val isoFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ssXXX")
+    private val llmProfileResolver = LlmProfileResolver(config, paperRepo)
 
     private fun nowIso(): String =
         clockProvider().withZoneSameInstant(AShareTradingCalendar.ZONE_SHANGHAI).format(isoFmt)
@@ -70,7 +72,8 @@ class AutonomousTradingCoordinator(
             ?.let { paperRepo.getPortfolio(it) }
             ?: paperTradingEngine.getOrCreateActivePortfolio()
         val resolvedProfile = PromptProfileRegistry.resolve(portfolio.promptProfileId, portfolio.customStrategyDirective)
-        val effectiveModel = override.modelId?.trim()?.takeIf { it.isNotBlank() } ?: config.deepSeekModel
+        val effectiveOverride = llmProfileResolver.resolveOverrideForPortfolio(portfolio, override)
+        val effectiveModel = effectiveOverride.modelId?.trim()?.takeIf { it.isNotBlank() } ?: config.deepSeekModel
         val cycleId = "auto_${portfolio.id.takeLast(6)}_${tradeDate}_${UUID.randomUUID().toString().take(6)}"
 
         val initial = AutonomousCycleRecord(
@@ -84,9 +87,9 @@ class AutonomousTradingCoordinator(
             strategyVersion = resolvedProfile.strategyVersion,
             startedAt = now.format(isoFmt),
             summaryMessage = if (request.holdingsOnly) {
-                "【${resolvedProfile.displayName}】早盘持仓风控巡检中（仅检查已有持仓与在途挂单，不开新仓）..."
+                "【${resolvedProfile.displayName} · $effectiveModel】早盘持仓风控巡检中（仅检查已有持仓与在途挂单，不开新仓）..."
             } else {
-                "【${resolvedProfile.displayName}】正在自主研究大盘、历史反馈与全市场活跃 A 股..."
+                "【${resolvedProfile.displayName} · $effectiveModel】正在自主研究大盘、历史反馈与全市场活跃 A 股..."
             }
         )
         paperRepo.saveAutonomousCycle(initial)
@@ -95,7 +98,7 @@ class AutonomousTradingCoordinator(
             executeCycleInternal(
                 initialCycle = initial,
                 maxCandidates = request.maxCandidates.coerceIn(0, 5),
-                override = override,
+                override = effectiveOverride,
                 holdingsOnly = request.holdingsOnly
             )
         }
@@ -170,6 +173,7 @@ class AutonomousTradingCoordinator(
         val summaries = mutableListOf<HistoricalReplayPortfolioSummary>()
         for (pf in targetPortfolios) {
             val resolved = PromptProfileRegistry.resolve(pf.promptProfileId, pf.customStrategyDirective)
+            val effectiveOverride = llmProfileResolver.resolveOverrideForPortfolio(pf, override)
             var decisionsCount = 0
             val ordersBefore = paperRepo.listOrders(pf.id, limit = 500).size
             val fillsBefore = paperRepo.listFills(pf.id, limit = 500).size
@@ -188,7 +192,7 @@ class AutonomousTradingCoordinator(
                             rerunReason = "多策略历史日期对照回放",
                             portfolioId = pf.id
                         ),
-                        override = override
+                        override = effectiveOverride
                     )
                     if (runRes.decision != null) decisionsCount++
                 }
@@ -246,7 +250,8 @@ class AutonomousTradingCoordinator(
             ?.let { paperRepo.getPortfolio(it) }
             ?: paperTradingEngine.getOrCreateActivePortfolio()
         val resolvedProfile = PromptProfileRegistry.resolve(portfolio.promptProfileId, portfolio.customStrategyDirective)
-        val effectiveModel = override.modelId?.trim()?.takeIf { it.isNotBlank() } ?: config.deepSeekModel
+        val effectiveOverride = llmProfileResolver.resolveOverrideForPortfolio(portfolio, override)
+        val effectiveModel = effectiveOverride.modelId?.trim()?.takeIf { it.isNotBlank() } ?: config.deepSeekModel
         val cycleId = "auto_${portfolio.id.takeLast(6)}_${tradeDate}_${UUID.randomUUID().toString().take(6)}"
 
         val initial = AutonomousCycleRecord(
@@ -264,7 +269,7 @@ class AutonomousTradingCoordinator(
         executeCycleInternal(
             initialCycle = initial,
             maxCandidates = if (request.holdingsOnly) 0 else request.maxCandidates.coerceIn(1, 5),
-            override = override,
+            override = effectiveOverride,
             holdingsOnly = request.holdingsOnly
         )
         return paperRepo.getAutonomousCycle(cycleId)!!

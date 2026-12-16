@@ -138,7 +138,8 @@ fun SimulationScreen(
 
     SimulationContent(
         state = state,
-        onIntent = viewModel::sendIntent
+        onIntent = viewModel::sendIntent,
+        onFetchModels = viewModel::fetchAvailableModels
     )
 }
 
@@ -146,7 +147,8 @@ fun SimulationScreen(
 @Composable
 fun SimulationContent(
     state: SimulationUiState,
-    onIntent: (SimulationUiIntent) -> Unit
+    onIntent: (SimulationUiIntent) -> Unit,
+    onFetchModels: (suspend (apiKey: String, baseUrl: String, dialect: com.atride.asm.data.ai.LlmProviderDialect) -> Result<List<String>>)? = null
 ) {
     val dashboard = state.dashboard
     val colors = FintechTheme.colors
@@ -300,9 +302,21 @@ fun SimulationContent(
 
     if (state.isCreatePortfolioDialogVisible) {
         CreatePortfolioDialog(
+            availableLlmProfiles = state.availableLlmProfiles,
+            defaultLlmLabel = state.defaultLlmModelLabel,
+            lastCreatedProfileId = state.lastQuickCreatedProfileId,
+            isTestingQuickLlm = state.isTestingQuickLlm,
+            quickLlmTestMessage = state.quickLlmTestMessage,
+            quickLlmTestSuccess = state.quickLlmTestSuccess,
+            onQuickAddLlmProfile = { profile, makeDefault ->
+                onIntent(SimulationUiIntent.QuickAddLlmProfile(profile, makeDefault))
+            },
+            onTestQuickLlmProfile = { onIntent(SimulationUiIntent.TestQuickLlmProfile(it)) },
+            onFetchModels = onFetchModels,
+            onClearQuickLlmTest = { onIntent(SimulationUiIntent.ClearQuickLlmTestState) },
             onDismiss = { onIntent(SimulationUiIntent.CloseCreatePortfolioDialog) },
-            onCreate = { name, cash, profile, directive ->
-                onIntent(SimulationUiIntent.CreateExperimentPortfolio(name, cash, profile, directive))
+            onCreate = { name, cash, profile, directive, llmProfileId ->
+                onIntent(SimulationUiIntent.CreateExperimentPortfolio(name, cash, profile, directive, llmProfileId))
             }
         )
     }
@@ -310,9 +324,31 @@ fun SimulationContent(
     if (state.isSettingsDialogVisible && dashboard != null) {
         PortfolioSettingsDialog(
             portfolio = dashboard.portfolio,
+            availableLlmProfiles = state.availableLlmProfiles,
+            defaultLlmLabel = state.defaultLlmModelLabel,
+            lastCreatedProfileId = state.lastQuickCreatedProfileId,
+            isTestingQuickLlm = state.isTestingQuickLlm,
+            quickLlmTestMessage = state.quickLlmTestMessage,
+            quickLlmTestSuccess = state.quickLlmTestSuccess,
+            onQuickAddLlmProfile = { profile, makeDefault ->
+                onIntent(SimulationUiIntent.QuickAddLlmProfile(profile, makeDefault))
+            },
+            onTestQuickLlmProfile = { onIntent(SimulationUiIntent.TestQuickLlmProfile(it)) },
+            onFetchModels = onFetchModels,
+            onClearQuickLlmTest = { onIntent(SimulationUiIntent.ClearQuickLlmTestState) },
             onDismiss = { onIntent(SimulationUiIntent.CloseSettingsDialog) },
-            onSave = { name, mode, profile, directive, risk, fee ->
-                onIntent(SimulationUiIntent.SavePortfolioSettings(name, mode, profile, directive, risk, fee))
+            onSave = { name, mode, profile, directive, llmProfileId, risk, fee ->
+                onIntent(
+                    SimulationUiIntent.SavePortfolioSettings(
+                        name = name,
+                        mode = mode,
+                        promptProfileId = profile,
+                        customDirective = directive,
+                        llmProfileId = llmProfileId,
+                        riskConfig = risk,
+                        feeConfig = fee
+                    )
+                )
             },
             onOpenReset = {
                 onIntent(SimulationUiIntent.CloseSettingsDialog)
@@ -385,9 +421,16 @@ private fun SimulationTerminalHeader(
                     )
                 }
                 if (dashboard != null) {
+                    val curArena = dashboard.arenaComparison.firstOrNull { it.portfolioId == dashboard.portfolio.id }
+                    val modelShort = curArena?.boundModelLabel?.takeIf { it.isNotBlank() }
+                    val metaLabel = if (modelShort != null) {
+                        "${dashboard.portfolio.mode.uiLabel} · $modelShort"
+                    } else {
+                        dashboard.portfolio.mode.uiLabel
+                    }
                     Text(
-                        text = dashboard.portfolio.mode.uiLabel,
-                        style = CodeTextStyle.copy(fontSize = 11.sp),
+                        text = metaLabel,
+                        style = CodeTextStyle.copy(fontSize = 10.sp),
                         color = colors.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -2823,7 +2866,7 @@ private fun ArenaComparisonSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "多策略横向对照榜 (Arena)",
+                text = "多模型 · 多策略竞技榜 (Arena)",
                 style = StockNameStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
                 color = colors.textPrimary
             )
@@ -2895,8 +2938,34 @@ private fun ArenaComparisonSection(
                         color = pnlColor(item.cumulativeReturnPct)
                     )
                 }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = item.promptProfileId.uiLabel,
+                        style = CodeTextStyle.copy(fontSize = 10.sp),
+                        color = colors.textSecondary
+                    )
+                    if (item.boundModelLabel.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(AiAccentContainer)
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = item.boundModelLabel,
+                                style = BadgeTextStyle.copy(fontSize = 9.sp),
+                                color = AiAccent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
                 Text(
-                    text = "${item.promptProfileId.uiLabel} · 资产 ¥${fmtMoney(item.totalAsset)} · 仓位 ${fmt1(item.positionRatioPct)}% · 回撤 ${fmt2(item.maxDrawdownPct)}%",
+                    text = "资产 ¥${fmtMoney(item.totalAsset)} · 仓位 ${fmt1(item.positionRatioPct)}% · 回撤 ${fmt2(item.maxDrawdownPct)}%",
                     style = CodeTextStyle.copy(fontSize = 11.sp),
                     color = colors.textSecondary
                 )

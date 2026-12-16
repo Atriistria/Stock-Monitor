@@ -11,12 +11,10 @@ import com.atride.asm.core.model.StockDecision
 import com.atride.asm.core.network.ApiResult
 import com.atride.asm.core.network.StockApiService
 import com.atride.asm.data.ai.AiConfigStore
-import com.atride.asm.data.ai.DeepSeekChatRequest
 import com.atride.asm.data.ai.DeepSeekChatResponse
-import com.atride.asm.data.ai.DeepSeekMessage
 import com.atride.asm.data.ai.DeepSeekParsers
-import com.atride.asm.data.ai.DeepSeekResponseFormat
-import com.atride.asm.data.ai.DeepSeekThinking
+import com.atride.asm.data.ai.LlmDialectRequestBuilder
+import com.atride.asm.data.ai.LlmProviderDialect
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.header
@@ -75,34 +73,20 @@ class DeepSeekDecisionModelClient(
         }
 
         val model = config.normalizedModel
+        val dialect = config.effectiveDialect
         val endpoint = "${config.normalizedBaseUrl}/chat/completions"
-        val enableThinking = config.enableThinking
-        val reasoningEffort = config.normalizedReasoningEffort
-        val useDeepSeekThinking = config.isDeepSeekEndpoint
+        val enableThinking = config.enableThinking && dialect.supportsThinking
 
-        val payload = DeepSeekChatRequest(
+        val payload = LlmDialectRequestBuilder.buildChatRequest(
+            dialect = dialect,
             model = model,
-            messages = listOf(
-                DeepSeekMessage(role = "system", content = systemPrompt),
-                DeepSeekMessage(role = "user", content = userPrompt)
-            ),
-            temperature = if (enableThinking) null else 0.15,
-            maxTokens = if (enableThinking) {
-                when (reasoningEffort) {
-                    "max" -> 32_768
-                    "high" -> 24_576
-                    else -> 12_288
-                }
-            } else {
-                1400
-            },
-            responseFormat = DeepSeekResponseFormat("json_object"),
-            thinking = if (useDeepSeekThinking) {
-                DeepSeekThinking(if (enableThinking) "enabled" else "disabled")
-            } else {
-                null
-            },
-            reasoningEffort = if (useDeepSeekThinking && enableThinking) reasoningEffort else null
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            temperature = 0.15,
+            nonThinkingMaxTokens = 1400,
+            enableThinking = enableThinking,
+            reasoningEffort = config.normalizedReasoningEffort,
+            requireJsonObject = true
         )
 
         try {
@@ -115,6 +99,10 @@ class DeepSeekDecisionModelClient(
                 }
                 headers.remove(HttpHeaders.Referrer)
                 header(HttpHeaders.Authorization, "Bearer ${config.apiKey.trim()}")
+                if (dialect == LlmProviderDialect.OPENROUTER) {
+                    header("HTTP-Referer", "https://github.com/Atriistria/Stock-Monitor")
+                    header("X-Title", "StockMonitor")
+                }
                 setBody(TextContent(bodyJson, ContentType.Application.Json))
             }
 
@@ -124,10 +112,10 @@ class DeepSeekDecisionModelClient(
                     DeepSeekParsers.json.decodeFromString<DeepSeekChatResponse>(rawBody).error?.message
                 }.getOrNull()
                 val friendly = when (response.status.value) {
-                    401 -> "API Key 无效或未授权 (HTTP 401)"
-                    402 -> "DeepSeek 账户余额不足 (HTTP 402)"
-                    429 -> "请求过于频繁，触发限流 (HTTP 429)"
-                    500, 502, 503 -> "DeepSeek 服务暂时繁忙 (HTTP ${response.status.value})"
+                    401 -> "${dialect.displayName} API Key 无效或未授权 (HTTP 401)"
+                    402 -> "${dialect.displayName} 账户余额不足 (HTTP 402)"
+                    429 -> "${dialect.displayName} 请求过于频繁，触发限流 (HTTP 429)"
+                    500, 502, 503 -> "${dialect.displayName} 服务暂时繁忙 (HTTP ${response.status.value})"
                     else -> apiErrorMsg?.let { "HTTP ${response.status.value}: $it" } ?: "HTTP ${response.status.value}"
                 }
                 return@withContext Result.failure(IllegalStateException(friendly))
@@ -136,7 +124,7 @@ class DeepSeekDecisionModelClient(
             val parsed = DeepSeekParsers.json.decodeFromString<DeepSeekChatResponse>(rawBody)
             val content = parsed.choices.firstOrNull()?.message?.content?.trim()
             if (content.isNullOrBlank()) {
-                Result.failure(IllegalStateException("DeepSeek 返回空内容"))
+                Result.failure(IllegalStateException("${dialect.displayName} 返回空内容"))
             } else {
                 Result.success(DecisionModelResponse(modelId = model, rawContent = content))
             }

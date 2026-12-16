@@ -10,6 +10,8 @@ import com.atride.asm.server.domain.DecisionAction
 import com.atride.asm.server.domain.DecisionEvaluationRecord
 import com.atride.asm.server.domain.DecisionEvaluationStatus
 import com.atride.asm.server.domain.FeeAndSlippageConfig
+import com.atride.asm.server.domain.LlmProviderDialect
+import com.atride.asm.server.domain.LlmProviderProfileRecord
 import com.atride.asm.server.domain.OrderSide
 import com.atride.asm.server.domain.OrderType
 import com.atride.asm.server.domain.PaperFillRecord
@@ -111,9 +113,27 @@ class PaperTradingRepository(
                 );
                 """.trimIndent()
             )
-            // 兼容旧版 Termux H2 库无损迁移新增策略配置列
+            // 兼容旧版 Termux H2 库无损迁移新增策略配置与多模型绑定列
             st.execute("ALTER TABLE paper_portfolios ADD COLUMN IF NOT EXISTS prompt_profile_id VARCHAR(64) NOT NULL DEFAULT 'AUTONOMOUS_FREE';")
             st.execute("ALTER TABLE paper_portfolios ADD COLUMN IF NOT EXISTS custom_strategy_directive VARCHAR NOT NULL DEFAULT '';")
+            st.execute("ALTER TABLE paper_portfolios ADD COLUMN IF NOT EXISTS llm_profile_id VARCHAR(128);")
+
+            st.execute(
+                """
+                CREATE TABLE IF NOT EXISTS llm_provider_profiles (
+                    id VARCHAR(128) PRIMARY KEY,
+                    name VARCHAR(128) NOT NULL,
+                    dialect VARCHAR(64) NOT NULL DEFAULT 'DEEPSEEK',
+                    base_url VARCHAR(512) NOT NULL,
+                    api_key VARCHAR(512) NOT NULL DEFAULT '',
+                    model_id VARCHAR(128) NOT NULL,
+                    enable_thinking INTEGER NOT NULL DEFAULT 1,
+                    reasoning_effort VARCHAR(32) NOT NULL DEFAULT 'high',
+                    is_default INTEGER NOT NULL DEFAULT 0,
+                    updated_at VARCHAR(64) NOT NULL
+                );
+                """.trimIndent()
+            )
 
             st.execute(
                 """
@@ -553,6 +573,7 @@ class PaperTradingRepository(
         initialCash: Double = 50_000.0,
         promptProfileId: PromptProfileId = PromptProfileId.AUTONOMOUS_FREE,
         customStrategyDirective: String = "",
+        llmProfileId: String? = null,
         mode: PortfolioMode = PortfolioMode.AUTO_SIMULATION,
         riskConfig: PaperRiskConfig = PaperRiskConfig(),
         feeConfig: FeeAndSlippageConfig = FeeAndSlippageConfig(),
@@ -571,6 +592,7 @@ class PaperTradingRepository(
             status = PortfolioStatus.ACTIVE,
             promptProfileId = promptProfileId,
             customStrategyDirective = customStrategyDirective.trim(),
+            llmProfileId = llmProfileId?.trim()?.takeIf { it.isNotBlank() },
             riskConfig = riskConfig,
             feeConfig = feeConfig,
             tradingRuleVersion = AShareTradingRules.RULE_VERSION,
@@ -641,6 +663,7 @@ class PaperTradingRepository(
             status = PortfolioStatus.ACTIVE,
             promptProfileId = old?.promptProfileId ?: PromptProfileId.AUTONOMOUS_FREE,
             customStrategyDirective = old?.customStrategyDirective.orEmpty(),
+            llmProfileId = old?.llmProfileId,
             riskConfig = old?.riskConfig ?: PaperRiskConfig(),
             feeConfig = old?.feeConfig ?: FeeAndSlippageConfig(),
             tradingRuleVersion = AShareTradingRules.RULE_VERSION,
@@ -1049,6 +1072,188 @@ class PaperTradingRepository(
         }
 
     // -------------------------------------------------------------------------
+    // L3 多模型方案配置（llm_provider_profiles）与账户自动解绑回退
+    // -------------------------------------------------------------------------
+
+    fun listLlmProfiles(): List<LlmProviderProfileRecord> = baseRepo.withConnection { conn ->
+        val list = mutableListOf<LlmProviderProfileRecord>()
+        conn.prepareStatement(
+            "SELECT * FROM llm_provider_profiles ORDER BY is_default DESC, updated_at DESC, id ASC"
+        ).use { ps ->
+            ps.executeQuery().use { rs -> while (rs.next()) list += rs.toLlmProfile() }
+        }
+        list
+    }
+
+    fun getLlmProfile(profileId: String): LlmProviderProfileRecord? = baseRepo.withConnection { conn ->
+        conn.prepareStatement("SELECT * FROM llm_provider_profiles WHERE id = ? LIMIT 1").use { ps ->
+            ps.setString(1, profileId)
+            ps.executeQuery().use { rs -> if (rs.next()) rs.toLlmProfile() else null }
+        }
+    }
+
+    fun getDefaultLlmProfile(): LlmProviderProfileRecord? = baseRepo.withConnection { conn ->
+        conn.prepareStatement(
+            "SELECT * FROM llm_provider_profiles ORDER BY is_default DESC, updated_at DESC LIMIT 1"
+        ).use { ps ->
+            ps.executeQuery().use { rs -> if (rs.next()) rs.toLlmProfile() else null }
+        }
+    }
+
+    /**
+     * 原子全量同步 App 端维护的模型方案列表；
+     * 若被移除的方案仍有模拟账户绑定，自动将这些账户的 `llm_profile_id` 回退为 NULL（跟随全局默认）。
+     */
+    fun replaceLlmProfiles(
+        profiles: List<LlmProviderProfileRecord>,
+        activeProfileId: String? = null,
+        nowIso: String = AShareTradingCalendar.nowShanghai().format(isoFmt)
+    ): Pair<List<LlmProviderProfileRecord>, List<String>> = baseRepo.withTransaction { conn ->
+        val existingById = mutableMapOf<String, LlmProviderProfileRecord>()
+        conn.prepareStatement("SELECT * FROM llm_provider_profiles").use { ps ->
+            ps.executeQuery().use { rs ->
+                while (rs.next()) {
+                    val rec = rs.toLlmProfile()
+                    existingById[rec.id] = rec
+                }
+            }
+        }
+
+        val sanitized = profiles.mapNotNull { raw ->
+            val id = raw.id.trim().ifBlank { return@mapNotNull null }
+            val prior = existingById[id]
+            val effectiveKey = raw.apiKey.trim().ifBlank { prior?.apiKey.orEmpty() }
+            raw.copy(
+                id = id,
+                name = raw.name.trim().ifBlank { raw.dialect.displayName },
+                baseUrl = raw.normalizedBaseUrl,
+                apiKey = effectiveKey,
+                modelId = raw.normalizedModelId,
+                reasoningEffort = raw.reasoningEffort.trim().lowercase().ifBlank { "high" },
+                updatedAt = nowIso
+            )
+        }.distinctBy { it.id }
+
+        val targetDefaultId = activeProfileId?.trim()?.takeIf { id -> sanitized.any { it.id == id } }
+            ?: sanitized.firstOrNull { it.isDefault }?.id
+            ?: sanitized.firstOrNull()?.id
+
+        val normalized = sanitized.map { p ->
+            p.copy(isDefault = (p.id == targetDefaultId))
+        }
+
+        conn.prepareStatement("DELETE FROM llm_provider_profiles").use { it.executeUpdate() }
+        for (p in normalized) {
+            upsertLlmProfileConn(conn, p)
+        }
+
+        val validIds = normalized.map { it.id }.toSet()
+        val unboundPortfolioIds = mutableListOf<String>()
+        conn.prepareStatement(
+            "SELECT id, llm_profile_id FROM paper_portfolios WHERE llm_profile_id IS NOT NULL AND llm_profile_id <> ''"
+        ).use { ps ->
+            ps.executeQuery().use { rs ->
+                while (rs.next()) {
+                    val pfId = rs.getString("id")
+                    val boundId = rs.getString("llm_profile_id")
+                    if (boundId != null && boundId !in validIds) {
+                        unboundPortfolioIds += pfId
+                    }
+                }
+            }
+        }
+        if (unboundPortfolioIds.isNotEmpty()) {
+            conn.prepareStatement("UPDATE paper_portfolios SET llm_profile_id = NULL, updated_at = ? WHERE id = ?").use { ps ->
+                for (pfId in unboundPortfolioIds) {
+                    ps.setString(1, nowIso)
+                    ps.setString(2, pfId)
+                    ps.executeUpdate()
+                }
+            }
+        }
+        normalized to unboundPortfolioIds
+    }
+
+    /**
+     * 删除单个模型方案（方式 A）：自动将引用该方案的模拟账户回退为「跟随全局默认」。
+     */
+    fun deleteLlmProfile(
+        profileId: String,
+        nowIso: String = AShareTradingCalendar.nowShanghai().format(isoFmt)
+    ): List<String> = baseRepo.withTransaction { conn ->
+        val fallbackIds = mutableListOf<String>()
+        conn.prepareStatement("SELECT id FROM paper_portfolios WHERE llm_profile_id = ?").use { ps ->
+            ps.setString(1, profileId)
+            ps.executeQuery().use { rs -> while (rs.next()) fallbackIds += rs.getString("id") }
+        }
+        if (fallbackIds.isNotEmpty()) {
+            conn.prepareStatement("UPDATE paper_portfolios SET llm_profile_id = NULL, updated_at = ? WHERE llm_profile_id = ?").use { ps ->
+                ps.setString(1, nowIso)
+                ps.setString(2, profileId)
+                ps.executeUpdate()
+            }
+        }
+        conn.prepareStatement("DELETE FROM llm_provider_profiles WHERE id = ?").use { ps ->
+            ps.setString(1, profileId)
+            ps.executeUpdate()
+        }
+        // 若删掉了默认方案，自动指定剩余最新方案为默认
+        var hasDefault = false
+        var firstRemainingId: String? = null
+        conn.prepareStatement("SELECT id, is_default FROM llm_provider_profiles ORDER BY updated_at DESC").use { ps ->
+            ps.executeQuery().use { rs ->
+                while (rs.next()) {
+                    if (firstRemainingId == null) firstRemainingId = rs.getString("id")
+                    if (rs.getInt("is_default") == 1) hasDefault = true
+                }
+            }
+        }
+        if (!hasDefault && firstRemainingId != null) {
+            conn.prepareStatement("UPDATE llm_provider_profiles SET is_default = 1 WHERE id = ?").use { ps ->
+                ps.setString(1, firstRemainingId)
+                ps.executeUpdate()
+            }
+        }
+        fallbackIds
+    }
+
+    private fun upsertLlmProfileConn(conn: Connection, p: LlmProviderProfileRecord) {
+        conn.prepareStatement(
+            """
+            MERGE INTO llm_provider_profiles (
+                id, name, dialect, base_url, api_key, model_id,
+                enable_thinking, reasoning_effort, is_default, updated_at
+            ) KEY (id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """.trimIndent()
+        ).use { ps ->
+            ps.setString(1, p.id)
+            ps.setString(2, p.name)
+            ps.setString(3, p.dialect.name)
+            ps.setString(4, p.normalizedBaseUrl)
+            ps.setString(5, p.apiKey)
+            ps.setString(6, p.normalizedModelId)
+            ps.setInt(7, if (p.enableThinking) 1 else 0)
+            ps.setString(8, p.reasoningEffort)
+            ps.setInt(9, if (p.isDefault) 1 else 0)
+            ps.setString(10, p.updatedAt)
+            ps.executeUpdate()
+        }
+    }
+
+    private fun ResultSet.toLlmProfile(): LlmProviderProfileRecord = LlmProviderProfileRecord(
+        id = getString("id"),
+        name = getString("name"),
+        dialect = LlmProviderDialect.fromWireName(getString("dialect")) ?: LlmProviderDialect.DEEPSEEK,
+        baseUrl = getString("base_url").orEmpty(),
+        apiKey = getString("api_key").orEmpty(),
+        modelId = getString("model_id").orEmpty(),
+        enableThinking = getInt("enable_thinking") == 1,
+        reasoningEffort = getString("reasoning_effort").orEmpty().ifBlank { "high" },
+        isDefault = getInt("is_default") == 1,
+        updatedAt = getString("updated_at").orEmpty()
+    )
+
+    // -------------------------------------------------------------------------
     // Internal Connection Helpers
     // -------------------------------------------------------------------------
 
@@ -1073,9 +1278,9 @@ class PaperTradingRepository(
             MERGE INTO paper_portfolios (
                 id, name, base_currency, initial_cash, cash_balance, frozen_cash,
                 position_market_value, total_asset, realized_pnl, unrealized_pnl, total_fees_paid,
-                mode, status, prompt_profile_id, custom_strategy_directive, risk_config_json,
+                mode, status, prompt_profile_id, custom_strategy_directive, llm_profile_id, risk_config_json,
                 fee_config_json, trading_rule_version, created_at, updated_at, reset_at
-            ) KEY (id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) KEY (id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent()
         ).use { ps ->
             ps.setString(1, p.id)
@@ -1093,12 +1298,13 @@ class PaperTradingRepository(
             ps.setString(13, p.status.name)
             ps.setString(14, p.promptProfileId.name)
             ps.setString(15, p.customStrategyDirective)
-            ps.setString(16, json.encodeToString(p.riskConfig))
-            ps.setString(17, json.encodeToString(p.feeConfig))
-            ps.setString(18, p.tradingRuleVersion)
-            ps.setString(19, p.createdAt)
-            ps.setString(20, p.updatedAt)
-            ps.setString(21, p.resetAt)
+            ps.setString(16, p.llmProfileId?.trim()?.takeIf { it.isNotBlank() })
+            ps.setString(17, json.encodeToString(p.riskConfig))
+            ps.setString(18, json.encodeToString(p.feeConfig))
+            ps.setString(19, p.tradingRuleVersion)
+            ps.setString(20, p.createdAt)
+            ps.setString(21, p.updatedAt)
+            ps.setString(22, p.resetAt)
             ps.executeUpdate()
         }
     }
@@ -1327,6 +1533,7 @@ class PaperTradingRepository(
         promptProfileId = PromptProfileId.entries.firstOrNull { it.name == getString("prompt_profile_id") }
             ?: PromptProfileId.AUTONOMOUS_FREE,
         customStrategyDirective = getString("custom_strategy_directive").orEmpty(),
+        llmProfileId = getString("llm_profile_id")?.trim()?.takeIf { it.isNotBlank() },
         riskConfig = runCatching { json.decodeFromString<PaperRiskConfig>(getString("risk_config_json")) }
             .getOrDefault(PaperRiskConfig()),
         feeConfig = runCatching { json.decodeFromString<FeeAndSlippageConfig>(getString("fee_config_json")) }

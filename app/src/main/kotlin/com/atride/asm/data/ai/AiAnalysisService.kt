@@ -41,6 +41,13 @@ interface AiAnalysisService {
 
     suspend fun testConnection(config: AiProviderConfig): Result<String> =
         Result.failure(UnsupportedOperationException("当前模式不支持在线连通性测试"))
+
+    suspend fun fetchAvailableModels(
+        apiKey: String,
+        baseUrl: String,
+        dialect: LlmProviderDialect
+    ): Result<List<String>> =
+        Result.failure(UnsupportedOperationException("当前模式不支持在线拉取模型列表"))
 }
 
 class LocalAiAnalysisService : AiAnalysisService {

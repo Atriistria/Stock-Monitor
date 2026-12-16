@@ -88,6 +88,13 @@ object AppIcons {
         )
     }
 
+    val KeyboardArrowDown: ImageVector by lazy {
+        materialIcon(
+            name = "KeyboardArrowDown",
+            pathData = "M7.41,8.59L12,13.17l4.59,-4.58L18,10l-6,6 -6,-6 1.41,-1.41z"
+        )
+    }
+
     val CheckCircle: ImageVector by lazy {
         materialIcon(
             name = "CheckCircle",

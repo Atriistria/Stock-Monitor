@@ -309,7 +309,8 @@ class MarketDiscoveryAgent(
             baseUrl = effectiveBaseUrl,
             modelId = effectiveModel,
             enableThinking = effectiveThinking,
-            reasoningEffort = effectiveReasoningEffort
+            reasoningEffort = effectiveReasoningEffort,
+            dialect = override.dialect
         )
         val promptExecutor = PromptExecutor.builder().addClient(llmClient).build()
         val agent = AIAgent.builder()

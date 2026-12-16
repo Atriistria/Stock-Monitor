@@ -1,0 +1,666 @@
+package com.atride.asm.ui.component
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.atride.asm.data.ai.AiProviderConfig
+import com.atride.asm.data.ai.LlmProviderDialect
+import com.atride.asm.data.ai.LlmProviderPresets
+import com.atride.asm.data.ai.LlmProviderProfile
+import com.atride.asm.ui.theme.AiAccent
+import com.atride.asm.ui.theme.AiAccentContainer
+import com.atride.asm.ui.theme.AppIcons
+import com.atride.asm.ui.theme.BadgeTextStyle
+import com.atride.asm.ui.theme.BrandPrimary
+import com.atride.asm.ui.theme.CodeTextStyle
+import com.atride.asm.ui.theme.FintechTheme
+import com.atride.asm.ui.theme.NumericStyle
+import com.atride.asm.ui.theme.StockNameStyle
+import kotlinx.coroutines.launch
+
+/**
+ * 紧凑型 Fintech 下拉选择触发器，替代超长纵向卡片列表。
+ */
+@Composable
+fun FintechDropdownTrigger(
+    primaryText: String,
+    secondaryText: String? = null,
+    badgeText: String? = null,
+    badgeColor: Color = AiAccent,
+    accentBorder: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = FintechTheme.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(colors.bgCanvas)
+            .border(
+                width = 0.5.dp,
+                color = if (accentBorder) BrandPrimary else colors.hairline,
+                shape = RoundedCornerShape(8.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = primaryText,
+                    style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!badgeText.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(AiAccentContainer)
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = badgeText,
+                            style = BadgeTextStyle.copy(fontSize = 9.sp),
+                            color = badgeColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            if (!secondaryText.isNullOrBlank()) {
+                Text(
+                    text = secondaryText,
+                    style = CodeTextStyle.copy(fontSize = 10.sp),
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Icon(
+            imageVector = AppIcons.KeyboardArrowDown,
+            contentDescription = "展开选项",
+            tint = colors.textSecondary,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+/**
+ * 通用「新增 / 编辑模型方案」弹窗（AI 设置页与模拟盘账户配置页共用）：
+ * - 厂商预设改为紧凑下拉框；
+ * - 同厂商新建第二个模型（例如同 Key 下再配 deepseek-v4-pro）自动复用已存 API Key。
+ */
+@Composable
+fun EditLlmProfileDialog(
+    initialProfile: LlmProviderProfile,
+    existingProfiles: List<LlmProviderProfile> = emptyList(),
+    isNew: Boolean,
+    showMakeDefaultOption: Boolean = true,
+    isTesting: Boolean,
+    testMessage: String?,
+    testSuccess: Boolean?,
+    onFetchModels: (suspend (apiKey: String, baseUrl: String, dialect: LlmProviderDialect) -> Result<List<String>>)? = null,
+    onDismiss: () -> Unit,
+    onTest: (LlmProviderProfile) -> Unit,
+    onSave: (LlmProviderProfile, Boolean) -> Unit
+) {
+    val colors = FintechTheme.colors
+    val coroutineScope = rememberCoroutineScope()
+    var dialect by remember(initialProfile.id) { mutableStateOf(initialProfile.dialect) }
+    var name by remember(initialProfile.id) { mutableStateOf(initialProfile.name) }
+    var apiKey by remember(initialProfile.id) {
+        val reused = if (isNew && initialProfile.apiKey.isBlank()) {
+            existingProfiles.firstOrNull { it.dialect == initialProfile.dialect && it.apiKey.isNotBlank() }?.apiKey.orEmpty()
+        } else {
+            initialProfile.apiKey
+        }
+        mutableStateOf(reused)
+    }
+    var reusedKeyHint by remember(initialProfile.id) {
+        mutableStateOf(isNew && initialProfile.apiKey.isBlank() && apiKey.isNotBlank())
+    }
+    var baseUrl by remember(initialProfile.id) { mutableStateOf(initialProfile.baseUrl) }
+    var modelName by remember(initialProfile.id) { mutableStateOf(initialProfile.model) }
+    var enableThinking by remember(initialProfile.id) { mutableStateOf(initialProfile.enableThinking) }
+    var reasoningEffort by remember(initialProfile.id) { mutableStateOf(initialProfile.normalizedReasoningEffort) }
+    var makeDefault by remember(initialProfile.id) { mutableStateOf(initialProfile.isDefault) }
+    var showKey by remember { mutableStateOf(false) }
+    var vendorMenuExpanded by remember { mutableStateOf(false) }
+    var fetchedModels by remember(initialProfile.id) { mutableStateOf<List<String>>(emptyList()) }
+    var isFetchingModels by remember { mutableStateOf(false) }
+    var fetchModelsError by remember { mutableStateOf<String?>(null) }
+    var isModelPickerOpen by remember { mutableStateOf(false) }
+
+    val currentPreset = LlmProviderPresets.presetFor(dialect)
+
+    fun applySelectedModel(pickedModel: String) {
+        modelName = pickedModel
+        if (isNew && (name == currentPreset.defaultProfileName || name.startsWith("${currentPreset.defaultProfileName} "))) {
+            name = "${currentPreset.defaultProfileName} ${pickedModel.substringAfterLast('/')}"
+        }
+        val lower = pickedModel.lowercase()
+        if (dialect == LlmProviderDialect.OPENAI_REASONING && (lower.startsWith("gpt-4") || lower.startsWith("gpt-3"))) {
+            dialect = LlmProviderDialect.OPENAI_STANDARD
+        } else if (dialect == LlmProviderDialect.OPENAI_STANDARD &&
+            (lower.startsWith("gpt-6") || lower.startsWith("gpt-5") || lower.startsWith("o3") || lower.startsWith("o4"))
+        ) {
+            dialect = LlmProviderDialect.OPENAI_REASONING
+        }
+    }
+
+    fun buildDraft(): LlmProviderProfile = initialProfile.copy(
+        name = name.trim().ifBlank { dialect.shortLabel },
+        dialect = dialect,
+        baseUrl = baseUrl.trim().trimEnd('/').ifBlank { dialect.defaultBaseUrl },
+        apiKey = apiKey.trim(),
+        model = modelName.trim().ifBlank { currentPreset.defaultModel },
+        enableThinking = enableThinking && dialect.supportsThinking,
+        reasoningEffort = AiProviderConfig.normalizeReasoningEffort(reasoningEffort),
+        isDefault = makeDefault
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.bgSurface,
+        title = {
+            Text(
+                text = if (isNew) "添加模型方案" else "编辑模型方案",
+                style = StockNameStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "厂商预设（自动匹配协议方言与接口地址）",
+                    style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary
+                )
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    FintechDropdownTrigger(
+                        primaryText = dialect.displayName,
+                        secondaryText = currentPreset.defaultBaseUrl.ifBlank { "自定义 OpenAI 兼容接口地址" },
+                        badgeText = dialect.shortLabel,
+                        accentBorder = vendorMenuExpanded,
+                        onClick = { vendorMenuExpanded = true }
+                    )
+                    DropdownMenu(
+                        expanded = vendorMenuExpanded,
+                        onDismissRequest = { vendorMenuExpanded = false },
+                        containerColor = colors.bgSurface
+                    ) {
+                        LlmProviderPresets.ALL.forEach { preset ->
+                            val isSel = preset.dialect == dialect
+                            DropdownMenuItem(
+                                text = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Text(
+                                            text = preset.dialect.displayName,
+                                            style = NumericStyle.copy(
+                                                fontSize = 12.sp,
+                                                fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal
+                                            ),
+                                            color = if (isSel) BrandPrimary else colors.textPrimary
+                                        )
+                                        if (preset.recommendedModels.isNotEmpty()) {
+                                            Text(
+                                                text = preset.recommendedModels.joinToString(" / "),
+                                                style = CodeTextStyle.copy(fontSize = 10.sp),
+                                                color = colors.textMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                },
+                                onClick = {
+                                    vendorMenuExpanded = false
+                                    dialect = preset.dialect
+                                    baseUrl = preset.defaultBaseUrl
+                                    fetchedModels = emptyList()
+                                    fetchModelsError = null
+                                    if (preset.defaultModel.isNotBlank()) modelName = preset.defaultModel
+                                    if (isNew || LlmProviderPresets.ALL.any { it.defaultProfileName == name }) {
+                                        name = preset.defaultProfileName
+                                    }
+                                    enableThinking = preset.defaultEnableThinking
+                                    reasoningEffort = preset.defaultReasoningEffort
+                                    if (isNew) {
+                                        val sameVendorKey = existingProfiles
+                                            .firstOrNull { it.dialect == preset.dialect && it.apiKey.isNotBlank() }
+                                            ?.apiKey.orEmpty()
+                                        if (sameVendorKey.isNotBlank()) {
+                                            apiKey = sameVendorKey
+                                            reusedKeyHint = true
+                                        } else if (reusedKeyHint) {
+                                            apiKey = ""
+                                            reusedKeyHint = false
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("方案名称（用于模拟盘区分）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = apiKey,
+                    onValueChange = {
+                        apiKey = it
+                        reusedKeyHint = false
+                    },
+                    label = { Text("API Key") },
+                    placeholder = { Text(currentPreset.apiKeyPlaceholder) },
+                    supportingText = if (reusedKeyHint) {
+                        {
+                            Text(
+                                "已自动复用同厂商已存 Key，可直接保存或替换为独立 Key",
+                                style = CodeTextStyle.copy(fontSize = 10.sp),
+                                color = AiAccent
+                            )
+                        }
+                    } else null,
+                    singleLine = true,
+                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        TextButton(onClick = { showKey = !showKey }) {
+                            Text(if (showKey) "隐藏" else "显示", style = CodeTextStyle.copy(fontSize = 11.sp))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (fetchedModels.isNotEmpty()) {
+                            "模型（已拉取 ${fetchedModels.size} 个）"
+                        } else {
+                            "模型选择 / 自定义 ID"
+                        },
+                        style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                        color = colors.textPrimary
+                    )
+                    if (onFetchModels != null) {
+                        val canFetch = !isFetchingModels && apiKey.isNotBlank() && baseUrl.isNotBlank()
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (fetchedModels.isNotEmpty()) {
+                                Text(
+                                    text = "展开列表",
+                                    style = BadgeTextStyle.copy(fontSize = 11.sp),
+                                    color = AiAccent,
+                                    modifier = Modifier
+                                        .clickable { isModelPickerOpen = true }
+                                        .padding(vertical = 2.dp)
+                                )
+                            }
+                            Text(
+                                text = if (isFetchingModels) "拉取中..." else "按 Key 拉取模型",
+                                style = BadgeTextStyle.copy(fontSize = 11.sp),
+                                color = if (canFetch) BrandPrimary else colors.textMuted,
+                                modifier = Modifier
+                                    .clickable(enabled = canFetch) {
+                                        isFetchingModels = true
+                                        fetchModelsError = null
+                                        coroutineScope.launch {
+                                            val res = onFetchModels(apiKey.trim(), baseUrl.trim(), dialect)
+                                            isFetchingModels = false
+                                            res.fold(
+                                                onSuccess = { list ->
+                                                    fetchedModels = list
+                                                    fetchModelsError = null
+                                                    isModelPickerOpen = true
+                                                },
+                                                onFailure = { err ->
+                                                    fetchModelsError = err.message ?: "拉取失败"
+                                                }
+                                            )
+                                        }
+                                    }
+                                    .padding(vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (fetchModelsError != null) {
+                    Text(
+                        text = "拉取失败：$fetchModelsError",
+                        style = CodeTextStyle.copy(fontSize = 10.sp),
+                        color = colors.stockUp
+                    )
+                }
+
+                val quickChips = if (fetchedModels.isNotEmpty()) {
+                    fetchedModels.take(8)
+                } else {
+                    currentPreset.recommendedModels
+                }
+                if (quickChips.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        quickChips.forEach { presetModel ->
+                            val active = modelName.trim() == presetModel
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .height(28.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (active) colors.bgInteractive else colors.bgCanvas)
+                                    .border(0.5.dp, if (active) BrandPrimary else colors.hairline, RoundedCornerShape(6.dp))
+                                    .clickable { applySelectedModel(presetModel) }
+                                    .padding(horizontal = 9.dp)
+                            ) {
+                                Text(
+                                    text = presetModel,
+                                    style = CodeTextStyle.copy(fontSize = 10.sp),
+                                    color = if (active) BrandPrimary else colors.textSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = modelName,
+                    onValueChange = { modelName = it },
+                    label = { Text("模型 ID（支持自定义或上方拉取）") },
+                    placeholder = { Text(currentPreset.defaultModel.ifBlank { "例如 kimi-k3.1-pro / qwen4-max" }) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (dialect.supportsThinking) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = if (dialect.supportsEffortLevels) "深度思考等级" else "深度思考开关",
+                            style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                            color = colors.textPrimary
+                        )
+                        val options = if (dialect.supportsEffortLevels) {
+                            listOf("none" to "关闭", "low" to "low", "high" to "high", "max" to "max")
+                        } else {
+                            listOf("none" to "关闭", "high" to "开启深度思考")
+                        }
+                        val selectedKey = if (enableThinking) {
+                            if (dialect.supportsEffortLevels) reasoningEffort else "high"
+                        } else {
+                            "none"
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            options.forEach { (key, label) ->
+                                val active = selectedKey == key
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(30.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (active) colors.bgInteractive else colors.bgCanvas)
+                                        .border(0.5.dp, if (active) BrandPrimary else colors.hairline, RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            if (key == "none") {
+                                                enableThinking = false
+                                            } else {
+                                                enableThinking = true
+                                                reasoningEffort = key
+                                            }
+                                        }
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = CodeTextStyle.copy(
+                                            fontSize = 11.sp,
+                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                                        ),
+                                        color = if (active) BrandPrimary else colors.textSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = baseUrl,
+                    onValueChange = { baseUrl = it },
+                    label = { Text("接口 Base URL（OpenAI 兼容）") },
+                    placeholder = { Text(currentPreset.defaultBaseUrl) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (showMakeDefaultOption) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { makeDefault = !makeDefault }
+                    ) {
+                        Checkbox(checked = makeDefault, onCheckedChange = { makeDefault = it })
+                        Text(
+                            text = "保存后设为全局默认模型方案",
+                            style = NumericStyle.copy(fontSize = 12.sp),
+                            color = colors.textPrimary
+                        )
+                    }
+                }
+
+                if (testMessage != null) {
+                    val textColor = when (testSuccess) {
+                        true -> colors.stockDown
+                        false -> colors.stockUp
+                        null -> colors.textSecondary
+                    }
+                    Text(
+                        text = if (isTesting) "测试中 · $testMessage" else testMessage,
+                        style = CodeTextStyle.copy(fontSize = 11.sp),
+                        color = textColor
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    enabled = !isTesting && apiKey.isNotBlank(),
+                    onClick = { onTest(buildDraft()) }
+                ) {
+                    Text("测试连接", color = BrandPrimary)
+                }
+                Button(
+                    enabled = !isTesting && modelName.isNotBlank() && baseUrl.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
+                    shape = RoundedCornerShape(6.dp),
+                    onClick = { onSave(buildDraft(), makeDefault) }
+                ) {
+                    Text("保存方案")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消", color = colors.textSecondary)
+            }
+        }
+    )
+
+    if (isModelPickerOpen && fetchedModels.isNotEmpty()) {
+        RemoteModelPickerDialog(
+            vendorTitle = dialect.displayName,
+            models = fetchedModels,
+            selectedModel = modelName,
+            onSelect = { picked ->
+                applySelectedModel(picked)
+                isModelPickerOpen = false
+            },
+            onDismiss = { isModelPickerOpen = false }
+        )
+    }
+}
+
+@Composable
+private fun RemoteModelPickerDialog(
+    vendorTitle: String,
+    models: List<String>,
+    selectedModel: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = FintechTheme.colors
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(models, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) models else models.filter { it.lowercase().contains(q) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.bgSurface,
+        title = {
+            Text(
+                text = "$vendorTitle 可用模型 (${filtered.size}/${models.size})",
+                style = StockNameStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("搜索过滤模型 ID") },
+                    placeholder = { Text("例如 kimi / qwen / claude / pro") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(filtered, key = { it }) { id ->
+                        val active = id == selectedModel.trim()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (active) colors.bgInteractive else colors.bgCanvas)
+                                .border(0.5.dp, if (active) BrandPrimary else colors.hairline, RoundedCornerShape(6.dp))
+                                .clickable { onSelect(id) }
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = id,
+                                style = CodeTextStyle.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                                ),
+                                color = if (active) BrandPrimary else colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (active) {
+                                Text(
+                                    text = "当前",
+                                    style = BadgeTextStyle.copy(fontSize = 9.sp),
+                                    color = BrandPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("关闭", color = colors.textSecondary)
+            }
+        }
+    )
+}

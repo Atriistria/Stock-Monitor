@@ -16,6 +16,8 @@ import com.atride.asm.server.domain.AnalysisTriggerType
 import com.atride.asm.server.domain.CreateAnalysisRunRequest
 import com.atride.asm.server.domain.DecisionInputSnapshotRecord
 import com.atride.asm.server.domain.DecisionValidationStatus
+import com.atride.asm.server.domain.LlmPricingEstimator
+import com.atride.asm.server.domain.LlmProviderDialect
 import com.atride.asm.server.market.AnnouncementRadarService
 import com.atride.asm.server.market.MarketDataGateway
 import com.atride.asm.server.market.RunScopedMarketCache
@@ -42,7 +44,9 @@ data class LlmRuntimeOverride(
     val baseUrl: String? = null,
     val modelId: String? = null,
     val enableThinking: Boolean? = null,
-    val reasoningEffort: String? = null
+    val reasoningEffort: String? = null,
+    val dialect: LlmProviderDialect? = null,
+    val profileId: String? = null
 )
 
 fun interface LlmClientFactory {
@@ -60,6 +64,15 @@ fun interface LlmClientFactory {
         enableThinking: Boolean,
         reasoningEffort: String
     ): Pair<LLMClient, LLModel> = create(apiKey, baseUrl, modelId, enableThinking)
+
+    fun create(
+        apiKey: String,
+        baseUrl: String,
+        modelId: String,
+        enableThinking: Boolean,
+        reasoningEffort: String,
+        dialect: LlmProviderDialect?
+    ): Pair<LLMClient, LLModel> = create(apiKey, baseUrl, modelId, enableThinking, reasoningEffort)
 }
 
 /**
@@ -108,6 +121,7 @@ class StockResearchAgentRunner(
             symbol = symbol,
             tradeDate = tradeDate,
             effectivePromptVersion = effectivePromptVersion,
+            effectiveModelId = effectiveModel,
             triggerType = request.triggerType
         )
 
@@ -169,6 +183,7 @@ class StockResearchAgentRunner(
             symbol = symbol,
             tradeDate = tradeDate,
             effectivePromptVersion = effectivePromptVersion,
+            effectiveModelId = effectiveModel,
             triggerType = request.triggerType
         )
 
@@ -236,6 +251,7 @@ class StockResearchAgentRunner(
             totalTokens: Int = 0
         ) {
             val completedAt = clockProvider().withZoneSameInstant(AShareTradingCalendar.ZONE_SHANGHAI).format(isoFmt)
+            val cost = LlmPricingEstimator.estimate(run.modelId, inputTokens, outputTokens)
             repository.saveRun(
                 runningRun.copy(
                     status = status,
@@ -246,7 +262,8 @@ class StockResearchAgentRunner(
                     inputTokens = inputTokens,
                     outputTokens = outputTokens,
                     totalTokens = totalTokens,
-                    costEstimateCny = estimateCostCny(run.modelId, inputTokens, outputTokens),
+                    costEstimateCny = cost.cny,
+                    costEstimateUsd = cost.usd,
                     errorCode = errorCode,
                     errorMessage = errorMessage
                 )
@@ -326,7 +343,8 @@ class StockResearchAgentRunner(
             baseUrl = effectiveBaseUrl,
             modelId = effectiveModel,
             enableThinking = effectiveThinking,
-            reasoningEffort = effectiveReasoningEffort
+            reasoningEffort = effectiveReasoningEffort,
+            dialect = override.dialect
         )
         val promptExecutor = PromptExecutor.builder()
             .addClient(llmClient)
@@ -453,6 +471,7 @@ class StockResearchAgentRunner(
                 AnalysisRunStatus.FAILED
             }
 
+            val cost = LlmPricingEstimator.estimate(effectiveModel, inTokens.get(), outTokens.get())
             repository.saveRun(
                 runningRun.copy(
                     stockName = decision.stockName,
@@ -464,7 +483,8 @@ class StockResearchAgentRunner(
                     inputTokens = inTokens.get(),
                     outputTokens = outTokens.get(),
                     totalTokens = totalTokens.get(),
-                    costEstimateCny = estimateCostCny(effectiveModel, inTokens.get(), outTokens.get()),
+                    costEstimateCny = cost.cny,
+                    costEstimateUsd = cost.usd,
                     resultDecisionId = decision.id,
                     errorCode = if (decision.errorMessage != null) decision.validationStatus.name else null,
                     errorMessage = decision.errorMessage
@@ -544,8 +564,9 @@ class StockResearchAgentRunner(
         symbol: String,
         tradeDate: String,
         effectivePromptVersion: String,
+        effectiveModelId: String,
         triggerType: AnalysisTriggerType
-    ): String = "${portfolioId.orEmpty()}:$symbol:$tradeDate:$effectivePromptVersion:${AgentVersions.TOOL_SCHEMA_VERSION}:${triggerType.name}"
+    ): String = "${portfolioId.orEmpty()}:$symbol:$tradeDate:$effectivePromptVersion:$effectiveModelId:${AgentVersions.TOOL_SCHEMA_VERSION}:${triggerType.name}"
 
     private fun buildInitialAgentPrompt(run: AnalysisRunRecord): String = buildString {
         appendLine("【研究任务元数据】")
@@ -575,16 +596,8 @@ class StockResearchAgentRunner(
         appendLine("3. 收集足够信息后停止工具调用，直接输出严格符合 Schema 的 JSON 决策对象。")
     }
 
-    private fun estimateCostCny(modelId: String, inputTokens: Int, outputTokens: Int): Double {
-        // 按 DeepSeek V4.1 官方峰值参考价粗估（RMB / 1M tokens）：flash 约 2/8 元，v4-pro 约 9/27 元
-        val (inPricePerM, outPricePerM) = if (modelId.contains("pro", ignoreCase = true)) {
-            9.0 to 27.0
-        } else {
-            2.0 to 8.0
-        }
-        val cost = (inputTokens / 1_000_000.0) * inPricePerM + (outputTokens / 1_000_000.0) * outPricePerM
-        return kotlin.math.round(cost * 10000.0) / 10000.0
-    }
+    private fun estimateCostCny(modelId: String, inputTokens: Int, outputTokens: Int): Double =
+        LlmPricingEstimator.estimate(modelId, inputTokens, outputTokens).cny
 
     companion object {
         private val A_SHARE_SYMBOL_REGEX = Regex("^[036]\\d{5}$")

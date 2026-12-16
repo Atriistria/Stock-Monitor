@@ -7,6 +7,10 @@ import com.atride.asm.core.model.PortfolioDashboard
 import com.atride.asm.core.model.PortfolioMode
 import com.atride.asm.core.mvi.BaseViewModel
 import com.atride.asm.core.network.ApiResult
+import com.atride.asm.data.ai.AiAnalysisService
+import com.atride.asm.data.ai.AiConfigStore
+import com.atride.asm.data.ai.AiProviderConfig
+import com.atride.asm.data.ai.LlmProviderProfile
 import com.atride.asm.data.repository.DecisionRepository
 import com.atride.asm.data.repository.PaperTradingRepository
 import com.atride.asm.data.repository.WatchlistRepository
@@ -18,12 +22,16 @@ import com.atride.asm.feature.simulation.model.TradeSideFilter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
 class SimulationViewModel(
     private val paperTradingRepository: PaperTradingRepository,
     private val watchlistRepository: WatchlistRepository,
-    private val decisionRepository: DecisionRepository
+    private val decisionRepository: DecisionRepository,
+    private val aiConfigStore: AiConfigStore? = null,
+    private val aiAnalysisService: AiAnalysisService? = null
 ) : BaseViewModel<SimulationUiState, SimulationUiIntent, SimulationUiEffect>(SimulationUiState()) {
 
     private data class CachedDashboard(
@@ -36,7 +44,17 @@ class SimulationViewModel(
     private var prefetchJob: Job? = null
 
     init {
+        aiConfigStore?.config?.onEach { cfg ->
+            setState {
+                copy(
+                    availableLlmProfiles = cfg.profiles,
+                    defaultLlmModelLabel = "${cfg.activeProfileName} (${cfg.displayModeLabel})"
+                )
+            }
+        }?.launchIn(viewModelScope)
+
         viewModelScope.launch {
+            syncLlmProfilesSilently()
             syncWatchlistSilently()
             loadDashboard(showSpinner = true, triggerPrefetch = true)
         }
@@ -46,6 +64,7 @@ class SimulationViewModel(
         when (intent) {
             SimulationUiIntent.Refresh -> {
                 invalidateCache()
+                syncLlmProfilesSilently()
                 syncWatchlistSilently()
                 loadDashboard(
                     showSpinner = true,
@@ -82,10 +101,24 @@ class SimulationViewModel(
             is SimulationUiIntent.RunAutonomousDiscovery -> runAutonomousDiscovery(intent.maxCandidates)
             is SimulationUiIntent.RunArenaAllPortfolios -> runArenaAllPortfolios(intent.maxCandidates)
             SimulationUiIntent.RunWatchlistBatch -> runWatchlistBatch()
-            SimulationUiIntent.OpenCreatePortfolioDialog -> setState { copy(isCreatePortfolioDialogVisible = true) }
+            SimulationUiIntent.OpenCreatePortfolioDialog -> setState {
+                copy(
+                    isCreatePortfolioDialogVisible = true,
+                    lastQuickCreatedProfileId = null,
+                    quickLlmTestMessage = null,
+                    quickLlmTestSuccess = null
+                )
+            }
             SimulationUiIntent.CloseCreatePortfolioDialog -> setState { copy(isCreatePortfolioDialogVisible = false) }
             is SimulationUiIntent.CreateExperimentPortfolio -> createExperimentPortfolio(intent)
-            SimulationUiIntent.OpenSettingsDialog -> setState { copy(isSettingsDialogVisible = true) }
+            SimulationUiIntent.OpenSettingsDialog -> setState {
+                copy(
+                    isSettingsDialogVisible = true,
+                    lastQuickCreatedProfileId = null,
+                    quickLlmTestMessage = null,
+                    quickLlmTestSuccess = null
+                )
+            }
             SimulationUiIntent.CloseSettingsDialog -> setState { copy(isSettingsDialogVisible = false) }
             is SimulationUiIntent.SavePortfolioSettings -> saveSettings(intent)
             SimulationUiIntent.OpenResetDialog -> setState { copy(isResetDialogVisible = true) }
@@ -95,6 +128,85 @@ class SimulationViewModel(
             SimulationUiIntent.CloseOrderDetail -> setState { copy(selectedOrderDetail = null) }
             is SimulationUiIntent.CancelPendingOrder -> cancelOrder(intent.orderId)
             is SimulationUiIntent.OpenStockDetail -> sendEffect(SimulationUiEffect.NavigateToDetail(intent.symbol))
+            is SimulationUiIntent.QuickAddLlmProfile -> quickAddLlmProfile(intent.profile, intent.makeDefault)
+            is SimulationUiIntent.TestQuickLlmProfile -> testQuickLlmProfile(intent.profile)
+            SimulationUiIntent.ClearQuickLlmTestState -> setState {
+                copy(isTestingQuickLlm = false, quickLlmTestMessage = null, quickLlmTestSuccess = null)
+            }
+        }
+    }
+
+    suspend fun fetchAvailableModels(
+        apiKey: String,
+        baseUrl: String,
+        dialect: com.atride.asm.data.ai.LlmProviderDialect
+    ): Result<List<String>> = aiAnalysisService?.fetchAvailableModels(apiKey, baseUrl, dialect)
+        ?: Result.failure(IllegalStateException("在线拉取服务未初始化"))
+
+    private suspend fun quickAddLlmProfile(profile: LlmProviderProfile, makeDefault: Boolean) {
+        val store = aiConfigStore ?: return
+        val updated = store.upsertProfile(profile, makeDefault = makeDefault)
+        runCatching { paperTradingRepository.syncLlmProfiles(updated.profiles, updated.activeProfileId) }
+        val saved = updated.profiles.firstOrNull { it.id == profile.id } ?: updated.profiles.lastOrNull()
+        setState {
+            copy(
+                availableLlmProfiles = updated.profiles,
+                defaultLlmModelLabel = "${updated.activeProfileName} (${updated.displayModeLabel})",
+                lastQuickCreatedProfileId = saved?.id,
+                isTestingQuickLlm = false,
+                quickLlmTestMessage = null,
+                quickLlmTestSuccess = null
+            )
+        }
+        sendEffect(SimulationUiEffect.ShowToast("已新增模型方案「${saved?.name ?: profile.name}」，已自动选中"))
+    }
+
+    private suspend fun testQuickLlmProfile(profile: LlmProviderProfile) {
+        val svc = aiAnalysisService ?: return
+        setState {
+            copy(
+                isTestingQuickLlm = true,
+                quickLlmTestMessage = "正在测试 ${profile.dialect.shortLabel}（${profile.normalizedModel}）...",
+                quickLlmTestSuccess = null
+            )
+        }
+        val res = svc.testConnection(
+            AiProviderConfig(
+                apiKey = profile.apiKey.trim(),
+                baseUrl = profile.normalizedBaseUrl,
+                model = profile.normalizedModel,
+                enableThinking = false,
+                reasoningEffort = profile.normalizedReasoningEffort,
+                dialect = profile.dialect
+            )
+        )
+        res.fold(
+            onSuccess = { msg ->
+                setState {
+                    copy(
+                        isTestingQuickLlm = false,
+                        quickLlmTestMessage = msg,
+                        quickLlmTestSuccess = true
+                    )
+                }
+            },
+            onFailure = { err ->
+                setState {
+                    copy(
+                        isTestingQuickLlm = false,
+                        quickLlmTestMessage = "测试失败：${err.message ?: "请检查网络或 API Key"}",
+                        quickLlmTestSuccess = false
+                    )
+                }
+            }
+        )
+    }
+
+    private suspend fun syncLlmProfilesSilently() {
+        val store = aiConfigStore ?: return
+        val cfg = runCatching { store.currentConfig() }.getOrNull() ?: return
+        if (cfg.profiles.isNotEmpty()) {
+            runCatching { paperTradingRepository.syncLlmProfiles(cfg.profiles, cfg.activeProfileId) }
         }
     }
 
@@ -287,13 +399,15 @@ class SimulationViewModel(
     }
 
     private suspend fun createExperimentPortfolio(intent: SimulationUiIntent.CreateExperimentPortfolio) {
-        setState { copy(isActionRunning = true, actionStatusText = "创建新策略对照实验账户...") }
+        setState { copy(isActionRunning = true, actionStatusText = "创建新对照实验账户...") }
+        syncLlmProfilesSilently()
         when (
             val res = paperTradingRepository.createPortfolio(
                 name = intent.name,
                 initialCash = intent.initialCash,
                 promptProfileId = intent.promptProfileId,
-                customStrategyDirective = intent.customDirective
+                customStrategyDirective = intent.customDirective,
+                llmProfileId = intent.llmProfileId
             )
         ) {
             is ApiResult.Success -> {
@@ -318,7 +432,8 @@ class SimulationViewModel(
 
     private suspend fun saveSettings(intent: SimulationUiIntent.SavePortfolioSettings) {
         val pfId = currentState.dashboard?.portfolio?.id ?: return
-        setState { copy(isActionRunning = true, actionStatusText = "保存策略与风控配置...") }
+        setState { copy(isActionRunning = true, actionStatusText = "保存策略、模型与风控配置...") }
+        syncLlmProfilesSilently()
         when (
             val res = paperTradingRepository.updateConfig(
                 portfolioId = pfId,
@@ -326,6 +441,8 @@ class SimulationViewModel(
                 mode = intent.mode,
                 promptProfileId = intent.promptProfileId,
                 customStrategyDirective = intent.customDirective,
+                llmProfileId = intent.llmProfileId,
+                clearLlmProfileBinding = intent.llmProfileId == null,
                 riskConfig = intent.riskConfig,
                 feeConfig = intent.feeConfig
             )
@@ -494,9 +611,10 @@ class SimulationViewModel(
         setState {
             copy(
                 isActionRunning = true,
-                actionStatusText = "正在为全部对照实验账户同步启动今日行情研究..."
+                actionStatusText = "正在同步多模型方案并为全部对照账户启动今日研究..."
             )
         }
+        syncLlmProfilesSilently()
         val started = when (val res = paperTradingRepository.runArenaAllPortfolios(maxCandidates)) {
             is ApiResult.Success -> res.data
             is ApiResult.Error -> {

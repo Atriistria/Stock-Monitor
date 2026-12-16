@@ -150,6 +150,7 @@ data class PaperPortfolioRecord(
     val status: PortfolioStatus = PortfolioStatus.ACTIVE,
     val promptProfileId: PromptProfileId = PromptProfileId.AUTONOMOUS_FREE,
     val customStrategyDirective: String = "",
+    val llmProfileId: String? = null,
     val riskConfig: PaperRiskConfig = PaperRiskConfig(),
     val feeConfig: FeeAndSlippageConfig = FeeAndSlippageConfig(),
     val tradingRuleVersion: String = AgentVersions.TRADING_RULE_VERSION,
@@ -406,6 +407,8 @@ data class UpdatePortfolioConfigRequest(
     val mode: PortfolioMode? = null,
     val promptProfileId: PromptProfileId? = null,
     val customStrategyDirective: String? = null,
+    val llmProfileId: String? = null,
+    val clearLlmProfileBinding: Boolean = false,
     val riskConfig: PaperRiskConfig? = null,
     val feeConfig: FeeAndSlippageConfig? = null
 )
@@ -416,6 +419,7 @@ data class CreatePortfolioRequest(
     val initialCash: Double = 50_000.0,
     val promptProfileId: PromptProfileId = PromptProfileId.AUTONOMOUS_FREE,
     val customStrategyDirective: String = "",
+    val llmProfileId: String? = null,
     val mode: PortfolioMode = PortfolioMode.AUTO_SIMULATION
 )
 
@@ -486,6 +490,9 @@ data class ArenaPortfolioComparisonItem(
     val name: String,
     val promptProfileId: PromptProfileId,
     val promptVersion: String,
+    val llmProfileId: String? = null,
+    val llmProfileName: String = "",
+    val boundModelLabel: String = "",
     val initialCash: Double,
     val totalAsset: Double,
     val cashBalance: Double,
@@ -729,7 +736,8 @@ data class PortfolioDashboardResponse(
     val arenaComparison: List<ArenaPortfolioComparisonItem> = emptyList(),
     val scheduler: SchedulerStatusResponse,
     val marketRegime: MarketRegimeSnapshot? = null,
-    val portfolioHealth: PortfolioHealthReport? = null
+    val portfolioHealth: PortfolioHealthReport? = null,
+    val llmProfiles: List<LlmProviderProfileSummary> = emptyList()
 )
 
 @Serializable

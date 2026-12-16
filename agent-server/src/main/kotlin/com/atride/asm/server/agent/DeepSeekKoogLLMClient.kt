@@ -11,6 +11,7 @@ import ai.koog.prompt.llm.LLMProvider
 import ai.koog.prompt.message.Message
 import ai.koog.prompt.message.MessagePart
 import ai.koog.prompt.message.ResponseMetaInfo
+import com.atride.asm.server.domain.LlmProviderDialect
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
@@ -38,12 +39,10 @@ import java.util.concurrent.TimeUnit
 import kotlin.time.Clock
 
 /**
- * 面向 DeepSeek V4.1（deepseek-flash / deepseek-v4-pro）的 Koog 1.4.0 [LLMClient] 实现。
- *
- * 解决原生通用 OpenAI Client 的两个关键兼容点：
- * 1. 支持 DeepSeek 顶层 `thinking: {"type": "enabled" | "disabled"}` 与 `reasoning_effort` 参数；
- * 2. 在多轮 Tool Calling + Thinking 模式下，严格将上一轮 `MessagePart.Reasoning` 回传为
- *    assistant 消息的 `reasoning_content` 字段，避免 DeepSeek API 返回 HTTP 400。
+ * 面向多厂商 OpenAI 兼容协议的 Koog 1.4.0 [LLMClient] 实现（通过 [LlmProviderDialect] 适配各家方言）：
+ * 1. DeepSeek / 通义千问百炼 / 智谱 GLM / Kimi / 豆包火山方舟 / OpenAI (标准与推理系) / Gemini 兼容端点 / OpenRouter / 自定义；
+ * 2. 按方言精准生成思考参数（`thinking` / `enable_thinking` / `reasoning` / `reasoning_effort`）与 token 字段（`max_tokens` vs `max_completion_tokens`）；
+ * 3. 在多轮 Tool Calling + Thinking 模式下，按需将上一轮 `MessagePart.Reasoning` 回传为 assistant 消息的 `reasoning_content` 字段，避免 API 返回 HTTP 400。
  */
 @OptIn(ExperimentalSerializationApi::class)
 class DeepSeekKoogLLMClient(
@@ -51,6 +50,7 @@ class DeepSeekKoogLLMClient(
     private val baseUrl: String = "https://api.deepseek.com",
     private val enableThinking: Boolean = true,
     private val reasoningEffort: String = DEFAULT_REASONING_EFFORT,
+    private val dialect: LlmProviderDialect? = null,
     private val httpClient: HttpClient = createDefaultClient()
 ) : LLMClient() {
 
@@ -63,8 +63,8 @@ class DeepSeekKoogLLMClient(
         encodeDefaults = false
     }
 
-    private val isDeepSeekEndpoint: Boolean
-        get() = baseUrl.contains("deepseek.com", ignoreCase = true)
+    private fun resolveDialect(modelId: String): LlmProviderDialect =
+        dialect ?: LlmProviderDialect.infer(baseUrl, modelId)
 
     override fun llmProvider(): LLMProvider = LLMProvider.DeepSeek
 
@@ -73,12 +73,17 @@ class DeepSeekKoogLLMClient(
         model: LLModel,
         tools: List<ToolDescriptor>
     ): Message.Assistant {
-        require(apiKey.isNotBlank()) { "未配置 DeepSeek API Key（请在服务端环境变量/local.properties 或客户端设置中配置）" }
+        val activeDialect = resolveDialect(model.id)
+        require(apiKey.isNotBlank()) { "未配置 ${activeDialect.displayName} API Key（请在服务端环境变量或客户端 AI 设置中配置）" }
 
         val requestJson = buildRequestJson(prompt = prompt, model = model, tools = tools)
         val endpoint = "${baseUrl.trimEnd('/')}/chat/completions"
         val response = httpClient.post(endpoint) {
             header(HttpHeaders.Authorization, "Bearer ${apiKey.trim()}")
+            if (activeDialect == LlmProviderDialect.OPENROUTER) {
+                header("HTTP-Referer", "https://github.com/Atriistria/Stock-Monitor")
+                header("X-Title", "StockMonitor")
+            }
             setBody(TextContent(json.encodeToString(requestJson), ContentType.Application.Json))
         }
 
@@ -88,9 +93,9 @@ class DeepSeekKoogLLMClient(
                 json.decodeFromString<DeepSeekApiResponse>(rawBody).error?.message
             }.getOrNull()
             val detail = when (response.status.value) {
-                401 -> "DeepSeek API Key 无效或未授权 (HTTP 401)"
-                402 -> "DeepSeek 账户余额不足 (HTTP 402)"
-                429 -> "DeepSeek 请求频率受限 (HTTP 429)"
+                401 -> "${activeDialect.displayName} API Key 无效或未授权 (HTTP 401)"
+                402 -> "${activeDialect.displayName} 账户余额不足 (HTTP 402)"
+                429 -> "${activeDialect.displayName} 请求频率受限 (HTTP 429)"
                 else -> apiError?.let { "HTTP ${response.status.value}: $it" } ?: "HTTP ${response.status.value}: $rawBody"
             }
             throw IllegalStateException(detail)
@@ -164,32 +169,119 @@ class DeepSeekKoogLLMClient(
         model: LLModel,
         tools: List<ToolDescriptor>
     ): JsonObject = buildJsonObject {
+        val activeDialect = resolveDialect(model.id)
+        val normalizedEffort = normalizeReasoningEffort(reasoningEffort)
+        val openAiEffort = if (normalizedEffort == "low") "low" else "high"
+        val defaultTemp = prompt.params.temperature ?: 0.15
+
         put("model", model.id)
-        put("messages", encodeMessages(prompt.messages))
+        put("messages", encodeMessages(prompt.messages, activeDialect))
         if (tools.isNotEmpty()) {
             put("tools", encodeTools(tools))
             put("tool_choice", "auto")
         }
-        val useThinkingParam = isDeepSeekEndpoint || model.id.startsWith("deepseek", ignoreCase = true)
-        if (useThinkingParam) {
-            put("thinking", buildJsonObject {
-                put("type", if (enableThinking) "enabled" else "disabled")
-            })
-            if (enableThinking) {
-                val normalizedEffort = normalizeReasoningEffort(reasoningEffort)
-                put("reasoning_effort", normalizedEffort)
-                put("max_tokens", thinkingMaxTokens(normalizedEffort))
-            } else {
-                put("temperature", prompt.params.temperature ?: 0.15)
+
+        when (activeDialect) {
+            LlmProviderDialect.DEEPSEEK -> {
+                put("thinking", buildJsonObject {
+                    put("type", if (enableThinking) "enabled" else "disabled")
+                })
+                if (enableThinking) {
+                    put("reasoning_effort", normalizedEffort)
+                    put("max_tokens", thinkingMaxTokens(normalizedEffort))
+                } else {
+                    put("temperature", defaultTemp)
+                    put("max_tokens", 4096)
+                }
+            }
+
+            LlmProviderDialect.DASHSCOPE_QWEN -> {
+                put("enable_thinking", enableThinking)
+                if (enableThinking) {
+                    put("max_tokens", thinkingMaxTokens(normalizedEffort))
+                } else {
+                    put("temperature", defaultTemp)
+                    put("max_tokens", 4096)
+                }
+            }
+
+            LlmProviderDialect.ZHIPU_GLM,
+            LlmProviderDialect.KIMI -> {
+                put("thinking", buildJsonObject {
+                    put("type", if (enableThinking) "enabled" else "disabled")
+                })
+                if (enableThinking) {
+                    put("max_tokens", thinkingMaxTokens(normalizedEffort))
+                } else {
+                    put("temperature", defaultTemp)
+                    put("max_tokens", 4096)
+                }
+            }
+
+            LlmProviderDialect.VOLCENGINE_ARK -> {
+                put("thinking", buildJsonObject {
+                    put("type", if (enableThinking) "enabled" else "disabled")
+                })
+                if (enableThinking) {
+                    put("reasoning_effort", openAiEffort)
+                    put("max_tokens", thinkingMaxTokens(normalizedEffort))
+                } else {
+                    put("temperature", defaultTemp)
+                    put("max_tokens", 4096)
+                }
+            }
+
+            LlmProviderDialect.OPENAI_REASONING -> {
+                if (enableThinking) {
+                    put("reasoning_effort", openAiEffort)
+                    put("max_completion_tokens", thinkingMaxTokens(normalizedEffort))
+                } else {
+                    put("reasoning_effort", "low")
+                    put("max_completion_tokens", 8192)
+                }
+            }
+
+            LlmProviderDialect.OPENAI_STANDARD -> {
+                put("temperature", defaultTemp)
                 put("max_tokens", 4096)
             }
-        } else {
-            put("temperature", prompt.params.temperature ?: 0.15)
-            put("max_tokens", 4096)
+
+            LlmProviderDialect.GEMINI_OPENAI_COMPAT -> {
+                if (enableThinking) {
+                    put("reasoning_effort", openAiEffort)
+                    put("max_tokens", thinkingMaxTokens(normalizedEffort))
+                } else {
+                    put("reasoning_effort", "none")
+                    put("temperature", defaultTemp)
+                    put("max_tokens", 4096)
+                }
+            }
+
+            LlmProviderDialect.OPENROUTER -> {
+                if (enableThinking) {
+                    put("reasoning", buildJsonObject {
+                        put("effort", normalizedEffort)
+                    })
+                    put("max_tokens", thinkingMaxTokens(normalizedEffort))
+                } else {
+                    put("temperature", defaultTemp)
+                    put("max_tokens", 4096)
+                }
+            }
+
+            LlmProviderDialect.CUSTOM_OPENAI -> {
+                if (enableThinking) {
+                    put("reasoning_effort", normalizedEffort)
+                    put("max_tokens", thinkingMaxTokens(normalizedEffort))
+                } else {
+                    put("temperature", defaultTemp)
+                    put("max_tokens", 4096)
+                }
+            }
         }
     }
 
-    private fun encodeMessages(messages: List<Message>): JsonArray = buildJsonArray {
+    private fun encodeMessages(messages: List<Message>, activeDialect: LlmProviderDialect): JsonArray = buildJsonArray {
         for (message in messages) {
             when (message) {
                 is Message.System -> {
@@ -231,8 +323,9 @@ class DeepSeekKoogLLMClient(
                     add(buildJsonObject {
                         put("role", "assistant")
                         put("content", textContent)
-                        // DeepSeek thinking 模式下含 tool_calls 的 assistant 消息必须完整回传 reasoning_content
-                        if (reasoningText.isNotEmpty() || (enableThinking && toolCalls.isNotEmpty())) {
+                        // DeepSeek / 国产思考模型在含 tool_calls 的多轮对话中需回传 reasoning_content
+                        val mustPreserveEmpty = activeDialect == LlmProviderDialect.DEEPSEEK && enableThinking && toolCalls.isNotEmpty()
+                        if ((activeDialect.preserveReasoningContent && reasoningText.isNotEmpty()) || mustPreserveEmpty) {
                             put("reasoning_content", reasoningText)
                         }
                         if (toolCalls.isNotEmpty()) {
@@ -368,7 +461,8 @@ class DeepSeekKoogLLMClient(
                 baseUrl = baseUrl,
                 modelId = modelId,
                 enableThinking = enableThinking,
-                reasoningEffort = DEFAULT_REASONING_EFFORT
+                reasoningEffort = DEFAULT_REASONING_EFFORT,
+                dialect = null
             )
 
             override fun create(
@@ -376,12 +470,14 @@ class DeepSeekKoogLLMClient(
                 baseUrl: String,
                 modelId: String,
                 enableThinking: Boolean,
-                reasoningEffort: String
+                reasoningEffort: String,
+                dialect: LlmProviderDialect?
             ): Pair<LLMClient, LLModel> = DeepSeekKoogLLMClient(
                 apiKey = apiKey,
                 baseUrl = baseUrl,
                 enableThinking = enableThinking,
-                reasoningEffort = normalizeReasoningEffort(reasoningEffort)
+                reasoningEffort = normalizeReasoningEffort(reasoningEffort),
+                dialect = dialect
             ) to buildDeepSeekModel(modelId)
         }
 

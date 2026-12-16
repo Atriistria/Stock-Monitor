@@ -1,6 +1,7 @@
 package com.atride.asm.server.scheduler
 
 import com.atride.asm.server.agent.DeepSeekKoogLLMClient
+import com.atride.asm.server.agent.LlmProfileResolver
 import com.atride.asm.server.agent.LlmRuntimeOverride
 import com.atride.asm.server.agent.PortfolioSelfReviewAgent
 import com.atride.asm.server.agent.StockResearchAgentRunner
@@ -52,6 +53,7 @@ class DailyMarketScheduler(
     private val clockProvider: () -> ZonedDateTime = { AShareTradingCalendar.nowShanghai() }
 ) {
     private val logger = LoggerFactory.getLogger(DailyMarketScheduler::class.java)
+    private val llmProfileResolver = LlmProfileResolver(config, paperRepo)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val isoFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ssXXX")
 
@@ -142,6 +144,23 @@ class DailyMarketScheduler(
             return LlmRuntimeOverride()
         }
         if (!config.allowClientKeyOverride) return null
+        val defaultProfile = paperRepo.getDefaultLlmProfile()
+        if (defaultProfile != null && defaultProfile.apiKey.isNotBlank()) {
+            val thinkingEnabled = defaultProfile.enableThinking && defaultProfile.dialect.supportsThinking
+            return LlmRuntimeOverride(
+                apiKey = defaultProfile.apiKey.trim(),
+                baseUrl = defaultProfile.normalizedBaseUrl,
+                modelId = defaultProfile.normalizedModelId,
+                enableThinking = thinkingEnabled,
+                reasoningEffort = if (thinkingEnabled) {
+                    DeepSeekKoogLLMClient.normalizeReasoningEffort(defaultProfile.reasoningEffort)
+                } else {
+                    null
+                },
+                dialect = defaultProfile.dialect,
+                profileId = defaultProfile.id
+            )
+        }
         val key = cachedSyncedApiKey ?: paperRepo.getKv(KV_RUNTIME_API_KEY)?.trim()?.takeIf { it.isNotBlank() }?.also {
             cachedSyncedApiKey = it
         } ?: return null
@@ -174,7 +193,8 @@ class DailyMarketScheduler(
         )
     }
 
-    fun hasEffectiveApiKey(): Boolean = resolveUnattendedLlmOverride() != null
+    fun hasEffectiveApiKey(): Boolean =
+        resolveUnattendedLlmOverride() != null || llmProfileResolver.hasAnyConfiguredProfileKey()
 
     private fun hasRanToday(kvKey: String, memVal: String?, todayStr: String): Boolean {
         if (memVal == todayStr) return true
@@ -259,7 +279,7 @@ class DailyMarketScheduler(
             !hasRanToday(KV_SCHED_MORNING_PATROL, lastMorningPatrolDate, todayStr)
         ) {
             val unattendedOverride = resolveUnattendedLlmOverride()
-            if (unattendedOverride != null && autonomousCoordinator != null) {
+            if (hasEffectiveApiKey() && autonomousCoordinator != null) {
                 val closedDateStr = AShareTradingCalendar.latestClosedTradingDate(now).toString()
                 val arenaRes = autonomousCoordinator.runArenaAllPortfoliosAsync(
                     request = com.atride.asm.server.domain.ArenaRunAllRequest(
@@ -267,7 +287,7 @@ class DailyMarketScheduler(
                         tradeDate = closedDateStr,
                         holdingsOnly = true
                     ),
-                    override = unattendedOverride,
+                    override = unattendedOverride ?: LlmRuntimeOverride(),
                     triggerType = AnalysisTriggerType.DAILY_AUTO
                 )
                 lastMorningPatrolDate = todayStr
@@ -282,7 +302,7 @@ class DailyMarketScheduler(
             !hasRanToday(KV_SCHED_AFTERNOON_PATROL, lastAfternoonPatrolDate, todayStr)
         ) {
             val unattendedOverride = resolveUnattendedLlmOverride()
-            if (unattendedOverride != null && autonomousCoordinator != null) {
+            if (hasEffectiveApiKey() && autonomousCoordinator != null) {
                 val closedDateStr = AShareTradingCalendar.latestClosedTradingDate(now).toString()
                 val arenaRes = autonomousCoordinator.runArenaAllPortfoliosAsync(
                     request = com.atride.asm.server.domain.ArenaRunAllRequest(
@@ -290,7 +310,7 @@ class DailyMarketScheduler(
                         tradeDate = closedDateStr,
                         holdingsOnly = false
                     ),
-                    override = unattendedOverride,
+                    override = unattendedOverride ?: LlmRuntimeOverride(),
                     triggerType = AnalysisTriggerType.DAILY_AUTO
                 )
                 lastAfternoonPatrolDate = todayStr
@@ -332,16 +352,20 @@ class DailyMarketScheduler(
 
             val unattendedOverride = resolveUnattendedLlmOverride()
 
-            // 盘后自动自我复盘：在启动新一轮 AI 选股前，先让每个账户复盘今日盈亏并沉淀次日纪律回流至记忆
+            // 盘后自动自我复盘：在启动新一轮 AI 选股前，先让每个账户按各自绑定的模型复盘今日盈亏并沉淀次日纪律
             if (!hasRanToday(KV_SCHED_SELF_REVIEW, lastSelfReviewDate, todayStr)) {
-                if (unattendedOverride != null && selfReviewAgent != null) {
+                if (hasEffectiveApiKey() && selfReviewAgent != null) {
                     var reviewedCount = 0
                     for (pf in activePortfolios) {
+                        val pfOverride = llmProfileResolver.resolveOverrideForPortfolio(
+                            portfolio = pf,
+                            fallbackOverride = unattendedOverride ?: LlmRuntimeOverride()
+                        )
                         val rec = selfReviewAgent.generateAutoReviewIfNeeded(
                             portfolioId = pf.id,
                             tradeDate = todayStr,
                             triggerSource = "POST_CLOSE_AUTO",
-                            override = unattendedOverride
+                            override = pfOverride
                         )
                         if (rec != null) reviewedCount++
                     }

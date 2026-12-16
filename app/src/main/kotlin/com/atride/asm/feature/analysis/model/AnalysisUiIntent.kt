@@ -2,6 +2,7 @@ package com.atride.asm.feature.analysis.model
 
 import com.atride.asm.core.model.StockSearchCandidate
 import com.atride.asm.core.mvi.UiIntent
+import com.atride.asm.data.ai.LlmProviderProfile
 
 sealed interface AnalysisUiIntent : UiIntent {
     data class OpenWithSymbol(val symbol: String) : AnalysisUiIntent
@@ -17,19 +18,13 @@ sealed interface AnalysisUiIntent : UiIntent {
     data class CreateTaskFromFact(val stockSymbol: String, val fact: String) : AnalysisUiIntent
     data object OpenSettingsDialog : AnalysisUiIntent
     data object CloseSettingsDialog : AnalysisUiIntent
-    data class SaveAiConfig(
-        val apiKey: String,
-        val baseUrl: String,
-        val model: String,
-        val enableThinking: Boolean,
-        val reasoningEffort: String,
-        val agentServerBaseUrl: String
+    data class UpsertLlmProfile(
+        val profile: LlmProviderProfile,
+        val makeDefault: Boolean = false
     ) : AnalysisUiIntent
-    data class TestAiConnection(
-        val apiKey: String,
-        val baseUrl: String,
-        val model: String,
-        val enableThinking: Boolean,
-        val reasoningEffort: String
-    ) : AnalysisUiIntent
+    data class SetActiveLlmProfile(val profileId: String) : AnalysisUiIntent
+    data class DeleteLlmProfile(val profileId: String) : AnalysisUiIntent
+    data class UpdateAgentServerUrl(val agentServerBaseUrl: String) : AnalysisUiIntent
+    data class TestLlmProfile(val profile: LlmProviderProfile) : AnalysisUiIntent
+    data object ClearConnectionTestMessage : AnalysisUiIntent
 }

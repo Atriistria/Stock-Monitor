@@ -18,6 +18,7 @@ import com.atride.asm.core.network.AgentServerApiClient
 import com.atride.asm.core.network.ApiResult
 import com.atride.asm.core.network.CreatePortfolioReqDto
 import com.atride.asm.core.network.UpdatePortfolioConfigReqDto
+import com.atride.asm.data.ai.LlmProviderProfile
 
 /**
  * 模拟交易仓储（严格遵守 v1.1 数据归属原则）：
@@ -31,7 +32,8 @@ interface PaperTradingRepository {
         name: String,
         initialCash: Double,
         promptProfileId: PromptProfileId,
-        customStrategyDirective: String = ""
+        customStrategyDirective: String = "",
+        llmProfileId: String? = null
     ): ApiResult<PaperPortfolio>
 
     suspend fun updateConfig(
@@ -40,9 +42,18 @@ interface PaperTradingRepository {
         mode: PortfolioMode? = null,
         promptProfileId: PromptProfileId? = null,
         customStrategyDirective: String? = null,
+        llmProfileId: String? = null,
+        clearLlmProfileBinding: Boolean = false,
         riskConfig: PaperRiskConfig? = null,
         feeConfig: FeeAndSlippageConfig? = null
     ): ApiResult<PaperPortfolio>
+
+    suspend fun syncLlmProfiles(
+        profiles: List<LlmProviderProfile>,
+        activeProfileId: String
+    ): ApiResult<List<String>>
+
+    suspend fun deleteLlmProfileOnServer(profileId: String): ApiResult<List<String>>
 
     suspend fun resetPortfolio(
         portfolioId: String,
@@ -74,13 +85,15 @@ class PaperTradingRepositoryImpl(
         name: String,
         initialCash: Double,
         promptProfileId: PromptProfileId,
-        customStrategyDirective: String
+        customStrategyDirective: String,
+        llmProfileId: String?
     ): ApiResult<PaperPortfolio> = agentServerApiClient.createPortfolio(
         CreatePortfolioReqDto(
             name = name,
             initialCash = initialCash,
             promptProfileId = promptProfileId,
-            customStrategyDirective = customStrategyDirective
+            customStrategyDirective = customStrategyDirective,
+            llmProfileId = llmProfileId
         )
     )
 
@@ -90,6 +103,8 @@ class PaperTradingRepositoryImpl(
         mode: PortfolioMode?,
         promptProfileId: PromptProfileId?,
         customStrategyDirective: String?,
+        llmProfileId: String?,
+        clearLlmProfileBinding: Boolean,
         riskConfig: PaperRiskConfig?,
         feeConfig: FeeAndSlippageConfig?
     ): ApiResult<PaperPortfolio> = agentServerApiClient.updatePortfolioConfig(
@@ -99,10 +114,20 @@ class PaperTradingRepositoryImpl(
             mode = mode,
             promptProfileId = promptProfileId,
             customStrategyDirective = customStrategyDirective,
+            llmProfileId = llmProfileId,
+            clearLlmProfileBinding = clearLlmProfileBinding,
             riskConfig = riskConfig,
             feeConfig = feeConfig
         )
     )
+
+    override suspend fun syncLlmProfiles(
+        profiles: List<LlmProviderProfile>,
+        activeProfileId: String
+    ): ApiResult<List<String>> = agentServerApiClient.syncLlmProfiles(profiles, activeProfileId)
+
+    override suspend fun deleteLlmProfileOnServer(profileId: String): ApiResult<List<String>> =
+        agentServerApiClient.deleteLlmProfileOnServer(profileId)
 
     override suspend fun resetPortfolio(
         portfolioId: String,

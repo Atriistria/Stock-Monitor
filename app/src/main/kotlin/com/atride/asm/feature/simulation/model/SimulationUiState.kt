@@ -4,6 +4,7 @@ import com.atride.asm.core.model.AutonomousCycleItem
 import com.atride.asm.core.model.OrderDetailPayload
 import com.atride.asm.core.model.PortfolioDashboard
 import com.atride.asm.core.mvi.UiState
+import com.atride.asm.data.ai.LlmProviderProfile
 
 enum class SimulationSubTab(val title: String) {
     OVERVIEW("总览"),
@@ -50,6 +51,12 @@ data class SimulationUiState(
     val actionStatusText: String? = null,
     val errorMessage: String? = null,
     val dashboard: PortfolioDashboard? = null,
+    val availableLlmProfiles: List<LlmProviderProfile> = emptyList(),
+    val defaultLlmModelLabel: String = "deepseek-flash · high",
+    val lastQuickCreatedProfileId: String? = null,
+    val isTestingQuickLlm: Boolean = false,
+    val quickLlmTestMessage: String? = null,
+    val quickLlmTestSuccess: Boolean? = null,
     val selectedPortfolioId: String? = null,
     val activeAutonomousCycle: AutonomousCycleItem? = null,
     val selectedSubTab: SimulationSubTab = SimulationSubTab.OVERVIEW,

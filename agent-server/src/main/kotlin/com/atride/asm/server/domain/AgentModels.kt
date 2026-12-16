@@ -163,6 +163,7 @@ data class AnalysisRunRecord(
     val outputTokens: Int = 0,
     val totalTokens: Int = 0,
     val costEstimateCny: Double = 0.0,
+    val costEstimateUsd: Double = 0.0,
     val resultDecisionId: String? = null,
     val errorCode: String? = null,
     val errorMessage: String? = null,

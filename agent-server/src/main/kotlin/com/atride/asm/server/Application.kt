@@ -1,8 +1,11 @@
 package com.atride.asm.server
 
+import ai.koog.prompt.dsl.prompt
 import com.atride.asm.server.agent.ClosedFillFeedbackItem
+import com.atride.asm.server.agent.DeepSeekKoogLLMClient
 import com.atride.asm.server.agent.EvaluatedDecisionFeedbackItem
 import com.atride.asm.server.agent.HypothesisFeedbackItem
+import com.atride.asm.server.agent.LlmProfileResolver
 import com.atride.asm.server.agent.LlmRuntimeOverride
 import com.atride.asm.server.agent.MarketDiscoveryAgent
 import com.atride.asm.server.agent.PaperPortfolioReadPort
@@ -23,9 +26,11 @@ import com.atride.asm.server.domain.CreateAutonomousCycleRequest
 import com.atride.asm.server.domain.CreateBatchAnalysisRequest
 import com.atride.asm.server.domain.CreatePortfolioRequest
 import com.atride.asm.server.domain.DecisionEvaluationStatus
+import com.atride.asm.server.domain.DeleteLlmProfileResponse
 import com.atride.asm.server.domain.HealthResponse
 import com.atride.asm.server.domain.HistoricalReplayRequest
 import com.atride.asm.server.domain.LatestDecisionsResponse
+import com.atride.asm.server.domain.LlmProviderDialect
 import com.atride.asm.server.domain.OrderDetailResponse
 import com.atride.asm.server.domain.OrderSide
 import com.atride.asm.server.domain.PaperOrderRecord
@@ -35,7 +40,11 @@ import com.atride.asm.server.domain.PaperPositionRecord
 import com.atride.asm.server.domain.PortfolioDashboardResponse
 import com.atride.asm.server.domain.ResetPortfolioRequest
 import com.atride.asm.server.domain.SymbolDecisionsResponse
+import com.atride.asm.server.domain.SyncLlmProfilesRequest
+import com.atride.asm.server.domain.SyncLlmProfilesResponse
 import com.atride.asm.server.domain.SyncWatchlistRequest
+import com.atride.asm.server.domain.TestLlmProfileRequest
+import com.atride.asm.server.domain.TestLlmProfileResponse
 import com.atride.asm.server.domain.UpdatePortfolioConfigRequest
 import com.atride.asm.server.domain.WatchlistResponse
 import com.atride.asm.server.market.AnnouncementRadarService
@@ -58,6 +67,7 @@ import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.header
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
+import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
@@ -292,6 +302,7 @@ fun Application.configureAgentServer(
     selfReviewAgent: PortfolioSelfReviewAgent? = null
 ) {
     val isoFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ssXXX")
+    val llmProfileResolver = LlmProfileResolver(config, paperRepo)
 
     install(CallLogging)
     install(ContentNegotiation) {
@@ -329,14 +340,18 @@ fun Application.configureAgentServer(
         val rawEffort = call.request.header("X-DeepSeek-Reasoning-Effort")?.trim()?.takeIf { it.isNotBlank() }
         val effortDisablesThinking = rawEffort.equals("none", ignoreCase = true) || rawEffort.equals("off", ignoreCase = true)
         val rawThinking = call.request.header("X-DeepSeek-Thinking")?.let { it.equals("true", ignoreCase = true) }
+        val rawDialect = LlmProviderDialect.fromWireName(call.request.header("X-LLM-Dialect"))
+        val rawProfileId = call.request.header("X-LLM-Profile-Id")?.trim()?.takeIf { it.isNotBlank() }
         val rawOverride = LlmRuntimeOverride(
             apiKey = call.request.header("X-DeepSeek-Api-Key"),
             baseUrl = call.request.header("X-DeepSeek-Base-Url"),
             modelId = call.request.header("X-DeepSeek-Model"),
             enableThinking = if (effortDisablesThinking) false else rawThinking,
             reasoningEffort = rawEffort?.takeUnless { effortDisablesThinking }?.let {
-                com.atride.asm.server.agent.DeepSeekKoogLLMClient.normalizeReasoningEffort(it)
-            }
+                DeepSeekKoogLLMClient.normalizeReasoningEffort(it)
+            },
+            dialect = rawDialect,
+            profileId = rawProfileId
         )
         scheduler.syncClientLlmOverrideIfAllowed(rawOverride)
         val persisted = scheduler.resolveUnattendedLlmOverride()
@@ -351,7 +366,9 @@ fun Application.configureAgentServer(
             baseUrl = rawOverride.baseUrl?.trim()?.takeIf { it.isNotBlank() } ?: persisted?.baseUrl,
             modelId = rawOverride.modelId?.trim()?.takeIf { it.isNotBlank() } ?: persisted?.modelId,
             enableThinking = mergedThinking,
-            reasoningEffort = mergedEffort
+            reasoningEffort = mergedEffort,
+            dialect = rawOverride.dialect ?: persisted?.dialect,
+            profileId = rawOverride.profileId ?: persisted?.profileId
         )
     }
 
@@ -360,41 +377,54 @@ fun Application.configureAgentServer(
         allDecisions: List<com.atride.asm.server.domain.StockDecisionRecord>,
         allEvaluations: List<com.atride.asm.server.domain.DecisionEvaluationRecord>,
         precomputedCurrent: ArenaPortfolioComparisonItem? = null
-    ): List<ArenaPortfolioComparisonItem> = allPortfolios.map { pf ->
-        if (precomputedCurrent != null && pf.id == precomputedCurrent.portfolioId) {
-            return@map precomputedCurrent
-        }
-        val pos = paperRepo.listPositions(pf.id, includeZero = false)
-        val ords = paperRepo.listOrders(pf.id, limit = 150)
-        val fills = paperRepo.listFills(pf.id, limit = 200)
-        val snaps = paperRepo.listDailySnapshots(pf.id)
-        val hyps = paperRepo.listStrategyHypotheses(pf.id, limit = 50)
-        val review = analyticsService.buildPerformanceReview(pf, pos, fills, snaps, allDecisions, allEvaluations)
-        val resolved = PromptProfileRegistry.resolve(pf.promptProfileId, pf.customStrategyDirective)
-        val posRatio = if (pf.totalAsset > 0.0) AShareTradingRules.round2((pf.positionMarketValue / pf.totalAsset) * 100.0) else 0.0
-        ArenaPortfolioComparisonItem(
-            portfolioId = pf.id,
-            name = pf.name,
-            promptProfileId = pf.promptProfileId,
-            promptVersion = resolved.promptVersion,
-            initialCash = pf.initialCash,
-            totalAsset = pf.totalAsset,
-            cashBalance = pf.cashBalance,
-            positionRatioPct = posRatio,
-            cumulativeReturnPct = review.cumulativeReturnPct,
-            maxDrawdownPct = review.maxDrawdownPct,
-            benchmarkReturnPct = review.benchmarkReturnPct,
-            excessReturnPct = review.excessReturnPct,
-            realizedPnlCny = pf.realizedPnl,
-            unrealizedPnlCny = review.unrealizedPnlCny,
-            totalFeesCny = pf.totalFeesPaid,
-            openPositionCount = pos.size,
-            pendingOrderCount = ords.count { it.status == PaperOrderStatus.PENDING },
-            completedTradeCount = review.completedTradeCount,
-            winRatePct = review.winRatePct,
-            hypothesisCount = hyps.size
-        )
-    }.sortedByDescending { it.cumulativeReturnPct }
+    ): List<ArenaPortfolioComparisonItem> {
+        val allProfiles = paperRepo.listLlmProfiles()
+        val profilesById = allProfiles.associateBy { it.id }
+        val defaultProfile = allProfiles.firstOrNull { it.isDefault } ?: allProfiles.firstOrNull()
+        return allPortfolios.map { pf ->
+            if (precomputedCurrent != null && pf.id == precomputedCurrent.portfolioId) {
+                return@map precomputedCurrent
+            }
+            val pos = paperRepo.listPositions(pf.id, includeZero = false)
+            val ords = paperRepo.listOrders(pf.id, limit = 150)
+            val fills = paperRepo.listFills(pf.id, limit = 200)
+            val snaps = paperRepo.listDailySnapshots(pf.id)
+            val hyps = paperRepo.listStrategyHypotheses(pf.id, limit = 50)
+            val review = analyticsService.buildPerformanceReview(pf, pos, fills, snaps, allDecisions, allEvaluations)
+            val resolved = PromptProfileRegistry.resolve(pf.promptProfileId, pf.customStrategyDirective)
+            val posRatio = if (pf.totalAsset > 0.0) AShareTradingRules.round2((pf.positionMarketValue / pf.totalAsset) * 100.0) else 0.0
+            val (boundProfileId, boundProfileName, boundModelLabel) = llmProfileResolver.resolveBoundProfileDisplay(
+                portfolio = pf,
+                allProfilesById = profilesById,
+                defaultProfile = defaultProfile
+            )
+            ArenaPortfolioComparisonItem(
+                portfolioId = pf.id,
+                name = pf.name,
+                promptProfileId = pf.promptProfileId,
+                promptVersion = resolved.promptVersion,
+                llmProfileId = boundProfileId,
+                llmProfileName = boundProfileName,
+                boundModelLabel = boundModelLabel,
+                initialCash = pf.initialCash,
+                totalAsset = pf.totalAsset,
+                cashBalance = pf.cashBalance,
+                positionRatioPct = posRatio,
+                cumulativeReturnPct = review.cumulativeReturnPct,
+                maxDrawdownPct = review.maxDrawdownPct,
+                benchmarkReturnPct = review.benchmarkReturnPct,
+                excessReturnPct = review.excessReturnPct,
+                realizedPnlCny = pf.realizedPnl,
+                unrealizedPnlCny = review.unrealizedPnlCny,
+                totalFeesCny = pf.totalFeesPaid,
+                openPositionCount = pos.size,
+                pendingOrderCount = ords.count { it.status == PaperOrderStatus.PENDING },
+                completedTradeCount = review.completedTradeCount,
+                winRatePct = review.winRatePct,
+                hypothesisCount = hyps.size
+            )
+        }.sortedByDescending { it.cumulativeReturnPct }
+    }
 
     suspend fun buildDashboardFor(requestedPortfolioId: String?): PortfolioDashboardResponse {
         val allActive = paperRepo.listActivePortfolios().ifEmpty {
@@ -449,11 +479,22 @@ fun Application.configureAgentServer(
         } else {
             0.0
         }
+        val allProfiles = paperRepo.listLlmProfiles()
+        val profilesById = allProfiles.associateBy { it.id }
+        val defaultProfile = allProfiles.firstOrNull { it.isDefault } ?: allProfiles.firstOrNull()
+        val (curProfileId, curProfileName, curBoundModel) = llmProfileResolver.resolveBoundProfileDisplay(
+            portfolio = pf,
+            allProfilesById = profilesById,
+            defaultProfile = defaultProfile
+        )
         val currentArenaItem = ArenaPortfolioComparisonItem(
             portfolioId = pf.id,
             name = pf.name,
             promptProfileId = pf.promptProfileId,
             promptVersion = resolvedCurrent.promptVersion,
+            llmProfileId = curProfileId,
+            llmProfileName = curProfileName,
+            boundModelLabel = curBoundModel,
             initialCash = pf.initialCash,
             totalAsset = pf.totalAsset,
             cashBalance = pf.cashBalance,
@@ -486,20 +527,120 @@ fun Application.configureAgentServer(
             arenaComparison = buildArenaComparison(allActive, decisions, evaluations, precomputedCurrent = currentArenaItem),
             scheduler = scheduler.getStatus(),
             marketRegime = marketRegime,
-            portfolioHealth = portfolioHealth
+            portfolioHealth = portfolioHealth,
+            llmProfiles = allProfiles.map { it.toSummary() }
         )
     }
 
     routing {
         get("/health") {
             extractLlmOverride(call)
+            val activeDefault = paperRepo.getDefaultLlmProfile()
             call.respond(
                 HealthResponse(
                     registeredTools = StockResearchToolFactory.REGISTERED_TOOL_NAMES,
                     hasServerApiKey = scheduler.hasEffectiveApiKey(),
-                    defaultModel = config.deepSeekModel
+                    defaultModel = activeDefault?.normalizedModelId ?: config.deepSeekModel
                 )
             )
+        }
+
+        // =====================================================================
+        // L3 多厂商模型方案管理（脱敏读取、原子同步、删除自动解绑回退、连通性测试）
+        // =====================================================================
+
+        get("/api/v1/llm-profiles") {
+            call.respond(paperRepo.listLlmProfiles().map { it.toSummary() })
+        }
+
+        put("/api/v1/llm-profiles") {
+            val req = call.receive<SyncLlmProfilesRequest>()
+            val nowStr = AShareTradingCalendar.nowShanghai().format(isoFmt)
+            val (saved, unboundIds) = paperRepo.replaceLlmProfiles(
+                profiles = req.profiles,
+                activeProfileId = req.activeProfileId,
+                nowIso = nowStr
+            )
+            call.respond(
+                HttpStatusCode.OK,
+                SyncLlmProfilesResponse(
+                    profiles = saved.map { it.toSummary() },
+                    unboundPortfolioIds = unboundIds
+                )
+            )
+        }
+
+        delete("/api/v1/llm-profiles/{id}") {
+            val profileId = call.parameters["id"].orEmpty().trim()
+            if (profileId.isBlank()) {
+                call.respond(HttpStatusCode.BadRequest, ApiErrorResponse("BAD_REQUEST", "profileId 不能为空"))
+                return@delete
+            }
+            val nowStr = AShareTradingCalendar.nowShanghai().format(isoFmt)
+            val fallbackIds = paperRepo.deleteLlmProfile(profileId, nowIso = nowStr)
+            call.respond(
+                HttpStatusCode.OK,
+                DeleteLlmProfileResponse(deletedProfileId = profileId, fallbackPortfolioIds = fallbackIds)
+            )
+        }
+
+        post("/api/v1/llm-profiles/test") {
+            val req = call.receive<TestLlmProfileRequest>()
+            val stored = req.profileId?.trim()?.takeIf { it.isNotBlank() }?.let { paperRepo.getLlmProfile(it) }
+            val effectiveKey = req.apiKey.trim().ifBlank { stored?.apiKey.orEmpty() }
+            if (effectiveKey.isBlank()) {
+                call.respond(
+                    HttpStatusCode.BadRequest,
+                    TestLlmProfileResponse(ok = false, message = "请先填写 API Key")
+                )
+                return@post
+            }
+            val effectiveBaseUrl = req.baseUrl.trim().ifBlank { stored?.normalizedBaseUrl ?: req.dialect.defaultBaseUrl }
+            val effectiveModel = req.modelId.trim().ifBlank { stored?.normalizedModelId ?: config.deepSeekModel }
+            val startMs = System.currentTimeMillis()
+            val testClient = DeepSeekKoogLLMClient(
+                apiKey = effectiveKey,
+                baseUrl = effectiveBaseUrl,
+                enableThinking = false,
+                dialect = req.dialect
+            )
+            try {
+                val testPrompt = prompt("llm_profile_ping") {
+                    system("You are a connectivity test assistant. Reply briefly with OK.")
+                    user("ping")
+                }
+                val resp = withContext(Dispatchers.IO) {
+                    testClient.execute(
+                        prompt = testPrompt,
+                        model = DeepSeekKoogLLMClient.buildDeepSeekModel(effectiveModel),
+                        tools = emptyList()
+                    )
+                }
+                val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                val resolvedModel = resp.metaInfo.modelId ?: effectiveModel
+                call.respond(
+                    HttpStatusCode.OK,
+                    TestLlmProfileResponse(
+                        ok = true,
+                        message = "${req.dialect.displayName} 连接成功 · $resolvedModel (${latency}ms)",
+                        latencyMs = latency,
+                        resolvedModelId = resolvedModel
+                    )
+                )
+            } catch (e: Exception) {
+                val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
+                call.respond(
+                    HttpStatusCode.OK,
+                    TestLlmProfileResponse(
+                        ok = false,
+                        message = e.message ?: "连接测试失败",
+                        latencyMs = latency,
+                        resolvedModelId = effectiveModel
+                    )
+                )
+            } finally {
+                runCatching { testClient.close() }
+            }
         }
 
         // =====================================================================
@@ -611,6 +752,7 @@ fun Application.configureAgentServer(
                 initialCash = req.initialCash,
                 promptProfileId = req.promptProfileId,
                 customStrategyDirective = req.customStrategyDirective,
+                llmProfileId = req.llmProfileId,
                 mode = req.mode,
                 nowIso = nowStr
             )
@@ -685,13 +827,15 @@ fun Application.configureAgentServer(
                 )
                 return@post
             }
-            if (paperRepo.getPortfolio(pfId) == null) {
+            val targetPortfolio = paperRepo.getPortfolio(pfId)
+            if (targetPortfolio == null) {
                 call.respond(
                     HttpStatusCode.NotFound,
                     ApiErrorResponse("NOT_FOUND", "未找到模拟账户 $pfId")
                 )
                 return@post
             }
+            val effectiveOverride = llmProfileResolver.resolveOverrideForPortfolio(targetPortfolio, override)
             val now = AShareTradingCalendar.nowShanghai()
             val today = now.toLocalDate()
             val tradeDate = if (AShareTradingCalendar.isTradingDay(today)) {
@@ -705,7 +849,7 @@ fun Application.configureAgentServer(
                         portfolioId = pfId,
                         tradeDate = tradeDate,
                         triggerSource = "USER_MANUAL",
-                        override = override
+                        override = effectiveOverride
                     )
                 }
             } catch (e: IllegalArgumentException) {

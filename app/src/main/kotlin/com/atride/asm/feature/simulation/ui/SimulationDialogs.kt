@@ -18,10 +18,14 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.atride.asm.core.model.FeeAndSlippageConfig
@@ -41,10 +46,18 @@ import com.atride.asm.core.model.PaperPortfolio
 import com.atride.asm.core.model.PaperRiskConfig
 import com.atride.asm.core.model.PortfolioMode
 import com.atride.asm.core.model.PromptProfileId
+import com.atride.asm.data.ai.LlmProviderDialect
+import com.atride.asm.data.ai.LlmProviderPresets
+import com.atride.asm.data.ai.LlmProviderProfile
 import com.atride.asm.ui.ComponentThemePreviews
 import com.atride.asm.ui.PreviewFixtures
 import com.atride.asm.ui.StockMonitorAdaptiveThemePreview
+import com.atride.asm.ui.component.EditLlmProfileDialog
+import com.atride.asm.ui.component.FintechDropdownTrigger
 import com.atride.asm.ui.component.FintechHairline
+import com.atride.asm.ui.theme.AiAccent
+import com.atride.asm.ui.theme.AiAccentContainer
+import com.atride.asm.ui.theme.BadgeTextStyle
 import com.atride.asm.ui.theme.BrandPrimary
 import com.atride.asm.ui.theme.CodeTextStyle
 import com.atride.asm.ui.theme.FintechTheme
@@ -52,24 +65,59 @@ import com.atride.asm.ui.theme.NumericStyle
 import com.atride.asm.ui.theme.StockNameStyle
 import com.atride.asm.ui.theme.WarningAmber
 import java.util.Locale
+import java.util.UUID
 
 @Composable
 fun CreatePortfolioDialog(
+    availableLlmProfiles: List<LlmProviderProfile> = emptyList(),
+    defaultLlmLabel: String = "deepseek-flash · high",
+    lastCreatedProfileId: String? = null,
+    isTestingQuickLlm: Boolean = false,
+    quickLlmTestMessage: String? = null,
+    quickLlmTestSuccess: Boolean? = null,
+    onQuickAddLlmProfile: (LlmProviderProfile, Boolean) -> Unit = { _, _ -> },
+    onTestQuickLlmProfile: (LlmProviderProfile) -> Unit = {},
+    onFetchModels: (suspend (apiKey: String, baseUrl: String, dialect: LlmProviderDialect) -> Result<List<String>>)? = null,
+    onClearQuickLlmTest: () -> Unit = {},
     onDismiss: () -> Unit,
-    onCreate: (name: String, initialCash: Double, promptProfileId: PromptProfileId, customDirective: String) -> Unit
+    onCreate: (
+        name: String,
+        initialCash: Double,
+        promptProfileId: PromptProfileId,
+        customDirective: String,
+        llmProfileId: String?
+    ) -> Unit
 ) {
     val colors = FintechTheme.colors
-    var selectedProfile by remember { mutableStateOf(PromptProfileId.DEFENSIVE_CONSERVATIVE) }
-    var name by remember { mutableStateOf("对照实验 - ${PromptProfileId.DEFENSIVE_CONSERVATIVE.uiLabel}") }
+    var selectedProfile by remember { mutableStateOf(PromptProfileId.AUTONOMOUS_FREE) }
+    var selectedLlmProfileId by remember { mutableStateOf<String?>(null) }
+    var name by remember { mutableStateOf("对照实验 - ${PromptProfileId.AUTONOMOUS_FREE.uiLabel}") }
     var cashText by remember { mutableStateOf("50000") }
     var customDirective by remember { mutableStateOf("") }
+    var quickAddDraft by remember { mutableStateOf<LlmProviderProfile?>(null) }
+
+    fun autoPortfolioName(prompt: PromptProfileId, llmId: String?): String {
+        val llmName = llmId?.let { id -> availableLlmProfiles.firstOrNull { it.id == id }?.name }
+        return if (!llmName.isNullOrBlank()) {
+            "${prompt.uiLabel} · $llmName"
+        } else {
+            "对照实验 - ${prompt.uiLabel}"
+        }
+    }
+
+    LaunchedEffect(lastCreatedProfileId, availableLlmProfiles) {
+        if (!lastCreatedProfileId.isNullOrBlank() && availableLlmProfiles.any { it.id == lastCreatedProfileId }) {
+            selectedLlmProfileId = lastCreatedProfileId
+            name = autoPortfolioName(selectedProfile, lastCreatedProfileId)
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.bgSurface,
         title = {
             Text(
-                text = "新建多策略对照实验账户",
+                text = "新建多模型 / 多策略对照账户",
                 style = StockNameStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
                 color = colors.textPrimary
             )
@@ -82,47 +130,34 @@ fun CreatePortfolioDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "新建账户与现有账户在相同行情、相同初始本金与相同 2026 A 股费用规则下独立记账、同场对照。",
+                    text = "新建账户在相同行情与 2026 A 股交易规则下独立记账，支持不同策略或不同大模型同场 PK。",
                     style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
                     color = colors.textSecondary
                 )
 
-                Text(
-                    text = "选择 Prompt 策略版本",
-                    style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                    color = colors.textPrimary
-                )
-                PromptProfileId.entries.forEach { profile ->
-                    val selected = profile == selectedProfile
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (selected) colors.bgInteractive else colors.bgCanvas)
-                            .border(
-                                width = 0.5.dp,
-                                color = if (selected) BrandPrimary else colors.hairline,
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                            .clickable {
-                                selectedProfile = profile
-                                name = "对照实验 - ${profile.uiLabel}"
-                            }
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = profile.uiLabel,
-                            style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                            color = if (selected) BrandPrimary else colors.textPrimary
-                        )
-                        Text(
-                            text = profile.shortDesc,
-                            style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 15.sp),
-                            color = colors.textSecondary
-                        )
+                PromptProfileDropdown(
+                    title = "1. Prompt 策略版本",
+                    selected = selectedProfile,
+                    onSelect = { profile ->
+                        selectedProfile = profile
+                        name = autoPortfolioName(profile, selectedLlmProfileId)
                     }
-                }
+                )
+
+                LlmProfileBindingDropdown(
+                    title = "2. 绑定 AI 模型方案",
+                    selectedLlmProfileId = selectedLlmProfileId,
+                    availableLlmProfiles = availableLlmProfiles,
+                    defaultLlmLabel = defaultLlmLabel,
+                    onSelect = { nextId ->
+                        selectedLlmProfileId = nextId
+                        name = autoPortfolioName(selectedProfile, nextId)
+                    },
+                    onRequestAddProfile = {
+                        onClearQuickLlmTest()
+                        quickAddDraft = buildDefaultNewProfileDraft(availableLlmProfiles)
+                    }
+                )
 
                 OutlinedTextField(
                     value = name,
@@ -144,7 +179,7 @@ fun CreatePortfolioDialog(
                     onValueChange = { customDirective = it },
                     label = { Text("可选补充实验指令（留空用标准模板）") },
                     minLines = 2,
-                    maxLines = 4,
+                    maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -156,7 +191,7 @@ fun CreatePortfolioDialog(
                 shape = RoundedCornerShape(6.dp),
                 onClick = {
                     val cash = (cashText.toDoubleOrNull() ?: 50_000.0).coerceIn(1_000.0, 10_000_000.0)
-                    onCreate(name.trim(), cash, selectedProfile, customDirective.trim())
+                    onCreate(name.trim(), cash, selectedProfile, customDirective.trim(), selectedLlmProfileId)
                 }
             ) {
                 Text("创建实验账户")
@@ -166,13 +201,50 @@ fun CreatePortfolioDialog(
             TextButton(onClick = onDismiss) { Text("取消", color = colors.textSecondary) }
         }
     )
+
+    quickAddDraft?.let { draft ->
+        EditLlmProfileDialog(
+            initialProfile = draft,
+            existingProfiles = availableLlmProfiles,
+            isNew = true,
+            showMakeDefaultOption = false,
+            isTesting = isTestingQuickLlm,
+            testMessage = quickLlmTestMessage,
+            testSuccess = quickLlmTestSuccess,
+            onFetchModels = onFetchModels,
+            onDismiss = { quickAddDraft = null },
+            onTest = onTestQuickLlmProfile,
+            onSave = { saved, makeDefault ->
+                onQuickAddLlmProfile(saved, makeDefault)
+                quickAddDraft = null
+            }
+        )
+    }
 }
 
 @Composable
 fun PortfolioSettingsDialog(
     portfolio: PaperPortfolio,
+    availableLlmProfiles: List<LlmProviderProfile> = emptyList(),
+    defaultLlmLabel: String = "deepseek-flash · high",
+    lastCreatedProfileId: String? = null,
+    isTestingQuickLlm: Boolean = false,
+    quickLlmTestMessage: String? = null,
+    quickLlmTestSuccess: Boolean? = null,
+    onQuickAddLlmProfile: (LlmProviderProfile, Boolean) -> Unit = { _, _ -> },
+    onTestQuickLlmProfile: (LlmProviderProfile) -> Unit = {},
+    onFetchModels: (suspend (apiKey: String, baseUrl: String, dialect: LlmProviderDialect) -> Result<List<String>>)? = null,
+    onClearQuickLlmTest: () -> Unit = {},
     onDismiss: () -> Unit,
-    onSave: (String, PortfolioMode, PromptProfileId, String, PaperRiskConfig, FeeAndSlippageConfig) -> Unit,
+    onSave: (
+        String,
+        PortfolioMode,
+        PromptProfileId,
+        String,
+        String?,
+        PaperRiskConfig,
+        FeeAndSlippageConfig
+    ) -> Unit,
     onOpenReset: () -> Unit
 ) {
     val colors = FintechTheme.colors
@@ -180,6 +252,14 @@ fun PortfolioSettingsDialog(
     var mode by remember(portfolio.id) { mutableStateOf(portfolio.mode) }
     var promptProfileId by remember(portfolio.id) { mutableStateOf(portfolio.promptProfileId) }
     var customDirective by remember(portfolio.id) { mutableStateOf(portfolio.customStrategyDirective) }
+    var selectedLlmProfileId by remember(portfolio.id) { mutableStateOf(portfolio.llmProfileId) }
+    var quickAddDraft by remember { mutableStateOf<LlmProviderProfile?>(null) }
+
+    LaunchedEffect(lastCreatedProfileId, availableLlmProfiles) {
+        if (!lastCreatedProfileId.isNullOrBlank() && availableLlmProfiles.any { it.id == lastCreatedProfileId }) {
+            selectedLlmProfileId = lastCreatedProfileId
+        }
+    }
 
     var maxSinglePct by remember(portfolio.id) {
         mutableStateOf(String.format(Locale.US, "%.0f", portfolio.riskConfig.maxSingleStockRatio * 100))
@@ -268,35 +348,11 @@ fun PortfolioSettingsDialog(
                 }
 
                 FintechHairline()
-                Text(
-                    text = "AI Prompt 策略版本",
-                    style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                    color = colors.textPrimary
+                PromptProfileDropdown(
+                    title = "AI Prompt 策略版本",
+                    selected = promptProfileId,
+                    onSelect = { promptProfileId = it }
                 )
-                PromptProfileId.entries.forEach { p ->
-                    val sel = p == promptProfileId
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (sel) colors.bgInteractive else colors.bgCanvas)
-                            .border(0.5.dp, if (sel) BrandPrimary else colors.hairline, RoundedCornerShape(8.dp))
-                            .clickable { promptProfileId = p }
-                            .padding(9.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = p.uiLabel,
-                            style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                            color = if (sel) BrandPrimary else colors.textPrimary
-                        )
-                        Text(
-                            text = p.shortDesc,
-                            style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 15.sp),
-                            color = colors.textSecondary
-                        )
-                    }
-                }
                 OutlinedTextField(
                     value = customDirective,
                     onValueChange = { customDirective = it },
@@ -304,6 +360,18 @@ fun PortfolioSettingsDialog(
                     minLines = 2,
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
+                )
+
+                LlmProfileBindingDropdown(
+                    title = "绑定 AI 模型方案（可独立于全局）",
+                    selectedLlmProfileId = selectedLlmProfileId,
+                    availableLlmProfiles = availableLlmProfiles,
+                    defaultLlmLabel = defaultLlmLabel,
+                    onSelect = { selectedLlmProfileId = it },
+                    onRequestAddProfile = {
+                        onClearQuickLlmTest()
+                        quickAddDraft = buildDefaultNewProfileDraft(availableLlmProfiles)
+                    }
                 )
 
                 FintechHairline()
@@ -378,6 +446,7 @@ fun PortfolioSettingsDialog(
                         mode,
                         promptProfileId,
                         customDirective.trim(),
+                        selectedLlmProfileId,
                         portfolio.riskConfig.copy(
                             maxSingleStockRatio = single,
                             maxTotalPositionRatio = total,
@@ -402,6 +471,25 @@ fun PortfolioSettingsDialog(
             TextButton(onClick = onDismiss) { Text("取消", color = colors.textSecondary) }
         }
     )
+
+    quickAddDraft?.let { draft ->
+        EditLlmProfileDialog(
+            initialProfile = draft,
+            existingProfiles = availableLlmProfiles,
+            isNew = true,
+            showMakeDefaultOption = false,
+            isTesting = isTestingQuickLlm,
+            testMessage = quickLlmTestMessage,
+            testSuccess = quickLlmTestSuccess,
+            onFetchModels = onFetchModels,
+            onDismiss = { quickAddDraft = null },
+            onTest = onTestQuickLlmProfile,
+            onSave = { saved, makeDefault ->
+                onQuickAddLlmProfile(saved, makeDefault)
+                quickAddDraft = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -616,6 +704,220 @@ fun OrderDetailDialog(
     )
 }
 
+private fun buildDefaultNewProfileDraft(existing: List<LlmProviderProfile>): LlmProviderProfile {
+    val hasDeepSeekPro = existing.any { it.dialect == LlmProviderDialect.DEEPSEEK && it.model.contains("pro", ignoreCase = true) }
+    val preset = if (!hasDeepSeekPro && existing.any { it.dialect == LlmProviderDialect.DEEPSEEK && it.isConfigured }) {
+        LlmProviderPresets.presetFor(LlmProviderDialect.DEEPSEEK)
+    } else {
+        LlmProviderPresets.presetFor(LlmProviderDialect.DASHSCOPE_QWEN)
+    }
+    val model = if (preset.dialect == LlmProviderDialect.DEEPSEEK && !hasDeepSeekPro) {
+        "deepseek-v4-pro"
+    } else {
+        preset.defaultModel
+    }
+    val name = if (preset.dialect == LlmProviderDialect.DEEPSEEK && model == "deepseek-v4-pro") {
+        "DeepSeek V4 Pro"
+    } else {
+        preset.defaultProfileName
+    }
+    return LlmProviderProfile(
+        id = "prof_${UUID.randomUUID().toString().take(8)}",
+        name = name,
+        dialect = preset.dialect,
+        baseUrl = preset.defaultBaseUrl,
+        apiKey = "",
+        model = model,
+        enableThinking = preset.defaultEnableThinking,
+        reasoningEffort = preset.defaultReasoningEffort,
+        isDefault = false
+    )
+}
+
+@Composable
+private fun PromptProfileDropdown(
+    title: String,
+    selected: PromptProfileId,
+    onSelect: (PromptProfileId) -> Unit
+) {
+    val colors = FintechTheme.colors
+    var expanded by remember { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(
+            text = title,
+            style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+            color = colors.textPrimary
+        )
+        Box(modifier = Modifier.fillMaxWidth()) {
+            FintechDropdownTrigger(
+                primaryText = selected.uiLabel,
+                secondaryText = selected.shortDesc,
+                accentBorder = expanded,
+                onClick = { expanded = true }
+            )
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                containerColor = colors.bgSurface
+            ) {
+                PromptProfileId.entries.forEach { profile ->
+                    val isSel = profile == selected
+                    DropdownMenuItem(
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = profile.uiLabel,
+                                    style = NumericStyle.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal
+                                    ),
+                                    color = if (isSel) BrandPrimary else colors.textPrimary
+                                )
+                                Text(
+                                    text = profile.shortDesc,
+                                    style = CodeTextStyle.copy(fontSize = 10.sp),
+                                    color = colors.textMuted,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        },
+                        onClick = {
+                            expanded = false
+                            onSelect(profile)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LlmProfileBindingDropdown(
+    title: String,
+    selectedLlmProfileId: String?,
+    availableLlmProfiles: List<LlmProviderProfile>,
+    defaultLlmLabel: String,
+    onSelect: (String?) -> Unit,
+    onRequestAddProfile: () -> Unit
+) {
+    val colors = FintechTheme.colors
+    var expanded by remember { mutableStateOf(false) }
+    val selectedProfile = selectedLlmProfileId?.let { id -> availableLlmProfiles.firstOrNull { it.id == id } }
+
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary
+            )
+            Text(
+                text = "+ 新增模型",
+                style = BadgeTextStyle.copy(fontSize = 11.sp),
+                color = BrandPrimary,
+                modifier = Modifier
+                    .clickable(onClick = onRequestAddProfile)
+                    .padding(vertical = 2.dp)
+            )
+        }
+        Box(modifier = Modifier.fillMaxWidth()) {
+            FintechDropdownTrigger(
+                primaryText = selectedProfile?.name ?: "跟随全局默认模型",
+                secondaryText = selectedProfile?.let {
+                    if (it.isConfigured) it.displayModelTag else "${it.displayModelTag} · 未填 API Key"
+                } ?: "当前全局：$defaultLlmLabel",
+                badgeText = selectedProfile?.dialect?.shortLabel ?: "全局",
+                badgeColor = if (selectedProfile != null && !selectedProfile.isConfigured) WarningAmber else AiAccent,
+                accentBorder = expanded,
+                onClick = { expanded = true }
+            )
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                containerColor = colors.bgSurface
+            ) {
+                val followDefault = selectedLlmProfileId.isNullOrBlank()
+                DropdownMenuItem(
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = "跟随全局默认模型",
+                                style = NumericStyle.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = if (followDefault) FontWeight.SemiBold else FontWeight.Normal
+                                ),
+                                color = if (followDefault) BrandPrimary else colors.textPrimary
+                            )
+                            Text(
+                                text = defaultLlmLabel,
+                                style = CodeTextStyle.copy(fontSize = 10.sp),
+                                color = colors.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelect(null)
+                    }
+                )
+                availableLlmProfiles.forEach { lp ->
+                    val isSel = selectedLlmProfileId == lp.id
+                    DropdownMenuItem(
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    text = "${lp.name}  [${lp.dialect.shortLabel}]",
+                                    style = NumericStyle.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal
+                                    ),
+                                    color = if (isSel) AiAccent else colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (lp.isConfigured) lp.displayModelTag else "${lp.displayModelTag} · 缺 API Key",
+                                    style = CodeTextStyle.copy(fontSize = 10.sp),
+                                    color = if (lp.isConfigured) colors.textMuted else WarningAmber,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        },
+                        onClick = {
+                            expanded = false
+                            onSelect(lp.id)
+                        }
+                    )
+                }
+                HorizontalDivider(color = colors.hairline)
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "+ 添加新厂商 / 模型方案...",
+                            style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                            color = BrandPrimary
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onRequestAddProfile()
+                    }
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun NumberField(
     label: String,
@@ -641,7 +943,7 @@ private fun CreatePortfolioDialogPreview() {
     StockMonitorAdaptiveThemePreview {
         CreatePortfolioDialog(
             onDismiss = {},
-            onCreate = { _, _, _, _ -> }
+            onCreate = { _, _, _, _, _ -> }
         )
     }
 }
@@ -653,7 +955,7 @@ private fun PortfolioSettingsDialogPreview() {
         PortfolioSettingsDialog(
             portfolio = PreviewFixtures.samplePortfolio,
             onDismiss = {},
-            onSave = { _, _, _, _, _, _ -> },
+            onSave = { _, _, _, _, _, _, _ -> },
             onOpenReset = {}
         )
     }

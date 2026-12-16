@@ -191,7 +191,8 @@ class PortfolioSelfReviewAgent(
                 baseUrl = effectiveBaseUrl,
                 modelId = effectiveModel,
                 enableThinking = effectiveThinking,
-                reasoningEffort = effectiveReasoningEffort
+                reasoningEffort = effectiveReasoningEffort,
+                dialect = override.dialect
             )
             val koogPrompt = prompt("portfolio_self_review_${portfolio.id}") {
                 system(SELF_REVIEW_SYSTEM_PROMPT)
