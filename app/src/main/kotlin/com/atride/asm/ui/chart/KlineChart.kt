@@ -48,7 +48,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.atride.asm.core.format.MarketFormatters
 import com.atride.asm.core.model.CandleBar
+import com.atride.asm.ui.i18n.tr
 import com.atride.asm.ui.ComponentThemePreviews
 import com.atride.asm.ui.PreviewFixtures
 import com.atride.asm.ui.StockMonitorAdaptiveThemePreview
@@ -200,10 +202,11 @@ fun KlineChart(
     onScrubCandleChange: (CandleBar?) -> Unit = {}
 ) {
     val colors = FintechTheme.colors
+    val costPrefix = tr("成本", "Cost")
     if (candles.isEmpty()) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Text(
-                text = "暂无 K 线数据",
+                text = tr("暂无 K 线数据", "No K-line data available"),
                 style = CodeTextStyle,
                 color = colors.textMuted
             )
@@ -575,7 +578,7 @@ fun KlineChart(
                         strokeWidth = 0.9.dp.toPx(),
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 5f), 0f)
                     )
-                    val costLayout = textMeasurer.measure("成本 ${fmtP(validCostPrice)}", pillLabelStyle)
+                    val costLayout = textMeasurer.measure("$costPrefix ${fmtP(validCostPrice)}", pillLabelStyle)
                     val padH = 4.dp.toPx()
                     val padV = 1.5.dp.toPx()
                     val pillW = costLayout.size.width + padH * 2
@@ -864,7 +867,7 @@ fun KlineChart(
                             .padding(horizontal = 7.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = ind.label,
+                            text = if (ind == KlineSubIndicator.VOL) tr("成交量", "VOL") else ind.label,
                             style = BadgeTextStyle.copy(
                                 fontSize = 11.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
@@ -881,7 +884,7 @@ fun KlineChart(
             ) {
                 if (isZoomedOrPanned) {
                     ZoomMicroButton(
-                        label = "最新",
+                        label = tr("最新", "Latest"),
                         onClick = {
                             visibleCountF = defaultVisibleF
                             rightEdgeF = candles.size.toFloat()
@@ -977,19 +980,19 @@ private fun KlineCrosshairTooltip(
             color = colors.textPrimary
         )
         FintechHairline()
-        TooltipMetricRow("开盘", fmtP(candle.open), priceColor(candle.open))
-        TooltipMetricRow("最高", fmtP(candle.high), priceColor(candle.high))
-        TooltipMetricRow("最低", fmtP(candle.low), priceColor(candle.low))
-        TooltipMetricRow("收盘", fmtP(candle.close), priceColor(candle.close))
+        TooltipMetricRow(tr("开盘", "Open"), fmtP(candle.open), priceColor(candle.open))
+        TooltipMetricRow(tr("最高", "High"), fmtP(candle.high), priceColor(candle.high))
+        TooltipMetricRow(tr("最低", "Low"), fmtP(candle.low), priceColor(candle.low))
+        TooltipMetricRow(tr("收盘", "Close"), fmtP(candle.close), priceColor(candle.close))
         TooltipMetricRow(
-            label = "涨幅",
+            label = tr("涨幅", "Chg %"),
             value = if (candle.changeRate.isNaN()) "—" else String.format(Locale.US, "%+.2f%%", candle.changeRate),
             valueColor = pctColor
         )
         if (!candle.amplitude.isNaN()) {
-            TooltipMetricRow("振幅", String.format(Locale.US, "%.2f%%", candle.amplitude), colors.textSecondary)
+            TooltipMetricRow(tr("振幅", "Amp"), String.format(Locale.US, "%.2f%%", candle.amplitude), colors.textSecondary)
         }
-        TooltipMetricRow("成交", fmtVol(candle.volume), colors.textSecondary)
+        TooltipMetricRow(tr("成交", "Vol"), fmtVol(candle.volume), colors.textSecondary)
     }
 }
 
@@ -1014,9 +1017,7 @@ private fun fmtMa(v: Double): String = if (v.isNaN()) "—" else String.format(L
 
 private fun fmtVol(v: Long): String = when {
     v <= 0L -> "—"
-    v >= 100_000_000L -> String.format(Locale.US, "%.2f亿", v / 100_000_000.0)
-    v >= 10_000L -> String.format(Locale.US, "%.1f万", v / 10_000.0)
-    else -> v.toString()
+    else -> MarketFormatters.formatCompactAmount(v.toDouble(), MarketFormatters.isChineseLocale())
 }
 
 private fun fmtVolDouble(v: Double): String = if (v.isNaN() || v <= 0.0) "—" else fmtVol(v.toLong())

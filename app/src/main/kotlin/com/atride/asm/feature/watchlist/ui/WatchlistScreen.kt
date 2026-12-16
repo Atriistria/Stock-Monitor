@@ -84,6 +84,10 @@ import com.atride.asm.ui.component.PercentChangePill
 import com.atride.asm.ui.component.StockSearchDialog
 import com.atride.asm.ui.component.TickFlashPriceText
 import com.atride.asm.ui.component.fintechRowClickable
+import com.atride.asm.core.format.MarketFormatters
+import com.atride.asm.ui.i18n.isChineseUi
+import com.atride.asm.ui.i18n.localizedWatchlistGroup
+import com.atride.asm.ui.i18n.tr
 import com.atride.asm.ui.theme.AiAccent
 import com.atride.asm.ui.theme.AiAccentContainer
 import com.atride.asm.ui.theme.AppIcons
@@ -288,7 +292,7 @@ fun WatchlistContent(
                 ) {
                     FintechTableColumnHeader(
                         leftLabel = leftHeaderLabel,
-                        middleLabel = "日内走势",
+                        middleLabel = tr("日内走势", "Intraday"),
                         priceLabel = priceHeaderLabel,
                         changeLabel = changeHeaderLabel,
                         onLeftClick = { onIntent(WatchlistUiIntent.ToggleRiskSort) },
@@ -333,7 +337,7 @@ fun WatchlistContent(
                             onOpenFullDetail = { onIntent(WatchlistUiIntent.StockClicked(stock.symbol)) }
                         )
                     } ?: Text(
-                        text = "选择左侧自选标的查看盘口速览",
+                        text = tr("选择左侧自选标的查看盘口速览", "Select a stock on the left for quick overview"),
                         style = CodeTextStyle,
                         color = colors.textMuted,
                         modifier = Modifier.align(Alignment.Center)
@@ -437,13 +441,13 @@ private fun WatchlistTerminalHeader(
                     } else {
                         Icon(
                             imageVector = AppIcons.AutoAwesome,
-                            contentDescription = "运行 AI 雷达",
+                            contentDescription = tr("运行 AI 雷达", "Run AI Radar"),
                             tint = AiAccent,
                             modifier = Modifier.size(13.dp)
                         )
                     }
                     Text(
-                        text = if (isRunningRadar) "雷达分析中" else "AI 雷达",
+                        text = if (isRunningRadar) tr("雷达分析中", "Scanning…") else tr("AI 雷达", "AI Radar"),
                         style = BadgeTextStyle.copy(fontSize = 11.sp),
                         color = if (isRunningRadar) AiAccent else colors.textPrimary
                     )
@@ -452,7 +456,7 @@ private fun WatchlistTerminalHeader(
                 IconButton(onClick = onOpenSearch, modifier = Modifier.size(38.dp)) {
                     Icon(
                         imageVector = AppIcons.Add,
-                        contentDescription = "搜索添加股票",
+                        contentDescription = tr("搜索添加股票", "Add stock"),
                         tint = colors.textPrimary,
                         modifier = Modifier.size(21.dp)
                     )
@@ -460,7 +464,7 @@ private fun WatchlistTerminalHeader(
                 IconButton(onClick = onRefresh, modifier = Modifier.size(38.dp)) {
                     Icon(
                         imageVector = AppIcons.Refresh,
-                        contentDescription = "刷新",
+                        contentDescription = tr("刷新", "Refresh"),
                         tint = colors.textSecondary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -469,10 +473,11 @@ private fun WatchlistTerminalHeader(
         }
 
         if (availableGroups.size > 1) {
+            val groupLabels = availableGroups.associateWith { localizedWatchlistGroup(it) }
             FintechSegmentedTabs(
                 items = availableGroups,
                 selected = selectedGroup,
-                labelOf = { it },
+                labelOf = { groupLabels[it] ?: it },
                 onSelect = onSelectGroup
             )
         } else {
@@ -493,11 +498,11 @@ private fun RadarStatsStrip(
 ) {
     val colors = FintechTheme.colors
     val cells = listOf(
-        Triple("买入", stats.buyCount, RadarSignalFilter.BUY to colors.stockUp),
-        Triple("持有", stats.holdCount, RadarSignalFilter.HOLD to AiAccent),
-        Triple("减/卖", stats.sellOrReduceCount, RadarSignalFilter.SELL_OR_REDUCE to colors.stockDown),
-        Triple("观望", stats.watchCount, RadarSignalFilter.WATCH to colors.textSecondary),
-        Triple("待补", stats.insufficientCount, RadarSignalFilter.INSUFFICIENT_DATA to WarningAmber)
+        Triple(tr("买入", "Buy"), stats.buyCount, RadarSignalFilter.BUY to colors.quoteGainColor),
+        Triple(tr("持有", "Hold"), stats.holdCount, RadarSignalFilter.HOLD to AiAccent),
+        Triple(tr("减/卖", "Sell"), stats.sellOrReduceCount, RadarSignalFilter.SELL_OR_REDUCE to colors.quoteLossColor),
+        Triple(tr("观望", "Watch"), stats.watchCount, RadarSignalFilter.WATCH to colors.textSecondary),
+        Triple(tr("待补", "N/A"), stats.insufficientCount, RadarSignalFilter.INSUFFICIENT_DATA to WarningAmber)
     )
 
     Row(
@@ -635,7 +640,7 @@ fun GoldenWatchlistRow(
                                 .padding(horizontal = 4.dp, vertical = 1.dp)
                         ) {
                             Text(
-                                text = "顶",
+                                text = tr("顶", "PIN"),
                                 style = BadgeTextStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
                                 color = BrandPrimary
                             )
@@ -660,7 +665,7 @@ fun GoldenWatchlistRow(
                     if (stock.isMonitored) {
                         Icon(
                             imageVector = AppIcons.NotificationsActive,
-                            contentDescription = "监控中",
+                            contentDescription = tr("监控中", "Monitored"),
                             tint = BrandPrimary,
                             modifier = Modifier.size(11.dp)
                         )
@@ -784,7 +789,11 @@ private fun EmptyWatchlistBlock(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = if (isFiltered) "当前筛选条件下暂无匹配的自选标的" else "还没有添加自选股",
+            text = if (isFiltered) {
+                tr("当前筛选条件下暂无匹配的自选标的", "No watched stocks match the current filter")
+            } else {
+                tr("还没有添加自选股", "Your watchlist is empty")
+            },
             style = CodeTextStyle,
             color = colors.textMuted
         )
@@ -797,7 +806,7 @@ private fun EmptyWatchlistBlock(
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
             Text(
-                text = if (isFiltered) "显示全部自选" else "搜索添加股票",
+                text = if (isFiltered) tr("显示全部自选", "Show All") else tr("搜索添加股票", "Search & Add Stock"),
                 style = CodeTextStyle.copy(fontWeight = FontWeight.Medium),
                 color = colors.textPrimary
             )
@@ -860,7 +869,7 @@ private fun StockQuickDetailPane(
                     .padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
                 Text(
-                    text = "完整图表 ›",
+                    text = tr("完整图表 ›", "Full Chart ›"),
                     color = BrandPrimary,
                     style = BadgeTextStyle.copy(fontSize = 11.sp)
                 )
@@ -886,10 +895,11 @@ private fun StockQuickDetailPane(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            QuickMetricCell("成交额", String.format(Locale.US, "%.2f亿", stock.turnover))
-            QuickMetricCell("最高", if (stock.highPrice.isNaN()) "—" else String.format(Locale.US, "%.2f", stock.highPrice))
-            QuickMetricCell("最低", if (stock.lowPrice.isNaN()) "—" else String.format(Locale.US, "%.2f", stock.lowPrice))
-            QuickMetricCell("换手", if (stock.turnoverRate.isNaN()) "—" else String.format(Locale.US, "%.2f%%", stock.turnoverRate))
+            val isChinese = isChineseUi()
+            QuickMetricCell(tr("成交额", "Turnover"), MarketFormatters.formatCompactAmount(stock.turnover * 1e8, isChinese))
+            QuickMetricCell(tr("最高", "High"), if (stock.highPrice.isNaN()) "—" else String.format(Locale.US, "%.2f", stock.highPrice))
+            QuickMetricCell(tr("最低", "Low"), if (stock.lowPrice.isNaN()) "—" else String.format(Locale.US, "%.2f", stock.lowPrice))
+            QuickMetricCell(tr("换手", "Turn %"), if (stock.turnoverRate.isNaN()) "—" else String.format(Locale.US, "%.2f%%", stock.turnoverRate))
         }
 
         if (stock.sparklinePoints.size >= 2) {
@@ -983,26 +993,26 @@ private fun WatchlistStockActionDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 WatchlistActionSheetItem(
-                    title = if (isPinned) "取消置顶" else "置顶到自选顶部",
-                    subtitle = if (isPinned) "恢复按当前排序规则展示" else "始终排在自选列表最前方",
+                    title = if (isPinned) tr("取消置顶", "Unpin Stock") else tr("置顶到自选顶部", "Pin to Top"),
+                    subtitle = if (isPinned) tr("恢复按当前排序规则展示", "Restore normal sort order") else tr("始终排在自选列表最前方", "Always keep at top of watchlist"),
                     accent = BrandPrimary,
                     onClick = onTogglePin
                 )
                 WatchlistActionSheetItem(
-                    title = "问 AI 分析该股",
-                    subtitle = "携带实时行情与公告上下文直接进入 AI 对话",
+                    title = tr("问 AI 分析该股", "Ask AI About Stock"),
+                    subtitle = tr("携带实时行情与公告上下文直接进入 AI 对话", "Launch AI research with live quote & filings context"),
                     accent = AiAccent,
                     onClick = onAskAi
                 )
                 WatchlistActionSheetItem(
-                    title = "创建价格/异动监控",
-                    subtitle = "为 ${stock.name} 配置自动盯盘提醒规则",
+                    title = tr("创建价格/异动监控", "Create Price / Anomaly Alert"),
+                    subtitle = tr("为 ${stock.name} 配置自动盯盘提醒规则", "Configure alert trigger rules for ${stock.name}"),
                     accent = colors.textPrimary,
                     onClick = onCreateTask
                 )
                 WatchlistActionSheetItem(
-                    title = "移出自选股",
-                    subtitle = "从本地及服务端自选列表删除该标的",
+                    title = tr("移出自选股", "Remove from Watchlist"),
+                    subtitle = tr("从本地及服务端自选列表删除该标的", "Delete from local and server watchlist"),
                     accent = colors.stockUp,
                     onClick = onRemove
                 )
@@ -1010,7 +1020,7 @@ private fun WatchlistStockActionDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("关闭", color = colors.textSecondary)
+                Text(tr("关闭", "Close"), color = colors.textSecondary)
             }
         }
     )

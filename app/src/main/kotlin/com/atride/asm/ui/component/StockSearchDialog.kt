@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +31,7 @@ import com.atride.asm.core.model.StockSearchCandidate
 import com.atride.asm.ui.ComponentThemePreviews
 import com.atride.asm.ui.PreviewFixtures
 import com.atride.asm.ui.StockMonitorAdaptiveThemePreview
+import com.atride.asm.ui.i18n.tr
 import com.atride.asm.ui.theme.AppIcons
 import com.atride.asm.ui.theme.BadgeTextStyle
 import com.atride.asm.ui.theme.BrandPrimary
@@ -57,9 +59,10 @@ fun StockSearchDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.bgSurface,
+        modifier = Modifier.widthIn(max = 560.dp),
         title = {
             Text(
-                text = "全市场搜索股票",
+                text = tr("全市场搜索股票", "Search Global Markets"),
                 style = StockNameStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
                 color = colors.textPrimary
             )
@@ -71,7 +74,7 @@ fun StockSearchDialog(
                     onValueChange = onKeywordChange,
                     placeholder = {
                         Text(
-                            text = "代码 / 名称 / 拼音，如 600036、小米、AAPL",
+                            text = tr("代码 / 名称 / 拼音，如 600036、小米、AAPL", "Ticker / name, e.g. 600036, 00700, AAPL"),
                             style = CodeTextStyle.copy(fontSize = 12.sp),
                             color = colors.textMuted
                         )
@@ -90,17 +93,20 @@ fun StockSearchDialog(
                 when {
                     isSearching -> FintechShimmerRowSkeleton(rowCount = 3)
                     error != null -> Text(
-                        text = "搜索出错：$error",
+                        text = tr("搜索出错：$error", "Search failed: $error"),
                         style = CodeTextStyle,
-                        color = colors.stockUp
+                        color = colors.statusError
                     )
                     keyword.isNotBlank() && results.isEmpty() -> Text(
-                        text = "未找到匹配的 A股/港股/美股标的",
+                        text = tr("未找到匹配的 A股/港股/美股标的", "No matching A-Share / HK / US symbols"),
                         style = CodeTextStyle,
                         color = colors.textMuted
                     )
                     keyword.isBlank() -> Text(
-                        text = "支持全市场 A 股、港股与美股，点击行进入行情详情，点右侧直接加自选。",
+                        text = tr(
+                            "支持全市场 A 股、港股与美股，点击行进入行情详情，点右侧直接加自选。",
+                            "Search A-Share, HK, and US stocks. Tap a row for charts or tap right to watch."
+                        ),
                         style = CodeTextStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
                         color = colors.textMuted
                     )
@@ -160,7 +166,7 @@ fun StockSearchDialog(
                                         .padding(horizontal = 9.dp, vertical = 5.dp)
                                 ) {
                                     Text(
-                                        text = if (alreadyAdded) "已自选" else "+ 自选",
+                                        text = if (alreadyAdded) tr("已自选", "Added") else tr("+ 自选", "+ Watch"),
                                         style = BadgeTextStyle.copy(fontSize = 11.sp),
                                         color = if (alreadyAdded) colors.textMuted else BrandPrimary
                                     )
@@ -176,7 +182,7 @@ fun StockSearchDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("关闭", color = colors.textPrimary)
+                Text(tr("关闭", "Close"), color = colors.textPrimary)
             }
         }
     )

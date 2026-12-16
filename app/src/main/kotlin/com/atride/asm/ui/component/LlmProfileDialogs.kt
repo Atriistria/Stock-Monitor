@@ -51,7 +51,9 @@ import com.atride.asm.data.ai.AiProviderConfig
 import com.atride.asm.data.ai.LlmProviderDialect
 import com.atride.asm.data.ai.LlmProviderPresets
 import com.atride.asm.data.ai.LlmProviderProfile
+import com.atride.asm.ui.i18n.tr
 import com.atride.asm.ui.theme.AiAccent
+import com.atride.asm.ui.i18n.tr
 import com.atride.asm.ui.theme.AiAccentContainer
 import com.atride.asm.ui.theme.AppIcons
 import com.atride.asm.ui.theme.BadgeTextStyle
@@ -136,7 +138,7 @@ fun FintechDropdownTrigger(
         }
         Icon(
             imageVector = AppIcons.KeyboardArrowDown,
-            contentDescription = "展开选项",
+            contentDescription = tr("展开选项", "Expand"),
             tint = colors.textSecondary,
             modifier = Modifier.size(18.dp)
         )
@@ -236,14 +238,14 @@ fun EditLlmProfileDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "厂商预设（自动匹配协议方言与接口地址）",
+                    text = tr("厂商预设（自动匹配协议方言与接口地址）", "Provider Preset (auto-matches protocol & endpoint)"),
                     style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
                     color = colors.textPrimary
                 )
                 Box(modifier = Modifier.fillMaxWidth()) {
                     FintechDropdownTrigger(
                         primaryText = dialect.displayName,
-                        secondaryText = currentPreset.defaultBaseUrl.ifBlank { "自定义 OpenAI 兼容接口地址" },
+                        secondaryText = currentPreset.defaultBaseUrl.ifBlank { tr("自定义 OpenAI 兼容接口地址", "Custom OpenAI-compatible endpoint") },
                         badgeText = dialect.shortLabel,
                         accentBorder = vendorMenuExpanded,
                         onClick = { vendorMenuExpanded = true }
@@ -310,7 +312,7 @@ fun EditLlmProfileDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("方案名称（用于模拟盘区分）") },
+                    label = { Text(tr("方案名称（用于模拟盘区分）", "Profile Name (for Arena display)")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -326,7 +328,7 @@ fun EditLlmProfileDialog(
                     supportingText = if (reusedKeyHint) {
                         {
                             Text(
-                                "已自动复用同厂商已存 Key，可直接保存或替换为独立 Key",
+                                tr("已自动复用同厂商已存 Key，可直接保存或替换为独立 Key", "Reused saved API key from the same provider; edit if needed"),
                                 style = CodeTextStyle.copy(fontSize = 10.sp),
                                 color = AiAccent
                             )
@@ -336,7 +338,7 @@ fun EditLlmProfileDialog(
                     visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         TextButton(onClick = { showKey = !showKey }) {
-                            Text(if (showKey) "隐藏" else "显示", style = CodeTextStyle.copy(fontSize = 11.sp))
+                            Text(if (showKey) tr("隐藏", "Hide") else tr("显示", "Show"), style = CodeTextStyle.copy(fontSize = 11.sp))
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
@@ -349,9 +351,9 @@ fun EditLlmProfileDialog(
                 ) {
                     Text(
                         text = if (fetchedModels.isNotEmpty()) {
-                            "模型（已拉取 ${fetchedModels.size} 个）"
+                            tr("模型（已拉取 ${fetchedModels.size} 个）", "Models (${fetchedModels.size} fetched)")
                         } else {
-                            "模型选择 / 自定义 ID"
+                            tr("模型选择 / 自定义 ID", "Model / Custom ID")
                         },
                         style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
                         color = colors.textPrimary
@@ -361,7 +363,7 @@ fun EditLlmProfileDialog(
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             if (fetchedModels.isNotEmpty()) {
                                 Text(
-                                    text = "展开列表",
+                                    text = tr("展开列表", "Browse"),
                                     style = BadgeTextStyle.copy(fontSize = 11.sp),
                                     color = AiAccent,
                                     modifier = Modifier
@@ -370,7 +372,7 @@ fun EditLlmProfileDialog(
                                 )
                             }
                             Text(
-                                text = if (isFetchingModels) "拉取中..." else "按 Key 拉取模型",
+                                text = if (isFetchingModels) tr("拉取中...", "Fetching…") else tr("按 Key 拉取模型", "Fetch Models"),
                                 style = BadgeTextStyle.copy(fontSize = 11.sp),
                                 color = if (canFetch) BrandPrimary else colors.textMuted,
                                 modifier = Modifier
@@ -387,7 +389,7 @@ fun EditLlmProfileDialog(
                                                     isModelPickerOpen = true
                                                 },
                                                 onFailure = { err ->
-                                                    fetchModelsError = err.message ?: "拉取失败"
+                                                    fetchModelsError = err.message ?: "Fetch failed"
                                                 }
                                             )
                                         }
@@ -400,9 +402,9 @@ fun EditLlmProfileDialog(
 
                 if (fetchModelsError != null) {
                     Text(
-                        text = "拉取失败：$fetchModelsError",
+                        text = tr("拉取失败：$fetchModelsError", "Fetch failed: $fetchModelsError"),
                         style = CodeTextStyle.copy(fontSize = 10.sp),
-                        color = colors.stockUp
+                        color = colors.statusError
                     )
                 }
 
@@ -444,8 +446,8 @@ fun EditLlmProfileDialog(
                 OutlinedTextField(
                     value = modelName,
                     onValueChange = { modelName = it },
-                    label = { Text("模型 ID（支持自定义或上方拉取）") },
-                    placeholder = { Text(currentPreset.defaultModel.ifBlank { "例如 kimi-k3.1-pro / qwen4-max" }) },
+                    label = { Text(tr("模型 ID（支持自定义或上方拉取）", "Model ID (custom or fetched above)")) },
+                    placeholder = { Text(currentPreset.defaultModel.ifBlank { "kimi-k3.1-pro / qwen4-max" }) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -456,14 +458,16 @@ fun EditLlmProfileDialog(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = if (dialect.supportsEffortLevels) "深度思考等级" else "深度思考开关",
+                            text = if (dialect.supportsEffortLevels) tr("深度思考等级", "Reasoning Effort") else tr("深度思考开关", "Reasoning / Thinking"),
                             style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
                             color = colors.textPrimary
                         )
+                        val offLabel = tr("关闭", "Off")
+                        val onLabel = tr("开启深度思考", "Enable Thinking")
                         val options = if (dialect.supportsEffortLevels) {
-                            listOf("none" to "关闭", "low" to "low", "high" to "high", "max" to "max")
+                            listOf("none" to offLabel, "low" to "low", "high" to "high", "max" to "max")
                         } else {
-                            listOf("none" to "关闭", "high" to "开启深度思考")
+                            listOf("none" to offLabel, "high" to onLabel)
                         }
                         val selectedKey = if (enableThinking) {
                             if (dialect.supportsEffortLevels) reasoningEffort else "high"
@@ -508,7 +512,7 @@ fun EditLlmProfileDialog(
                 OutlinedTextField(
                     value = baseUrl,
                     onValueChange = { baseUrl = it },
-                    label = { Text("接口 Base URL（OpenAI 兼容）") },
+                    label = { Text(tr("接口 Base URL（OpenAI 兼容）", "Base URL (OpenAI-compatible)")) },
                     placeholder = { Text(currentPreset.defaultBaseUrl) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -523,7 +527,7 @@ fun EditLlmProfileDialog(
                     ) {
                         Checkbox(checked = makeDefault, onCheckedChange = { makeDefault = it })
                         Text(
-                            text = "保存后设为全局默认模型方案",
+                            text = tr("保存后设为全局默认模型方案", "Set as global default after saving"),
                             style = NumericStyle.copy(fontSize = 12.sp),
                             color = colors.textPrimary
                         )
@@ -532,12 +536,12 @@ fun EditLlmProfileDialog(
 
                 if (testMessage != null) {
                     val textColor = when (testSuccess) {
-                        true -> colors.stockDown
-                        false -> colors.stockUp
+                        true -> colors.statusOk
+                        false -> colors.statusError
                         null -> colors.textSecondary
                     }
                     Text(
-                        text = if (isTesting) "测试中 · $testMessage" else testMessage,
+                        text = if (isTesting) "${tr("测试中", "Testing")} · $testMessage" else testMessage,
                         style = CodeTextStyle.copy(fontSize = 11.sp),
                         color = textColor
                     )
@@ -550,7 +554,7 @@ fun EditLlmProfileDialog(
                     enabled = !isTesting && apiKey.isNotBlank(),
                     onClick = { onTest(buildDraft()) }
                 ) {
-                    Text("测试连接", color = BrandPrimary)
+                    Text(tr("测试连接", "Test"), color = BrandPrimary)
                 }
                 Button(
                     enabled = !isTesting && modelName.isNotBlank() && baseUrl.isNotBlank(),
@@ -558,13 +562,13 @@ fun EditLlmProfileDialog(
                     shape = RoundedCornerShape(6.dp),
                     onClick = { onSave(buildDraft(), makeDefault) }
                 ) {
-                    Text("保存方案")
+                    Text(tr("保存方案", "Save"))
                 }
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消", color = colors.textSecondary)
+                Text(tr("取消", "Cancel"), color = colors.textSecondary)
             }
         }
     )

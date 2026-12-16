@@ -11,6 +11,7 @@ import com.atride.asm.data.repository.WatchlistRepository
 import com.atride.asm.feature.monitor.model.MonitorUiEffect
 import com.atride.asm.feature.monitor.model.MonitorUiIntent
 import com.atride.asm.feature.monitor.model.MonitorUiState
+import com.atride.asm.ui.i18n.trRuntime
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.launchIn
@@ -106,12 +107,12 @@ class MonitorViewModel(
                     is ApiResult.Success -> {
                         sendEffect(
                             MonitorUiEffect.ShowToast(
-                                "已加入自选：${intent.candidate.name}（${intent.candidate.symbol}）"
+                                trRuntime("已加入自选：${intent.candidate.name}（${intent.candidate.symbol}）", "Added to watchlist: ${intent.candidate.name} (${intent.candidate.symbol})")
                             )
                         )
                     }
                     is ApiResult.Error -> {
-                        sendEffect(MonitorUiEffect.ShowToast("添加失败：${res.message}"))
+                        sendEffect(MonitorUiEffect.ShowToast(trRuntime("添加失败：${res.message}", "Failed to add: ${res.message}")))
                     }
                     ApiResult.Loading -> Unit
                 }

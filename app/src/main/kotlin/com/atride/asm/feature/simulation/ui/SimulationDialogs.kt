@@ -56,6 +56,11 @@ import com.atride.asm.ui.StockMonitorAdaptiveThemePreview
 import com.atride.asm.ui.component.EditLlmProfileDialog
 import com.atride.asm.ui.component.FintechDropdownTrigger
 import com.atride.asm.ui.component.FintechHairline
+import com.atride.asm.ui.i18n.isChineseUi
+import com.atride.asm.ui.i18n.localizedDesc
+import com.atride.asm.ui.i18n.localizedLabel
+import com.atride.asm.ui.i18n.tr
+import com.atride.asm.ui.i18n.trRuntime
 import com.atride.asm.ui.theme.AiAccent
 import com.atride.asm.ui.theme.AiAccentContainer
 import com.atride.asm.ui.theme.BadgeTextStyle
@@ -90,19 +95,26 @@ fun CreatePortfolioDialog(
     ) -> Unit
 ) {
     val colors = FintechTheme.colors
+    val isChinese = isChineseUi()
     var selectedProfile by remember { mutableStateOf(PromptProfileId.AUTONOMOUS_FREE) }
     var selectedLlmProfileId by remember { mutableStateOf<String?>(null) }
-    var name by remember { mutableStateOf("对照实验 - ${PromptProfileId.AUTONOMOUS_FREE.uiLabel}") }
+    val initialAutoName = tr("对照实验 - ${PromptProfileId.AUTONOMOUS_FREE.localizedLabel()}", "Arena - ${PromptProfileId.AUTONOMOUS_FREE.localizedLabel()}")
+    var name by remember { mutableStateOf(initialAutoName) }
     var cashText by remember { mutableStateOf("50000") }
     var customDirective by remember { mutableStateOf("") }
     var quickAddDraft by remember { mutableStateOf<LlmProviderProfile?>(null) }
 
     fun autoPortfolioName(prompt: PromptProfileId, llmId: String?): String {
+        val promptName = if (isChinese) prompt.uiLabel else when (prompt) {
+            PromptProfileId.AUTONOMOUS_FREE -> "Autonomous Free"
+            PromptProfileId.DEFENSIVE_CONSERVATIVE -> "Defensive"
+            PromptProfileId.STRUCTURED_BALANCED -> "Balanced"
+        }
         val llmName = llmId?.let { id -> availableLlmProfiles.firstOrNull { it.id == id }?.name }
         return if (!llmName.isNullOrBlank()) {
-            "${prompt.uiLabel} · $llmName"
+            "$promptName · $llmName"
         } else {
-            "对照实验 - ${prompt.uiLabel}"
+            if (isChinese) "对照实验 - $promptName" else "Arena - $promptName"
         }
     }
 
@@ -119,7 +131,7 @@ fun CreatePortfolioDialog(
         modifier = Modifier.widthIn(max = 560.dp),
         title = {
             Text(
-                text = "新建多模型 / 多策略对照账户",
+                text = tr("新建多模型 / 多策略对照账户", "New Arena Portfolio"),
                 style = StockNameStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
                 color = colors.textPrimary
             )
@@ -132,13 +144,16 @@ fun CreatePortfolioDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "新建账户在相同行情与 2026 A 股交易规则下独立记账，支持不同策略或不同大模型同场 PK。",
+                    text = tr(
+                        "新建账户在相同行情与 2026 A 股交易规则下独立记账，支持不同策略或不同大模型同场 PK。",
+                        "Runs an independent paper ledger under identical A-Share rules to compare strategies or models side by side."
+                    ),
                     style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
                     color = colors.textSecondary
                 )
 
                 PromptProfileDropdown(
-                    title = "1. Prompt 策略版本",
+                    title = tr("1. Prompt 策略版本", "1. Strategy Prompt"),
                     selected = selectedProfile,
                     onSelect = { profile ->
                         selectedProfile = profile
@@ -147,7 +162,7 @@ fun CreatePortfolioDialog(
                 )
 
                 LlmProfileBindingDropdown(
-                    title = "2. 绑定 AI 模型方案",
+                    title = tr("2. 绑定 AI 模型方案", "2. Bound AI Model"),
                     selectedLlmProfileId = selectedLlmProfileId,
                     availableLlmProfiles = availableLlmProfiles,
                     defaultLlmLabel = defaultLlmLabel,
@@ -164,14 +179,14 @@ fun CreatePortfolioDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("账户名称") },
+                    label = { Text(tr("账户名称", "Portfolio Name")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = cashText,
                     onValueChange = { cashText = it },
-                    label = { Text("初始虚拟本金（CNY，建议 50000）") },
+                    label = { Text(tr("初始虚拟本金（CNY，建议 50000）", "Initial Virtual Cash (CNY)")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -179,7 +194,7 @@ fun CreatePortfolioDialog(
                 OutlinedTextField(
                     value = customDirective,
                     onValueChange = { customDirective = it },
-                    label = { Text("可选补充实验指令（留空用标准模板）") },
+                    label = { Text(tr("可选补充实验指令（留空用标准模板）", "Optional Custom Directive")) },
                     minLines = 2,
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
@@ -196,11 +211,11 @@ fun CreatePortfolioDialog(
                     onCreate(name.trim(), cash, selectedProfile, customDirective.trim(), selectedLlmProfileId)
                 }
             ) {
-                Text("创建实验账户")
+                Text(tr("创建实验账户", "Create"))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消", color = colors.textSecondary) }
+            TextButton(onClick = onDismiss) { Text(tr("取消", "Cancel"), color = colors.textSecondary) }
         }
     )
 
@@ -297,7 +312,7 @@ fun PortfolioSettingsDialog(
         modifier = Modifier.widthIn(max = 560.dp),
         title = {
             Text(
-                text = "模拟账户风控与费率设置",
+                text = tr("模拟账户风控与费率设置", "Portfolio Risk & Fee Settings"),
                 style = StockNameStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
                 color = colors.textPrimary
             )
@@ -310,7 +325,10 @@ fun PortfolioSettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "所有修改仅对后续新委托生效，绝不回写历史成交。V1 固定 1x 现金账户。",
+                    text = tr(
+                        "所有修改仅对后续新委托生效，绝不回写历史成交。V1 固定 1x 现金账户。",
+                        "Changes apply only to new orders and never alter historical fills. 1x cash account."
+                    ),
                     style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
                     color = colors.textSecondary
                 )
@@ -318,13 +336,13 @@ fun PortfolioSettingsDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("账户名称") },
+                    label = { Text(tr("账户名称", "Portfolio Name")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 Text(
-                    text = "运行模式",
+                    text = tr("运行模式", "Execution Mode"),
                     style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
                     color = colors.textPrimary
                 )
@@ -342,7 +360,7 @@ fun PortfolioSettingsDialog(
                                 .clickable { mode = m }
                         ) {
                             Text(
-                                text = m.uiLabel,
+                                text = m.localizedLabel(),
                                 style = NumericStyle.copy(fontSize = 12.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
                                 color = if (active) BrandPrimary else colors.textSecondary
                             )
@@ -352,21 +370,21 @@ fun PortfolioSettingsDialog(
 
                 FintechHairline()
                 PromptProfileDropdown(
-                    title = "AI Prompt 策略版本",
+                    title = tr("AI Prompt 策略版本", "AI Strategy Prompt"),
                     selected = promptProfileId,
                     onSelect = { promptProfileId = it }
                 )
                 OutlinedTextField(
                     value = customDirective,
                     onValueChange = { customDirective = it },
-                    label = { Text("自定义补充指令（可选）") },
+                    label = { Text(tr("自定义补充指令（可选）", "Custom Directive (Optional)")) },
                     minLines = 2,
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 LlmProfileBindingDropdown(
-                    title = "绑定 AI 模型方案（可独立于全局）",
+                    title = tr("绑定 AI 模型方案（可独立于全局）", "Bound AI Model (Independent)"),
                     selectedLlmProfileId = selectedLlmProfileId,
                     availableLlmProfiles = availableLlmProfiles,
                     defaultLlmLabel = defaultLlmLabel,
@@ -379,35 +397,35 @@ fun PortfolioSettingsDialog(
 
                 FintechHairline()
                 Text(
-                    text = "风控仓位参数",
+                    text = tr("风控仓位参数", "Risk & Position Limits"),
                     style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
                     color = colors.textPrimary
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NumberField("单股上限(%)", maxSinglePct, { maxSinglePct = it }, Modifier.weight(1f))
-                    NumberField("总仓上限(%)", maxTotalPct, { maxTotalPct = it }, Modifier.weight(1f))
+                    NumberField(tr("单股上限(%)", "Max Single (%)"), maxSinglePct, { maxSinglePct = it }, Modifier.weight(1f))
+                    NumberField(tr("总仓上限(%)", "Max Total (%)"), maxTotalPct, { maxTotalPct = it }, Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NumberField("最低现金预留(%)", minCashPct, { minCashPct = it }, Modifier.weight(1f))
-                    NumberField("最大持仓只数", maxHoldings, { maxHoldings = it }, Modifier.weight(1f))
+                    NumberField(tr("最低现金预留(%)", "Min Cash (%)"), minCashPct, { minCashPct = it }, Modifier.weight(1f))
+                    NumberField(tr("最大持仓只数", "Max Positions"), maxHoldings, { maxHoldings = it }, Modifier.weight(1f))
                 }
 
                 FintechHairline()
                 Text(
-                    text = "撮合滑点与费用假设",
+                    text = tr("撮合滑点与费用假设", "Slippage & Fee Assumptions"),
                     style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
                     color = colors.textPrimary
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NumberField("滑点(bps)", slippageBps, { slippageBps = it }, Modifier.weight(1f))
-                    NumberField("佣金(万分之)", commissionWan, { commissionWan = it }, Modifier.weight(1f))
+                    NumberField(tr("滑点(bps)", "Slippage (bps)"), slippageBps, { slippageBps = it }, Modifier.weight(1f))
+                    NumberField(tr("佣金(万分之)", "Comm (bps)"), commissionWan, { commissionWan = it }, Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NumberField("最低佣金(元)", minComm, { minComm = it }, Modifier.weight(1f))
-                    NumberField("印花税(%)", stampPct, { stampPct = it }, Modifier.weight(1f))
+                    NumberField(tr("最低佣金(元)", "Min Comm (¥)"), minComm, { minComm = it }, Modifier.weight(1f))
+                    NumberField(tr("印花税(%)", "Stamp Tax (%)"), stampPct, { stampPct = it }, Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NumberField("日成交量参与率上限(%)", participationPct, { participationPct = it }, Modifier.weight(1f))
+                    NumberField(tr("日成交量参与率上限(%)", "Max Vol Participation (%)"), participationPct, { participationPct = it }, Modifier.weight(1f))
                 }
 
                 FintechHairline()
@@ -418,13 +436,13 @@ fun PortfolioSettingsDialog(
                         .height(38.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(colors.stockUpPillBg)
-                        .border(0.5.dp, colors.stockUp.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                        .border(0.5.dp, colors.statusError.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
                         .clickable(onClick = onOpenReset)
                 ) {
                     Text(
-                        text = "重置模拟账户（归档历史并重设本金）",
+                        text = tr("重置模拟账户（归档历史并重设本金）", "Reset Portfolio (Archive & Re-init)"),
                         style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                        color = colors.stockUp
+                        color = colors.statusError
                     )
                 }
             }
@@ -467,11 +485,11 @@ fun PortfolioSettingsDialog(
                     )
                 }
             ) {
-                Text("保存配置")
+                Text(tr("保存配置", "Save"))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消", color = colors.textSecondary) }
+            TextButton(onClick = onDismiss) { Text(tr("取消", "Cancel"), color = colors.textSecondary) }
         }
     )
 
@@ -512,9 +530,9 @@ fun ResetPortfolioDialog(
         modifier = Modifier.widthIn(max = 560.dp),
         title = {
             Text(
-                text = "确认重置模拟账户",
+                text = tr("确认重置模拟账户", "Confirm Portfolio Reset"),
                 style = StockNameStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
-                color = colors.stockUp
+                color = colors.statusError
             )
         },
         text = {
@@ -528,7 +546,10 @@ fun ResetPortfolioDialog(
                         .padding(10.dp)
                 ) {
                     Text(
-                        text = "重置将：① 自动撤销全部待执行委托；② 将原账户（${currentPortfolio.id}）归档为 RESET（历史保留不覆盖）；③ 创建全新初始资金模拟账户。",
+                        text = tr(
+                            "重置将：① 自动撤销全部待执行委托；② 将原账户（${currentPortfolio.id}）归档为 RESET（历史保留不覆盖）；③ 创建全新初始资金模拟账户。",
+                            "Reset will: 1) cancel pending orders; 2) archive ${currentPortfolio.id} as RESET (history preserved); 3) initialize a fresh paper portfolio."
+                        ),
                         style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 17.sp),
                         color = WarningAmber
                     )
@@ -536,7 +557,7 @@ fun ResetPortfolioDialog(
                 OutlinedTextField(
                     value = initialCashText,
                     onValueChange = { initialCashText = it },
-                    label = { Text("新账户初始资金（1,000 ~ 10,000,000）") },
+                    label = { Text(tr("新账户初始资金（1,000 ~ 10,000,000）", "New Initial Cash (1,000 – 10,000,000)")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -544,7 +565,7 @@ fun ResetPortfolioDialog(
                 OutlinedTextField(
                     value = newName,
                     onValueChange = { newName = it },
-                    label = { Text("新账户名称") },
+                    label = { Text(tr("新账户名称", "New Portfolio Name")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -554,7 +575,7 @@ fun ResetPortfolioDialog(
                 ) {
                     Checkbox(checked = confirmed, onCheckedChange = { confirmed = it })
                     Text(
-                        text = "我已了解重置影响，确认创建全新模拟账户",
+                        text = tr("我已了解重置影响，确认创建全新模拟账户", "I understand and confirm creating a fresh portfolio"),
                         style = NumericStyle.copy(fontSize = 12.sp),
                         color = colors.textPrimary
                     )
@@ -564,18 +585,18 @@ fun ResetPortfolioDialog(
         confirmButton = {
             Button(
                 enabled = confirmed && (initialCashText.toDoubleOrNull() ?: 0.0) >= 1_000.0,
-                colors = ButtonDefaults.buttonColors(containerColor = colors.stockUp),
+                colors = ButtonDefaults.buttonColors(containerColor = colors.statusError),
                 shape = RoundedCornerShape(6.dp),
                 onClick = {
                     val cash = (initialCashText.toDoubleOrNull() ?: 10_000.0).coerceIn(1_000.0, 10_000_000.0)
                     onConfirmReset(cash, newName.trim())
                 }
             ) {
-                Text("确认重置")
+                Text(tr("确认重置", "Confirm Reset"))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消", color = colors.textSecondary) }
+            TextButton(onClick = onDismiss) { Text(tr("取消", "Cancel"), color = colors.textSecondary) }
         }
     )
 }
@@ -594,7 +615,7 @@ fun OrderDetailDialog(
         modifier = Modifier.widthIn(max = 560.dp),
         title = {
             Text(
-                text = "${ord.side.uiLabel} ${ord.stockName} (${ord.symbol})",
+                text = "${ord.side.localizedLabel()} ${ord.stockName} (${ord.symbol})",
                 style = StockNameStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
                 color = colors.textPrimary
             )
@@ -607,23 +628,37 @@ fun OrderDetailDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 val orderTypeLabel = when (ord.orderType) {
-                    "LIVE_INTRADAY" -> "盘中实时市价"
-                    "LIMIT" -> "严格限价单（保守触价）"
-                    else -> "下一开盘模拟"
+                    "LIVE_INTRADAY" -> tr("盘中实时市价", "Live Market")
+                    "LIMIT" -> tr("严格限价单（保守触价）", "Strict Limit")
+                    else -> tr("下一开盘模拟", "Next Open")
                 }
                 Text(
-                    text = "状态：${ord.status.uiLabel} · 方式：$orderTypeLabel(${ord.orderType})",
+                    text = tr(
+                        "状态：${ord.status.localizedLabel()} · 方式：$orderTypeLabel(${ord.orderType})",
+                        "Status: ${ord.status.localizedLabel()} · Type: $orderTypeLabel"
+                    ),
                     style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
                     color = colors.textPrimary
                 )
+                val isChinese = isChineseUi()
                 Text(
-                    text = "委托数量：${ord.requestedQuantity} 股（已成 ${ord.filledQuantity} 股，剩余 ${ord.remainingQuantity} 股）\n" +
-                        "参考价：¥${fmt2(ord.referencePrice)} · 预计价：¥${fmt2(ord.expectedPrice)}" +
-                        (ord.limitPrice?.let { " · 限价：¥${fmt2(it)}" } ?: "") +
-                        (ord.executedPrice?.let { " · 成交均价：¥${fmt2(it)}" } ?: "") + "\n" +
-                        "决策日：${ord.decisionDate} · 生效日：${ord.effectiveTradeDate} · 有效期至：${ord.expireDate}\n" +
-                        "规则：${ord.executionRuleVersion} · 费率：${ord.feeConfigVersion}\n" +
-                        "决策 ID：${ord.decisionId}",
+                    text = if (isChinese) {
+                        "委托数量：${ord.requestedQuantity} 股（已成 ${ord.filledQuantity} 股，剩余 ${ord.remainingQuantity} 股）\n" +
+                            "参考价：¥${fmt2(ord.referencePrice)} · 预计价：¥${fmt2(ord.expectedPrice)}" +
+                            (ord.limitPrice?.let { " · 限价：¥${fmt2(it)}" } ?: "") +
+                            (ord.executedPrice?.let { " · 成交均价：¥${fmt2(it)}" } ?: "") + "\n" +
+                            "决策日：${ord.decisionDate} · 生效日：${ord.effectiveTradeDate} · 有效期至：${ord.expireDate}\n" +
+                            "规则：${ord.executionRuleVersion} · 费率：${ord.feeConfigVersion}\n" +
+                            "决策 ID：${ord.decisionId}"
+                    } else {
+                        "Qty: ${ord.requestedQuantity} sh (Filled ${ord.filledQuantity}, Rem ${ord.remainingQuantity})\n" +
+                            "Ref: ¥${fmt2(ord.referencePrice)} · Est: ¥${fmt2(ord.expectedPrice)}" +
+                            (ord.limitPrice?.let { " · Limit: ¥${fmt2(it)}" } ?: "") +
+                            (ord.executedPrice?.let { " · Fill Avg: ¥${fmt2(it)}" } ?: "") + "\n" +
+                            "Decision: ${ord.decisionDate} · Effective: ${ord.effectiveTradeDate} · Exp: ${ord.expireDate}\n" +
+                            "Rules: ${ord.executionRuleVersion} · Fees: ${ord.feeConfigVersion}\n" +
+                            "Decision ID: ${ord.decisionId}"
+                    },
                     style = CodeTextStyle.copy(fontSize = 11.sp, lineHeight = 18.sp),
                     color = colors.textSecondary
                 )
@@ -637,7 +672,7 @@ fun OrderDetailDialog(
                             .padding(8.dp)
                     ) {
                         Text(
-                            text = "原因说明：${ord.rejectReason}",
+                            text = tr("原因说明：${ord.rejectReason}", "Reason: ${ord.rejectReason}"),
                             style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 17.sp),
                             color = WarningAmber
                         )
@@ -647,14 +682,14 @@ fun OrderDetailDialog(
                 if (detail.events.isNotEmpty()) {
                     FintechHairline()
                     Text(
-                        text = "状态流转追踪",
+                        text = tr("状态流转追踪", "Status Audit Trail"),
                         style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
                         color = colors.textPrimary
                     )
                     detail.events.forEach { ev ->
                         Column(modifier = Modifier.padding(vertical = 2.dp)) {
                             Text(
-                                text = "${ev.fromStatus?.uiLabel ?: "新建"} → ${ev.toStatus.uiLabel}  (${ev.createdAt.take(19)})",
+                                text = "${ev.fromStatus?.localizedLabel() ?: tr("新建", "New")} → ${ev.toStatus.localizedLabel()}  (${ev.createdAt.take(19)})",
                                 style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
                                 color = colors.textPrimary
                             )
@@ -670,16 +705,23 @@ fun OrderDetailDialog(
                 if (detail.fills.isNotEmpty()) {
                     FintechHairline()
                     Text(
-                        text = "成交凭证",
+                        text = tr("成交凭证", "Execution Fills"),
                         style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
                         color = colors.textPrimary
                     )
                     detail.fills.forEach { fill ->
                         Text(
-                            text = "${fill.tradeDate} 成交 ${fill.filledQuantity} 股 @ ¥${fmt2(fill.fillPrice)}，" +
-                                "金额 ¥${fmt2(fill.grossAmount)}，费用 ¥${fmt2(fill.totalFees)}" +
-                                "（佣 ¥${fmt2(fill.commission)} / 税 ¥${fmt2(fill.stampDuty)} / 过 ¥${fmt2(fill.transferFee)}）\n" +
-                                "快照：${fill.marketDataSnapshotId}",
+                            text = if (isChinese) {
+                                "${fill.tradeDate} 成交 ${fill.filledQuantity} 股 @ ¥${fmt2(fill.fillPrice)}，" +
+                                    "金额 ¥${fmt2(fill.grossAmount)}，费用 ¥${fmt2(fill.totalFees)}" +
+                                    "（佣 ¥${fmt2(fill.commission)} / 税 ¥${fmt2(fill.stampDuty)} / 过 ¥${fmt2(fill.transferFee)}）\n" +
+                                    "快照：${fill.marketDataSnapshotId}"
+                            } else {
+                                "${fill.tradeDate} Filled ${fill.filledQuantity} sh @ ¥${fmt2(fill.fillPrice)}, " +
+                                    "Gross ¥${fmt2(fill.grossAmount)}, Fees ¥${fmt2(fill.totalFees)} " +
+                                    "(Comm ¥${fmt2(fill.commission)} / Tax ¥${fmt2(fill.stampDuty)} / Xfer ¥${fmt2(fill.transferFee)})\n" +
+                                    "Snapshot: ${fill.marketDataSnapshotId}"
+                            },
                             style = CodeTextStyle.copy(fontSize = 11.sp, lineHeight = 17.sp),
                             color = colors.textSecondary
                         )
@@ -691,19 +733,19 @@ fun OrderDetailDialog(
             val cancellable = ord.status == PaperOrderStatus.PENDING || ord.status == PaperOrderStatus.PARTIALLY_FILLED
             if (cancellable) {
                 Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.stockUp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.statusError),
                     shape = RoundedCornerShape(6.dp),
                     onClick = { onCancelOrder(ord.id) }
                 ) {
-                    Text(if (ord.status == PaperOrderStatus.PARTIALLY_FILLED) "撤销余单" else "撤销委托")
+                    Text(if (ord.status == PaperOrderStatus.PARTIALLY_FILLED) tr("撤销余单", "Cancel Remainder") else tr("撤销委托", "Cancel Order"))
                 }
             } else {
-                TextButton(onClick = onDismiss) { Text("关闭", color = colors.textPrimary) }
+                TextButton(onClick = onDismiss) { Text(tr("关闭", "Close"), color = colors.textPrimary) }
             }
         },
         dismissButton = {
             if (ord.status == PaperOrderStatus.PENDING || ord.status == PaperOrderStatus.PARTIALLY_FILLED) {
-                TextButton(onClick = onDismiss) { Text("关闭", color = colors.textSecondary) }
+                TextButton(onClick = onDismiss) { Text(tr("关闭", "Close"), color = colors.textSecondary) }
             }
         }
     )
@@ -756,8 +798,8 @@ private fun PromptProfileDropdown(
         )
         Box(modifier = Modifier.fillMaxWidth()) {
             FintechDropdownTrigger(
-                primaryText = selected.uiLabel,
-                secondaryText = selected.shortDesc,
+                primaryText = selected.localizedLabel(),
+                secondaryText = selected.localizedDesc(),
                 accentBorder = expanded,
                 onClick = { expanded = true }
             )
@@ -772,7 +814,7 @@ private fun PromptProfileDropdown(
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = profile.uiLabel,
+                                    text = profile.localizedLabel(),
                                     style = NumericStyle.copy(
                                         fontSize = 12.sp,
                                         fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal
@@ -780,7 +822,7 @@ private fun PromptProfileDropdown(
                                     color = if (isSel) BrandPrimary else colors.textPrimary
                                 )
                                 Text(
-                                    text = profile.shortDesc,
+                                    text = profile.localizedDesc(),
                                     style = CodeTextStyle.copy(fontSize = 10.sp),
                                     color = colors.textMuted,
                                     maxLines = 2,
@@ -824,7 +866,7 @@ private fun LlmProfileBindingDropdown(
                 color = colors.textPrimary
             )
             Text(
-                text = "+ 新增模型",
+                text = tr("+ 新增模型", "+ Add Model"),
                 style = BadgeTextStyle.copy(fontSize = 11.sp),
                 color = BrandPrimary,
                 modifier = Modifier
@@ -833,12 +875,14 @@ private fun LlmProfileBindingDropdown(
             )
         }
         Box(modifier = Modifier.fillMaxWidth()) {
+            val followGlobalText = tr("跟随全局默认模型", "Follow Global Default")
+            val missingKeyText = tr("未填 API Key", "Missing API Key")
             FintechDropdownTrigger(
-                primaryText = selectedProfile?.name ?: "跟随全局默认模型",
+                primaryText = selectedProfile?.name ?: followGlobalText,
                 secondaryText = selectedProfile?.let {
-                    if (it.isConfigured) it.displayModelTag else "${it.displayModelTag} · 未填 API Key"
-                } ?: "当前全局：$defaultLlmLabel",
-                badgeText = selectedProfile?.dialect?.shortLabel ?: "全局",
+                    if (it.isConfigured) it.displayModelTag else "${it.displayModelTag} · $missingKeyText"
+                } ?: "${tr("当前全局", "Global")}: $defaultLlmLabel",
+                badgeText = selectedProfile?.dialect?.shortLabel ?: tr("全局", "Default"),
                 badgeColor = if (selectedProfile != null && !selectedProfile.isConfigured) WarningAmber else AiAccent,
                 accentBorder = expanded,
                 onClick = { expanded = true }
@@ -853,7 +897,7 @@ private fun LlmProfileBindingDropdown(
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             Text(
-                                text = "跟随全局默认模型",
+                                text = followGlobalText,
                                 style = NumericStyle.copy(
                                     fontSize = 12.sp,
                                     fontWeight = if (followDefault) FontWeight.SemiBold else FontWeight.Normal
@@ -890,7 +934,7 @@ private fun LlmProfileBindingDropdown(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (lp.isConfigured) lp.displayModelTag else "${lp.displayModelTag} · 缺 API Key",
+                                    text = if (lp.isConfigured) lp.displayModelTag else "${lp.displayModelTag} · $missingKeyText",
                                     style = CodeTextStyle.copy(fontSize = 10.sp),
                                     color = if (lp.isConfigured) colors.textMuted else WarningAmber,
                                     maxLines = 1,
@@ -908,7 +952,7 @@ private fun LlmProfileBindingDropdown(
                 DropdownMenuItem(
                     text = {
                         Text(
-                            text = "+ 添加新厂商 / 模型方案...",
+                            text = tr("+ 添加新厂商 / 模型方案...", "+ Add Provider / Model…"),
                             style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
                             color = BrandPrimary
                         )

@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppLocaleHelper.syncDefaultLocale(this)
         val initialPrefs = AppUiPrefsStorage.load(this)
         val initialBarDark = initialPrefs.themeMode != ThemeMode.LIGHT
         val initialBarStyle = if (initialBarDark) {

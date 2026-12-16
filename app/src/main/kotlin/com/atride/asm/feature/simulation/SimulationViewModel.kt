@@ -18,6 +18,7 @@ import com.atride.asm.feature.simulation.model.FillPnlFilter
 import com.atride.asm.feature.simulation.model.SimulationUiEffect
 import com.atride.asm.feature.simulation.model.SimulationUiIntent
 import com.atride.asm.feature.simulation.model.SimulationUiState
+import com.atride.asm.ui.i18n.trRuntime
 import com.atride.asm.feature.simulation.model.TradeSideFilter
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -141,7 +142,7 @@ class SimulationViewModel(
         baseUrl: String,
         dialect: com.atride.asm.data.ai.LlmProviderDialect
     ): Result<List<String>> = aiAnalysisService?.fetchAvailableModels(apiKey, baseUrl, dialect)
-        ?: Result.failure(IllegalStateException("在线拉取服务未初始化"))
+        ?: Result.failure(IllegalStateException(trRuntime("在线拉取服务未初始化", "Model fetcher service not initialized")))
 
     private suspend fun quickAddLlmProfile(profile: LlmProviderProfile, makeDefault: Boolean) {
         val store = aiConfigStore ?: return
@@ -158,7 +159,14 @@ class SimulationViewModel(
                 quickLlmTestSuccess = null
             )
         }
-        sendEffect(SimulationUiEffect.ShowToast("已新增模型方案「${saved?.name ?: profile.name}」，已自动选中"))
+        sendEffect(
+            SimulationUiEffect.ShowToast(
+                trRuntime(
+                    "已新增模型方案「${saved?.name ?: profile.name}」，已自动选中",
+                    "Added model profile \"${saved?.name ?: profile.name}\" and selected it"
+                )
+            )
+        )
     }
 
     private suspend fun testQuickLlmProfile(profile: LlmProviderProfile) {
@@ -166,7 +174,10 @@ class SimulationViewModel(
         setState {
             copy(
                 isTestingQuickLlm = true,
-                quickLlmTestMessage = "正在测试 ${profile.dialect.shortLabel}（${profile.normalizedModel}）...",
+                quickLlmTestMessage = trRuntime(
+                    "正在测试 ${profile.dialect.shortLabel}（${profile.normalizedModel}）...",
+                    "Testing ${profile.dialect.shortLabel} (${profile.normalizedModel})…"
+                ),
                 quickLlmTestSuccess = null
             )
         }
@@ -194,7 +205,10 @@ class SimulationViewModel(
                 setState {
                     copy(
                         isTestingQuickLlm = false,
-                        quickLlmTestMessage = "测试失败：${err.message ?: "请检查网络或 API Key"}",
+                        quickLlmTestMessage = trRuntime(
+                            "测试失败：${err.message ?: "请检查网络或 API Key"}",
+                            "Test failed: ${err.message ?: "Check network or API Key"}"
+                        ),
                         quickLlmTestSuccess = false
                     )
                 }
@@ -326,9 +340,15 @@ class SimulationViewModel(
             }
             is ApiResult.Error -> {
                 val hint = if (res.message.contains("404")) {
-                    "检测到 Termux 中运行的仍是旧版 agent-server（HTTP 404）。请先 Ctrl+C 停止旧服务，再覆盖新版 agent-server-all.jar 并重启。"
+                    trRuntime(
+                        "检测到 Termux 中运行的仍是旧版 agent-server（HTTP 404）。请先 Ctrl+C 停止旧服务，再覆盖新版 agent-server-all.jar 并重启。",
+                        "Outdated agent-server detected (HTTP 404). Please restart Termux with the latest agent-server-all.jar."
+                    )
                 } else {
-                    "无法连接 Agent 模拟服务（${res.message}）。请确认 Termux 已运行 sh ~/agent-server/start-termux.sh。"
+                    trRuntime(
+                        "无法连接 Agent 模拟服务（${res.message}）。请确认 Termux 已运行 sh ~/agent-server/start-termux.sh。",
+                        "Cannot connect to Agent Server (${res.message}). Verify the server is running."
+                    )
                 }
                 val hasExistingDashboard = currentState.dashboard != null
                 setState {
@@ -340,7 +360,7 @@ class SimulationViewModel(
                     )
                 }
                 if (isSwitch && hasExistingDashboard) {
-                    sendEffect(SimulationUiEffect.ShowToast("切换策略失败：${res.message}"))
+                    sendEffect(SimulationUiEffect.ShowToast(trRuntime("切换策略失败：${res.message}", "Failed to switch portfolio: ${res.message}")))
                 }
             }
             ApiResult.Loading -> Unit
@@ -383,23 +403,23 @@ class SimulationViewModel(
 
     private suspend fun switchMode(mode: PortfolioMode) {
         val pfId = currentState.dashboard?.portfolio?.id ?: return
-        setState { copy(isActionRunning = true, actionStatusText = "切换模式中...") }
+        setState { copy(isActionRunning = true, actionStatusText = trRuntime("切换模式中...", "Switching mode…")) }
         when (val res = paperTradingRepository.updateConfig(portfolioId = pfId, mode = mode)) {
             is ApiResult.Success -> {
                 setState { copy(isActionRunning = false, actionStatusText = null) }
-                sendEffect(SimulationUiEffect.ShowToast("已切换为「${mode.uiLabel}」模式（不影响历史成交）"))
+                sendEffect(SimulationUiEffect.ShowToast(trRuntime("已切换为「${mode.uiLabel}」模式（不影响历史成交）", "Switched to ${mode.name} mode")))
                 loadDashboard(showSpinner = false)
             }
             is ApiResult.Error -> {
                 setState { copy(isActionRunning = false, actionStatusText = null) }
-                sendEffect(SimulationUiEffect.ShowToast("切换失败：${res.message}"))
+                sendEffect(SimulationUiEffect.ShowToast(trRuntime("切换失败：${res.message}", "Switch failed: ${res.message}")))
             }
             ApiResult.Loading -> Unit
         }
     }
 
     private suspend fun createExperimentPortfolio(intent: SimulationUiIntent.CreateExperimentPortfolio) {
-        setState { copy(isActionRunning = true, actionStatusText = "创建新对照实验账户...") }
+        setState { copy(isActionRunning = true, actionStatusText = trRuntime("创建新对照实验账户...", "Creating Arena portfolio…")) }
         syncLlmProfilesSilently()
         when (
             val res = paperTradingRepository.createPortfolio(
@@ -419,12 +439,19 @@ class SimulationViewModel(
                         selectedPortfolioId = res.data.id
                     )
                 }
-                sendEffect(SimulationUiEffect.ShowToast("已创建对照账户「${res.data.name}」（¥${String.format("%.0f", res.data.initialCash)}）"))
+                sendEffect(
+                    SimulationUiEffect.ShowToast(
+                        trRuntime(
+                            "已创建对照账户「${res.data.name}」（¥${String.format("%.0f", res.data.initialCash)}）",
+                            "Created portfolio \"${res.data.name}\" (¥${String.format("%.0f", res.data.initialCash)})"
+                        )
+                    )
+                )
                 loadDashboard(showSpinner = false, portfolioId = res.data.id)
             }
             is ApiResult.Error -> {
                 setState { copy(isActionRunning = false, actionStatusText = null) }
-                sendEffect(SimulationUiEffect.ShowToast("创建失败：${res.message}"))
+                sendEffect(SimulationUiEffect.ShowToast(trRuntime("创建失败：${res.message}", "Create failed: ${res.message}")))
             }
             ApiResult.Loading -> Unit
         }
@@ -432,7 +459,7 @@ class SimulationViewModel(
 
     private suspend fun saveSettings(intent: SimulationUiIntent.SavePortfolioSettings) {
         val pfId = currentState.dashboard?.portfolio?.id ?: return
-        setState { copy(isActionRunning = true, actionStatusText = "保存策略、模型与风控配置...") }
+        setState { copy(isActionRunning = true, actionStatusText = trRuntime("保存策略、模型与风控配置...", "Saving strategy, model & risk settings…")) }
         syncLlmProfilesSilently()
         when (
             val res = paperTradingRepository.updateConfig(
@@ -455,12 +482,12 @@ class SimulationViewModel(
                         isSettingsDialogVisible = false
                     )
                 }
-                sendEffect(SimulationUiEffect.ShowToast("模拟账户配置已更新（仅对后续新订单生效）"))
+                sendEffect(SimulationUiEffect.ShowToast(trRuntime("模拟账户配置已更新（仅对后续新订单生效）", "Portfolio settings updated (applies to new orders)")))
                 loadDashboard(showSpinner = false)
             }
             is ApiResult.Error -> {
                 setState { copy(isActionRunning = false, actionStatusText = null) }
-                sendEffect(SimulationUiEffect.ShowToast("保存失败：${res.message}"))
+                sendEffect(SimulationUiEffect.ShowToast(trRuntime("保存失败：${res.message}", "Save failed: ${res.message}")))
             }
             ApiResult.Loading -> Unit
         }
@@ -468,7 +495,7 @@ class SimulationViewModel(
 
     private suspend fun resetPortfolio(initialCash: Double, name: String) {
         val pfId = currentState.dashboard?.portfolio?.id ?: return
-        setState { copy(isActionRunning = true, actionStatusText = "归档旧账户并初始化新账户...") }
+        setState { copy(isActionRunning = true, actionStatusText = trRuntime("归档旧账户并初始化新账户...", "Archiving and resetting portfolio…")) }
         when (val res = paperTradingRepository.resetPortfolio(pfId, initialCash, name.takeIf { it.isNotBlank() })) {
             is ApiResult.Success -> {
                 setState {
@@ -479,12 +506,19 @@ class SimulationViewModel(
                         selectedPortfolioId = res.data.id
                     )
                 }
-                sendEffect(SimulationUiEffect.ShowToast("已重置模拟账户，新初始本金 ¥${String.format("%.2f", res.data.initialCash)}"))
+                sendEffect(
+                    SimulationUiEffect.ShowToast(
+                        trRuntime(
+                            "已重置模拟账户，新初始本金 ¥${String.format("%.2f", res.data.initialCash)}",
+                            "Portfolio reset with initial capital ¥${String.format("%.2f", res.data.initialCash)}"
+                        )
+                    )
+                )
                 loadDashboard(showSpinner = false, portfolioId = res.data.id)
             }
             is ApiResult.Error -> {
                 setState { copy(isActionRunning = false, actionStatusText = null) }
-                sendEffect(SimulationUiEffect.ShowToast("重置失败：${res.message}"))
+                sendEffect(SimulationUiEffect.ShowToast(trRuntime("重置失败：${res.message}", "Reset failed: ${res.message}")))
             }
             ApiResult.Loading -> Unit
         }
@@ -493,19 +527,22 @@ class SimulationViewModel(
     private suspend fun settleOrders() {
         val pfId = currentState.dashboard?.portfolio?.id ?: return
         if (currentState.isActionRunning) return
-        setState { copy(isActionRunning = true, actionStatusText = "按真实交易时段行情撮合待执行委托...") }
+        setState { copy(isActionRunning = true, actionStatusText = trRuntime("按真实交易时段行情撮合待执行委托...", "Matching pending orders against live quotes…")) }
         when (val res = paperTradingRepository.settlePendingOrders(pfId)) {
             is ApiResult.Success -> {
                 val r = res.data
                 setState { copy(isActionRunning = false, actionStatusText = null) }
                 val summary = if (r.checkedPendingCount == 0) {
-                    "当前暂无待执行模拟委托"
+                    trRuntime("当前暂无待执行模拟委托", "No pending orders to settle")
                 } else {
                     val firstHint = r.details.firstOrNull()?.takeIf { r.filledCount == 0 && r.expiredCount == 0 }
                     if (firstHint != null) {
-                        "撮合检查：$firstHint"
+                        trRuntime("撮合检查：$firstHint", "Settlement check: $firstHint")
                     } else {
-                        "撮合完成：成交 ${r.filledCount} 笔，过期/拒绝 ${r.expiredCount} 笔，待执行 ${r.stillPendingCount} 笔"
+                        trRuntime(
+                            "撮合完成：成交 ${r.filledCount} 笔，过期/拒绝 ${r.expiredCount} 笔，待执行 ${r.stillPendingCount} 笔",
+                            "Settled: ${r.filledCount} filled, ${r.expiredCount} expired/rejected, ${r.stillPendingCount} pending"
+                        )
                     }
                 }
                 sendEffect(SimulationUiEffect.ShowToast(summary))
@@ -513,7 +550,7 @@ class SimulationViewModel(
             }
             is ApiResult.Error -> {
                 setState { copy(isActionRunning = false, actionStatusText = null) }
-                sendEffect(SimulationUiEffect.ShowToast("撮合失败：${res.message}"))
+                sendEffect(SimulationUiEffect.ShowToast(trRuntime("撮合失败：${res.message}", "Settlement failed: ${res.message}")))
             }
             ApiResult.Loading -> Unit
         }
@@ -522,20 +559,23 @@ class SimulationViewModel(
     private suspend fun refreshValuation() {
         val pfId = currentState.dashboard?.portfolio?.id ?: return
         if (currentState.isActionRunning) return
-        setState { copy(isActionRunning = true, actionStatusText = "拉取收盘价、沪深300快照与决策评估...") }
+        setState { copy(isActionRunning = true, actionStatusText = trRuntime("拉取收盘价、沪深300快照与决策评估...", "Updating valuation, CSI 300 benchmark & evaluations…")) }
         when (val res = paperTradingRepository.refreshValuation(pfId)) {
             is ApiResult.Success -> {
                 setState { copy(isActionRunning = false, actionStatusText = null) }
                 sendEffect(
                     SimulationUiEffect.ShowToast(
-                        "已更新 ${res.data.tradeDate} 估值快照与 ${res.data.updatedEvaluationsCount} 条决策评估"
+                        trRuntime(
+                            "已更新 ${res.data.tradeDate} 估值快照与 ${res.data.updatedEvaluationsCount} 条决策评估",
+                            "Updated ${res.data.tradeDate} valuation & ${res.data.updatedEvaluationsCount} evaluation(s)"
+                        )
                     )
                 )
                 loadDashboard(showSpinner = false)
             }
             is ApiResult.Error -> {
                 setState { copy(isActionRunning = false, actionStatusText = null) }
-                sendEffect(SimulationUiEffect.ShowToast("刷新估值失败：${res.message}"))
+                sendEffect(SimulationUiEffect.ShowToast(trRuntime("刷新估值失败：${res.message}", "Valuation refresh failed: ${res.message}")))
             }
             ApiResult.Loading -> Unit
         }
@@ -547,7 +587,7 @@ class SimulationViewModel(
         setState {
             copy(
                 isActionRunning = true,
-                actionStatusText = "AI 正在自主研究大盘、历史盈亏反馈与全市场活跃 A 股..."
+                actionStatusText = trRuntime("AI 正在自主研究大盘、历史盈亏反馈与全市场活跃 A 股...", "AI is researching market regime, history & active stocks…")
             )
         }
         val started = paperTradingRepository.startAutonomousCycle(portfolioId = pfId, maxCandidates = maxCandidates)
@@ -555,7 +595,7 @@ class SimulationViewModel(
             is ApiResult.Success -> started.data
             is ApiResult.Error -> {
                 setState { copy(isActionRunning = false, actionStatusText = null) }
-                sendEffect(SimulationUiEffect.ShowToast("启动 AI 自主研究失败：${started.message}"))
+                sendEffect(SimulationUiEffect.ShowToast(trRuntime("启动 AI 自主研究失败：${started.message}", "Failed to start autonomous cycle: ${started.message}")))
                 return
             }
             ApiResult.Loading -> return
@@ -563,7 +603,7 @@ class SimulationViewModel(
         setState {
             copy(
                 activeAutonomousCycle = latest,
-                actionStatusText = latest.summaryMessage ?: "AI 自主研究中..."
+                actionStatusText = latest.summaryMessage ?: trRuntime("AI 自主研究中...", "Autonomous research running…")
             )
         }
 
@@ -577,13 +617,13 @@ class SimulationViewModel(
                     setState {
                         copy(
                             activeAutonomousCycle = latest,
-                            actionStatusText = latest.summaryMessage ?: "${latest.status.uiLabel}..."
+                            actionStatusText = latest.summaryMessage ?: trRuntime("${latest.status.uiLabel}...", "${latest.status.name}...")
                         )
                     }
                 }
                 is ApiResult.Error -> {
                     setState { copy(isActionRunning = false, actionStatusText = null) }
-                    sendEffect(SimulationUiEffect.ShowToast("查询进度中断：${polled.message}"))
+                    sendEffect(SimulationUiEffect.ShowToast(trRuntime("查询进度中断：${polled.message}", "Polling interrupted: ${polled.message}")))
                     return
                 }
                 ApiResult.Loading -> Unit
@@ -600,7 +640,7 @@ class SimulationViewModel(
         }
         sendEffect(
             SimulationUiEffect.ShowToast(
-                latest.summaryMessage ?: latest.errorMessage ?: "AI 自主研究与持仓巡检已完成"
+                latest.summaryMessage ?: latest.errorMessage ?: trRuntime("AI 自主研究与持仓巡检已完成", "Autonomous research & portfolio check completed")
             )
         )
         loadDashboard(showSpinner = false, portfolioId = pfId)
@@ -611,7 +651,7 @@ class SimulationViewModel(
         setState {
             copy(
                 isActionRunning = true,
-                actionStatusText = "正在同步多模型方案并为全部对照账户启动今日研究..."
+                actionStatusText = trRuntime("正在同步多模型方案并为全部对照账户启动今日研究...", "Syncing model profiles and launching Arena run for all portfolios…")
             )
         }
         syncLlmProfilesSilently()
@@ -619,7 +659,7 @@ class SimulationViewModel(
             is ApiResult.Success -> res.data
             is ApiResult.Error -> {
                 setState { copy(isActionRunning = false, actionStatusText = null) }
-                sendEffect(SimulationUiEffect.ShowToast("全策略对照启动失败：${res.message}"))
+                sendEffect(SimulationUiEffect.ShowToast(trRuntime("全策略对照启动失败：${res.message}", "Arena run failed to start: ${res.message}")))
                 return
             }
             ApiResult.Loading -> return
@@ -633,14 +673,28 @@ class SimulationViewModel(
                 val r = paperTradingRepository.getAutonomousCycle(cid)
                 if (r is ApiResult.Success && r.data.isTerminal) done++
             }
-            setState { copy(actionStatusText = "多策略同场对照运行中（已完成 $done / ${cycleIds.size} 个实验账户）...") }
+            setState {
+                copy(
+                    actionStatusText = trRuntime(
+                        "多策略同场对照运行中（已完成 $done / ${cycleIds.size} 个实验账户）...",
+                        "Arena running ($done / ${cycleIds.size} portfolios completed)…"
+                    )
+                )
+            }
             if (done >= cycleIds.size) return@repeat
             delay(1_800L)
         }
 
         decisionRepository.syncLatestFromServer()
         setState { copy(isActionRunning = false, actionStatusText = null) }
-        sendEffect(SimulationUiEffect.ShowToast("全部 ${cycleIds.size} 个实验账户已完成 ${started.tradeDate} 独立决策，请在「复盘」查看横向对照榜"))
+        sendEffect(
+            SimulationUiEffect.ShowToast(
+                trRuntime(
+                    "全部 ${cycleIds.size} 个实验账户已完成 ${started.tradeDate} 独立决策，请在「复盘」查看横向对照榜",
+                    "All ${cycleIds.size} portfolios completed ${started.tradeDate} Arena run. Check Review tab."
+                )
+            )
+        )
         loadDashboard(showSpinner = false, portfolioId = currentState.selectedPortfolioId)
     }
 
@@ -648,23 +702,23 @@ class SimulationViewModel(
         if (currentState.isActionRunning) return
         val stocks = runCatching { watchlistRepository.getWatchlist().first() }.getOrDefault(emptyList())
         if (stocks.isEmpty()) {
-            sendEffect(SimulationUiEffect.ShowToast("自选股列表为空，请先在「自选」页添加 A 股"))
+            sendEffect(SimulationUiEffect.ShowToast(trRuntime("自选股列表为空，请先在「自选」页添加 A 股", "Watchlist is empty. Add stocks first.")))
             return
         }
-        setState { copy(isActionRunning = true, actionStatusText = "提交全自选 Agent 并发分析...") }
+        setState { copy(isActionRunning = true, actionStatusText = trRuntime("提交全自选 Agent 并发分析...", "Submitting watchlist batch analysis…")) }
         val summary = decisionRepository.analyzeWatchlistViaAgent(
             stocks = stocks,
             triggerType = AnalysisTriggerType.DAILY_AUTO,
             onProgress = { completed, total, current ->
-                setState { copy(actionStatusText = "全自选并发研究 ($completed/$total) · $current") }
+                setState { copy(actionStatusText = trRuntime("全自选并发研究 ($completed/$total) · $current", "Watchlist batch ($completed/$total) · $current")) }
             }
         )
         setState { copy(isActionRunning = false, actionStatusText = null) }
         val msg = buildString {
-            append("${summary.decisionDate} 批量完成：")
-            if (summary.validCount > 0) append("新决策 ${summary.validCount} ")
-            if (summary.idempotentSkippedCount > 0) append("复用 ${summary.idempotentSkippedCount} ")
-            if (summary.failedCount > 0) append("失败 ${summary.failedCount} ")
+            append(trRuntime("${summary.decisionDate} 批量完成：", "${summary.decisionDate} batch done: "))
+            if (summary.validCount > 0) append(trRuntime("新决策 ${summary.validCount} ", "new ${summary.validCount} "))
+            if (summary.idempotentSkippedCount > 0) append(trRuntime("复用 ${summary.idempotentSkippedCount} ", "cached ${summary.idempotentSkippedCount} "))
+            if (summary.failedCount > 0) append(trRuntime("失败 ${summary.failedCount} ", "failed ${summary.failedCount} "))
             if (summary.firstError != null && summary.failedCount > 0) append("· ${summary.firstError}")
         }.trim()
         sendEffect(SimulationUiEffect.ShowToast(msg))
@@ -680,7 +734,7 @@ class SimulationViewModel(
             }
             is ApiResult.Error -> {
                 setState { copy(isLoadingOrderDetail = false) }
-                sendEffect(SimulationUiEffect.ShowToast("读取委托轨迹失败：${res.message}"))
+                sendEffect(SimulationUiEffect.ShowToast(trRuntime("读取委托轨迹失败：${res.message}", "Failed to load order audit: ${res.message}")))
             }
             ApiResult.Loading -> Unit
         }
@@ -688,7 +742,7 @@ class SimulationViewModel(
 
     private suspend fun cancelOrder(orderId: String) {
         val pfId = currentState.dashboard?.portfolio?.id ?: return
-        setState { copy(isActionRunning = true, actionStatusText = "撤销委托并解冻资金...") }
+        setState { copy(isActionRunning = true, actionStatusText = trRuntime("撤销委托并解冻资金...", "Cancelling order & releasing cash…")) }
         when (val res = paperTradingRepository.cancelOrder(pfId, orderId)) {
             is ApiResult.Success -> {
                 setState {
@@ -698,12 +752,19 @@ class SimulationViewModel(
                         selectedOrderDetail = null
                     )
                 }
-                sendEffect(SimulationUiEffect.ShowToast("已撤销 ${res.data.stockName} 模拟委托并释放冻结资金"))
+                sendEffect(
+                    SimulationUiEffect.ShowToast(
+                        trRuntime(
+                            "已撤销 ${res.data.stockName} 模拟委托并释放冻结资金",
+                            "Cancelled ${res.data.stockName} order & released frozen cash"
+                        )
+                    )
+                )
                 loadDashboard(showSpinner = false)
             }
             is ApiResult.Error -> {
                 setState { copy(isActionRunning = false, actionStatusText = null) }
-                sendEffect(SimulationUiEffect.ShowToast("撤单失败：${res.message}"))
+                sendEffect(SimulationUiEffect.ShowToast(trRuntime("撤单失败：${res.message}", "Cancel failed: ${res.message}")))
             }
             ApiResult.Loading -> Unit
         }
@@ -715,7 +776,7 @@ class SimulationViewModel(
         setState {
             copy(
                 isActionRunning = true,
-                actionStatusText = "AI 正在对照真实账本生成即时复盘报告..."
+                actionStatusText = trRuntime("AI 正在对照真实账本生成即时复盘报告...", "Generating instant AI self-review from ledger…")
             )
         }
         when (val res = paperTradingRepository.triggerManualSelfReview(pfId)) {
@@ -723,7 +784,10 @@ class SimulationViewModel(
                 setState { copy(isActionRunning = false, actionStatusText = null) }
                 sendEffect(
                     SimulationUiEffect.ShowToast(
-                        "已完成 ${res.data.tradeDate} 即时复盘（自评 ${res.data.selfScore} 分）"
+                        trRuntime(
+                            "已完成 ${res.data.tradeDate} 即时复盘（自评 ${res.data.selfScore} 分）",
+                            "Completed ${res.data.tradeDate} self-review (Score ${res.data.selfScore})"
+                        )
                     )
                 )
                 loadDashboard(showSpinner = false, portfolioId = pfId)
@@ -731,7 +795,7 @@ class SimulationViewModel(
             is ApiResult.Error -> {
                 android.util.Log.w("SimulationViewModel", "triggerManualSelfReview failed: ${res.message}")
                 setState { copy(isActionRunning = false, actionStatusText = null) }
-                sendEffect(SimulationUiEffect.ShowToast("立即复盘失败：${res.message}"))
+                sendEffect(SimulationUiEffect.ShowToast(trRuntime("立即复盘失败：${res.message}", "Self-review failed: ${res.message}")))
             }
             ApiResult.Loading -> Unit
         }

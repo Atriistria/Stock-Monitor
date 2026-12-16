@@ -71,6 +71,9 @@ import com.atride.asm.core.model.StockAnnouncementItem
 import com.atride.asm.ui.ComponentThemePreviews
 import com.atride.asm.ui.PreviewFixtures
 import com.atride.asm.ui.StockMonitorAdaptiveThemePreview
+import com.atride.asm.ui.i18n.isChineseUi
+import com.atride.asm.ui.i18n.tr
+import com.atride.asm.ui.i18n.trRuntime
 import com.atride.asm.ui.theme.AiAccent
 import com.atride.asm.ui.theme.AiAccentContainer
 import com.atride.asm.ui.theme.AppIcons
@@ -115,7 +118,7 @@ fun AnnouncementDocumentDialog(
             runCatching {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
             }.onFailure {
-                Toast.makeText(context, "未找到可用浏览器打开链接", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, trRuntime("未找到可用浏览器打开链接", "No browser app found to open link"), Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -150,7 +153,7 @@ fun AnnouncementDocumentDialog(
                     IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
                         Icon(
                             imageVector = AppIcons.ArrowBack,
-                            contentDescription = "返回",
+                            contentDescription = tr("返回", "Back"),
                             tint = colors.textPrimary,
                             modifier = Modifier.size(20.dp)
                         )
@@ -167,11 +170,12 @@ fun AnnouncementDocumentDialog(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val isChinese = isChineseUi()
                         val meta = buildString {
                             append(item.publishDate)
                             if (item.sourceName.isNotBlank()) append(" · ${item.sourceName}")
-                            if (totalPages > 0) append(" · 共 $totalPages 页")
-                            else if (content is AnnouncementDocumentContent.PlainText) append(" · 正文")
+                            if (totalPages > 0) append(if (isChinese) " · 共 $totalPages 页" else " · $totalPages pages")
+                            else if (content is AnnouncementDocumentContent.PlainText) append(if (isChinese) " · 正文" else " · Text")
                         }
                         Text(
                             text = meta,
@@ -190,7 +194,7 @@ fun AnnouncementDocumentDialog(
                             .padding(horizontal = 8.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = "问 AI",
+                            text = tr("问 AI", "Ask AI"),
                             style = BadgeTextStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
                             color = AiAccent
                         )
@@ -205,7 +209,7 @@ fun AnnouncementDocumentDialog(
                             .padding(horizontal = 7.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = "外链",
+                            text = tr("外链", "Web"),
                             style = BadgeTextStyle.copy(fontSize = 10.sp),
                             color = colors.textSecondary
                         )
@@ -233,7 +237,7 @@ fun AnnouncementDocumentDialog(
                                 modifier = Modifier.size(28.dp)
                             )
                             Text(
-                                text = "正在加载公告原文...",
+                                text = tr("正在加载公告原文...", "Loading filing document…"),
                                 style = CodeTextStyle.copy(fontSize = 12.sp),
                                 color = colors.textSecondary
                             )
@@ -249,7 +253,7 @@ fun AnnouncementDocumentDialog(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
-                                text = error ?: "未能加载公告正文",
+                                text = error ?: tr("未能加载公告正文", "Failed to load document"),
                                 style = NumericStyle.copy(fontSize = 13.sp, lineHeight = 19.sp),
                                 color = colors.textSecondary
                             )
@@ -262,7 +266,7 @@ fun AnnouncementDocumentDialog(
                                         .padding(horizontal = 16.dp, vertical = 8.dp)
                                 ) {
                                     Text(
-                                        text = "重试加载",
+                                        text = tr("重试加载", "Retry"),
                                         style = BadgeTextStyle.copy(fontSize = 12.sp),
                                         color = Color.White
                                     )
@@ -276,7 +280,7 @@ fun AnnouncementDocumentDialog(
                                         .padding(horizontal = 14.dp, vertical = 8.dp)
                                 ) {
                                     Text(
-                                        text = "浏览器打开",
+                                        text = tr("浏览器打开", "Open in Browser"),
                                         style = BadgeTextStyle.copy(fontSize = 12.sp),
                                         color = colors.textPrimary
                                     )
@@ -374,7 +378,7 @@ private fun NativePdfReaderPane(
             openError = null
             onPageCountKnown(h.pageCount)
         }.onFailure { err ->
-            openError = err.message ?: "PDF 渲染器打开失败"
+            openError = err.message ?: trRuntime("PDF 渲染器打开失败", "Failed to open PDF renderer")
         }
     }
 
@@ -393,7 +397,7 @@ private fun NativePdfReaderPane(
                 modifier = Modifier.padding(24.dp)
             ) {
                 Text(
-                    text = "PDF 渲染失败：$openError",
+                    text = tr("PDF 渲染失败：$openError", "PDF render failed: $openError"),
                     style = CodeTextStyle.copy(fontSize = 12.sp),
                     color = colors.textSecondary
                 )
@@ -406,7 +410,7 @@ private fun NativePdfReaderPane(
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
                     Text(
-                        text = "使用外部应用打开",
+                        text = tr("使用外部应用打开", "Open Externally"),
                         style = BadgeTextStyle.copy(fontSize = 12.sp),
                         color = colors.textPrimary
                     )
@@ -481,7 +485,7 @@ private fun NativePdfReaderPane(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "第 $currentPage / ${pdf.pageCount} 页",
+                text = tr("第 $currentPage / ${pdf.pageCount} 页", "Page $currentPage / ${pdf.pageCount}"),
                 style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
                 color = colors.textPrimary
             )
@@ -582,13 +586,13 @@ private fun PdfPageCard(
             if (img != null) {
                 Image(
                     bitmap = img,
-                    contentDescription = "公告第 ${pageIndex + 1} 页",
+                    contentDescription = tr("公告第 ${pageIndex + 1} 页", "Page ${pageIndex + 1}"),
                     contentScale = ContentScale.FillBounds,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
                 Text(
-                    text = "第 ${pageIndex + 1} 页渲染中...",
+                    text = tr("第 ${pageIndex + 1} 页渲染中...", "Rendering page ${pageIndex + 1}…"),
                     style = CodeTextStyle.copy(fontSize = 11.sp),
                     color = Color(0xFF888888)
                 )

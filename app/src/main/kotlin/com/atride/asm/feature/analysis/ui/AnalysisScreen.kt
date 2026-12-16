@@ -78,6 +78,9 @@ import com.atride.asm.ui.ThemePreviews
 import com.atride.asm.ui.component.FintechHairline
 import com.atride.asm.ui.component.LlmProfilesManagerDialog
 import com.atride.asm.ui.component.StockSearchDialog
+import com.atride.asm.ui.i18n.isChineseUi
+import com.atride.asm.ui.i18n.tr
+import com.atride.asm.ui.i18n.trRuntime
 import com.atride.asm.ui.theme.AiAccent
 import com.atride.asm.ui.theme.AiAccentContainer
 import com.atride.asm.ui.theme.AppIcons
@@ -113,7 +116,11 @@ fun AnalysisScreen(
             }
             if (initialPrompt.isNotBlank()) {
                 viewModel.sendIntent(AnalysisUiIntent.UpdateInput(initialPrompt))
-                Toast.makeText(context, "已带入公告解读问题，点击发送即可询问 AI", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                context,
+                trRuntime("已带入公告解读问题，点击发送即可询问 AI", "Filing prompt loaded. Tap Send to ask AI."),
+                Toast.LENGTH_SHORT
+            ).show()
             }
         }
     }
@@ -183,16 +190,16 @@ fun AnalysisContent(
         val fullText = buildString {
             append(msg.content.trim())
             if (msg.structuredFacts.isNotEmpty()) {
-                append("\n\n关键数据依据：\n")
+                append(trRuntime("\n\n关键数据依据：\n", "\n\nKey Evidence:\n"))
                 msg.structuredFacts.forEach { append("• ").append(it).append('\n') }
             }
             if (!msg.uncertaintyNote.isNullOrBlank()) {
-                append("\n风险提示：").append(msg.uncertaintyNote)
+                append(trRuntime("\n风险提示：", "\nRisk Note: ")).append(msg.uncertaintyNote)
             }
         }.trim()
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        clipboard?.setPrimaryClip(ClipData.newPlainText("AI投研分析", fullText))
-        Toast.makeText(context, "已复制分析内容", Toast.LENGTH_SHORT).show()
+        clipboard?.setPrimaryClip(ClipData.newPlainText(trRuntime("AI投研分析", "AI Research"), fullText))
+        Toast.makeText(context, trRuntime("已复制分析内容", "Copied analysis"), Toast.LENGTH_SHORT).show()
     }
 
     LaunchedEffect(state.messages.size, state.isAnalyzing) {
@@ -255,7 +262,7 @@ fun AnalysisContent(
                                 )
                                 Icon(
                                     imageVector = AppIcons.Close,
-                                    contentDescription = "清除分析标的",
+                                    contentDescription = tr("清除分析标的", "Clear stock"),
                                     tint = AiAccent,
                                     modifier = Modifier
                                         .size(11.dp)
@@ -275,7 +282,7 @@ fun AnalysisContent(
                             ) {
                                 Icon(
                                     imageVector = AppIcons.Search,
-                                    contentDescription = "选择股票上下文",
+                                    contentDescription = tr("选择股票上下文", "Pick stock"),
                                     tint = colors.textSecondary,
                                     modifier = Modifier.size(10.dp)
                                 )
@@ -288,9 +295,12 @@ fun AnalysisContent(
                         }
                     }
                     val statusSubtitle = if (state.aiConfig.isConfigured) {
-                        "${state.aiConfig.displayModeLabel} · 实时量价与公告上下文"
+                        tr(
+                            "${state.aiConfig.displayModeLabel} · 实时量价与公告上下文",
+                            "${state.aiConfig.normalizedModel} · Live quotes & filings context"
+                        )
                     } else {
-                        "未配置 API Key · 本地演示模式"
+                        tr("未配置 API Key · 本地演示模式", "No API Key · Local demo mode")
                     }
                     Text(
                         text = statusSubtitle,
@@ -308,7 +318,7 @@ fun AnalysisContent(
                     ) {
                         Icon(
                             imageVector = AppIcons.Delete,
-                            contentDescription = "清空对话",
+                            contentDescription = tr("清空对话", "Clear chat"),
                             tint = colors.textSecondary,
                             modifier = Modifier.size(18.dp)
                         )
@@ -320,7 +330,7 @@ fun AnalysisContent(
                 ) {
                     Icon(
                         imageVector = AppIcons.Settings,
-                        contentDescription = "配置 DeepSeek API",
+                        contentDescription = tr("配置 AI 模型", "Configure AI models"),
                         tint = if (state.aiConfig.isConfigured) colors.textPrimary else WarningAmber,
                         modifier = Modifier.size(19.dp)
                     )
@@ -351,13 +361,13 @@ fun AnalysisContent(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = "尚未配置 DeepSeek API Key，当前使用本地模拟回复",
+                        text = tr("尚未配置 AI 模型 API Key，当前使用本地模拟回复", "No AI API Key configured; using local fallback"),
                         style = NumericStyle.copy(fontSize = 11.sp),
                         color = WarningAmber
                     )
                 }
                 Text(
-                    text = "去配置",
+                    text = tr("去配置", "Configure"),
                     style = BadgeTextStyle.copy(fontSize = 11.sp),
                     color = BrandPrimary,
                     modifier = Modifier
@@ -412,7 +422,7 @@ fun AnalysisContent(
                                 modelName = if (state.aiConfig.isConfigured) {
                                     state.aiConfig.normalizedModel
                                 } else {
-                                    "本地引擎"
+                                    stringResource(R.string.analysis_local_engine)
                                 }
                             )
                         }
@@ -460,7 +470,7 @@ fun AnalysisContent(
                                         .padding(16.dp)
                                 ) {
                                     Text(
-                                        text = "已开启全新投研对话。可点击顶部「选股」锁定个股，或直接点击下方快捷问题，系统将自动注入实时量价、近 20 日 K 线与近 14 日公司公告。",
+                                        text = stringResource(R.string.analysis_empty_hint),
                                         style = NumericStyle.copy(fontSize = 12.5.sp, lineHeight = 19.sp),
                                         color = colors.textSecondary
                                     )
@@ -482,7 +492,7 @@ fun AnalysisContent(
                                     modelName = if (state.aiConfig.isConfigured) {
                                         state.aiConfig.normalizedModel
                                     } else {
-                                        "本地引擎"
+                                        stringResource(R.string.analysis_local_engine)
                                     }
                                 )
                             }
@@ -513,12 +523,15 @@ fun AnalysisContent(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "结构化投研说明规范",
+                        text = tr("结构化投研说明规范", "Structured Research Standards"),
                         style = StockNameStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
                         color = colors.textPrimary
                     )
                     Text(
-                        text = "1. 客观事实与模型推论分离：提问前自动拉取东方财富实时报价、近 20 日 K 线及巨潮/东财近 14 日公告摘要，避免凭空编造行情。\n\n2. 时间严谨：明确标注行情基准时间、调用模型与生成时间。\n\n3. 合规边界：不输出真实交易指令，附带数据局限性与风险提示。",
+                        text = tr(
+                            "1. 客观事实与模型推论分离：提问前自动拉取东方财富实时报价、近 20 日 K 线及巨潮/东财近 14 日公告摘要，避免凭空编造行情。\n\n2. 时间严谨：明确标注行情基准时间、调用模型与生成时间。\n\n3. 合规边界：不输出真实交易指令，附带数据局限性与风险提示。",
+                            "1. Fact vs Inference: Injects live quotes, 20-day K-line bars, and 14-day filings before prompting to prevent hallucinated numbers.\n\n2. Timestamp Clarity: Labels quote timestamp, active model, and generation time.\n\n3. Compliance: Research only—no real-money execution directives."
+                        ),
                         style = NumericStyle.copy(fontSize = 13.sp, lineHeight = 20.sp),
                         color = colors.textSecondary
                     )
@@ -584,7 +597,7 @@ private fun AnalyzingBubble(modelName: String) {
                 .background(AiAccent)
         )
         Text(
-            text = "正在拉取最新盘口并由 $modelName 分析中...",
+            text = tr("正在拉取最新盘口并由 $modelName 分析中...", "Fetching latest quotes and analyzing with $modelName…"),
             style = NumericStyle.copy(fontSize = 12.sp),
             color = colors.textSecondary
         )
@@ -637,7 +650,7 @@ fun MessageBubble(
             if (message.structuredFacts.isNotEmpty()) {
                 FintechHairline()
                 Text(
-                    text = "关键数据依据",
+                    text = tr("关键数据依据", "Key Evidence"),
                     style = BadgeTextStyle.copy(fontSize = 11.sp),
                     color = AiAccent
                 )
@@ -657,7 +670,7 @@ fun MessageBubble(
                             if (message.stockSymbol != null) {
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "+监控",
+                                    text = tr("+监控", "+Alert"),
                                     style = BadgeTextStyle.copy(fontSize = 11.sp),
                                     color = BrandPrimary,
                                     modifier = Modifier.clickable {
@@ -719,7 +732,7 @@ fun MessageBubble(
                             .padding(horizontal = 7.dp, vertical = 2.dp)
                     ) {
                         Text(
-                            text = "复制",
+                            text = tr("复制", "Copy"),
                             style = BadgeTextStyle.copy(fontSize = 10.sp),
                             color = colors.textSecondary
                         )
@@ -737,12 +750,21 @@ fun QuickQuestionsRow(
     onQuestionClick: (String) -> Unit
 ) {
     val colors = FintechTheme.colors
+    val isChinese = isChineseUi()
+    val effectiveQuestions = remember(questions, isChinese) {
+        if (isChinese) questions else listOf(
+            "What are the key price-volume features today?",
+            "How do moving averages and 20-day range look?",
+            "What key risks should I watch in this setup?",
+            "How are the broad market and my watchlist performing?"
+        )
+    }
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 7.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(questions) { q ->
+        items(effectiveQuestions) { q ->
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -790,7 +812,7 @@ fun ChatInputField(
                 onValueChange = onInputChange,
                 placeholder = {
                     Text(
-                        text = "追问个股量价异动或输入代码（如 600519）...",
+                        text = tr("追问个股量价异动或输入代码（如 600519）...", "Ask about price/volume anomalies or enter symbol (e.g. 600519)…"),
                         style = NumericStyle.copy(fontSize = 13.sp),
                         color = colors.textMuted
                     )
@@ -811,7 +833,7 @@ fun ChatInputField(
             ) {
                 Icon(
                     imageVector = AppIcons.Send,
-                    contentDescription = "发送",
+                    contentDescription = tr("发送", "Send"),
                     tint = if (canSend) Color.White else colors.textMuted,
                     modifier = Modifier.size(18.dp)
                 )

@@ -107,6 +107,9 @@ import com.atride.asm.ui.component.FintechSegmentedTabs
 import com.atride.asm.ui.component.FintechShimmerRowSkeleton
 import com.atride.asm.ui.component.MarketBoardTag
 import com.atride.asm.ui.component.fintechRowClickable
+import com.atride.asm.ui.i18n.localizedDesc
+import com.atride.asm.ui.i18n.localizedLabel
+import com.atride.asm.ui.i18n.tr
 import com.atride.asm.ui.theme.AiAccent
 import com.atride.asm.ui.theme.AiAccentContainer
 import com.atride.asm.ui.theme.AppIcons
@@ -207,7 +210,10 @@ fun SimulationContent(
 
             dashboard == null -> {
                 DisconnectedPane(
-                    message = state.errorMessage ?: "无法连接模拟交易后端服务",
+                    message = state.errorMessage ?: tr(
+                        "无法连接模拟交易后端服务",
+                        "Unable to connect to the paper trading backend."
+                    ),
                     onRetry = { onIntent(SimulationUiIntent.Refresh) }
                 )
             }
@@ -521,7 +527,7 @@ private fun SimulationTerminalHeader(
                         .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = "虚拟资金",
+                        text = tr("虚拟资金", "PAPER"),
                         style = BadgeTextStyle.copy(fontSize = 9.sp),
                         color = WarningAmber
                     )
@@ -529,10 +535,11 @@ private fun SimulationTerminalHeader(
                 if (dashboard != null) {
                     val curArena = dashboard.arenaComparison.firstOrNull { it.portfolioId == dashboard.portfolio.id }
                     val modelShort = curArena?.boundModelLabel?.takeIf { it.isNotBlank() }
+                    val modeLabel = dashboard.portfolio.mode.localizedLabel()
                     val metaLabel = if (modelShort != null) {
-                        "${dashboard.portfolio.mode.uiLabel} · $modelShort"
+                        "$modeLabel · $modelShort"
                     } else {
-                        dashboard.portfolio.mode.uiLabel
+                        modeLabel
                     }
                     Text(
                         text = metaLabel,
@@ -552,7 +559,7 @@ private fun SimulationTerminalHeader(
                 ) {
                     Icon(
                         imageVector = AppIcons.Refresh,
-                        contentDescription = "刷新模拟账户",
+                        contentDescription = tr("刷新模拟账户", "Refresh Portfolio"),
                         tint = colors.textSecondary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -564,7 +571,7 @@ private fun SimulationTerminalHeader(
                     ) {
                         Icon(
                             imageVector = AppIcons.Settings,
-                            contentDescription = "模拟账户设置",
+                            contentDescription = tr("模拟账户设置", "Portfolio Settings"),
                             tint = colors.textPrimary,
                             modifier = Modifier.size(19.dp)
                         )
@@ -619,7 +626,7 @@ private fun PortfolioSwitcherStrip(
                     .padding(horizontal = 10.dp)
             ) {
                 Text(
-                    text = pf.promptProfileId.uiLabel,
+                    text = pf.promptProfileId.localizedLabel(),
                     style = NumericStyle.copy(
                         fontSize = 11.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
@@ -645,7 +652,7 @@ private fun PortfolioSwitcherStrip(
                     .padding(horizontal = 10.dp)
             ) {
                 Text(
-                    text = "+ 对照账户",
+                    text = tr("+ 对照账户", "+ Account"),
                     style = NumericStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
                     color = BrandPrimary
                 )
@@ -781,7 +788,7 @@ private fun PortfolioHeroSection(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "${portfolio.name} · 总资产 (CNY)",
+                    text = tr("${portfolio.name} · 总资产 (CNY)", "${portfolio.name} · Equity (CNY)"),
                     style = CodeTextStyle.copy(fontSize = 11.sp),
                     color = colors.textMuted,
                     maxLines = 1,
@@ -803,7 +810,7 @@ private fun PortfolioHeroSection(
                     color = retColor
                 )
                 Text(
-                    text = "累计 ${formatSignedMoney(review.cumulativePnlCny)}",
+                    text = tr("累计 ${formatSignedMoney(review.cumulativePnlCny)}", "Total ${formatSignedMoney(review.cumulativePnlCny)}"),
                     style = CodeTextStyle.copy(fontSize = 11.sp),
                     color = retColor
                 )
@@ -813,19 +820,19 @@ private fun PortfolioHeroSection(
         FintechHairline()
 
         Row(modifier = Modifier.fillMaxWidth()) {
-            SimMetricCell("初始本金", "¥${fmtMoney(portfolio.initialCash)}", Modifier.weight(1f))
-            SimMetricCell("可用现金", "¥${fmtMoney(portfolio.cashBalance)}", Modifier.weight(1f))
-            SimMetricCell("冻结资金", "¥${fmtMoney(portfolio.frozenCash)}", Modifier.weight(1f))
+            SimMetricCell(tr("初始本金", "Initial"), "¥${fmtMoney(portfolio.initialCash)}", Modifier.weight(1f))
+            SimMetricCell(tr("可用现金", "Cash"), "¥${fmtMoney(portfolio.cashBalance)}", Modifier.weight(1f))
+            SimMetricCell(tr("冻结资金", "Frozen"), "¥${fmtMoney(portfolio.frozenCash)}", Modifier.weight(1f))
         }
         Row(modifier = Modifier.fillMaxWidth()) {
-            SimMetricCell("持仓市值", "¥${fmtMoney(portfolio.positionMarketValue)}", Modifier.weight(1f))
-            SimMetricCell("已实现盈亏", formatSignedMoney(portfolio.realizedPnl), Modifier.weight(1f), pnlColor(portfolio.realizedPnl))
-            SimMetricCell("未实现盈亏", formatSignedMoney(portfolio.unrealizedPnl), Modifier.weight(1f), pnlColor(portfolio.unrealizedPnl))
+            SimMetricCell(tr("持仓市值", "Holdings"), "¥${fmtMoney(portfolio.positionMarketValue)}", Modifier.weight(1f))
+            SimMetricCell(tr("已实现盈亏", "Realized"), formatSignedMoney(portfolio.realizedPnl), Modifier.weight(1f), pnlColor(portfolio.realizedPnl))
+            SimMetricCell(tr("未实现盈亏", "Unrealized"), formatSignedMoney(portfolio.unrealizedPnl), Modifier.weight(1f), pnlColor(portfolio.unrealizedPnl))
         }
         Row(modifier = Modifier.fillMaxWidth()) {
-            SimMetricCell("当日盈亏", formatSignedMoney(review.dailyPnlCny), Modifier.weight(1f), dailyColor)
-            SimMetricCell("最大回撤", "${fmt2(review.maxDrawdownPct)}%", Modifier.weight(1f), colors.stockDown)
-            SimMetricCell("累计费用", "¥${fmt2(portfolio.totalFeesPaid)}", Modifier.weight(1f))
+            SimMetricCell(tr("当日盈亏", "Day P&L"), formatSignedMoney(review.dailyPnlCny), Modifier.weight(1f), dailyColor)
+            SimMetricCell(tr("最大回撤", "Max DD"), "${fmt2(review.maxDrawdownPct)}%", Modifier.weight(1f), colors.quoteLossColor)
+            SimMetricCell(tr("累计费用", "Total Fees"), "¥${fmt2(portfolio.totalFeesPaid)}", Modifier.weight(1f))
         }
     }
     FintechHairline()
@@ -864,12 +871,12 @@ private fun ModeAndActionsSection(
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = portfolio.promptProfileId.uiLabel,
+                    text = portfolio.promptProfileId.localizedLabel(),
                     style = StockNameStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
                     color = colors.textPrimary
                 )
                 Text(
-                    text = portfolio.promptProfileId.shortDesc,
+                    text = portfolio.promptProfileId.localizedDesc(),
                     style = CodeTextStyle.copy(fontSize = 11.sp),
                     color = colors.textMuted,
                     maxLines = 1,
@@ -896,7 +903,7 @@ private fun ModeAndActionsSection(
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = m.uiLabel,
+                            text = m.localizedLabel(),
                             style = BadgeTextStyle.copy(fontSize = 10.sp),
                             color = if (active) colors.textPrimary else colors.textMuted
                         )
@@ -916,8 +923,9 @@ private fun ModeAndActionsSection(
                     .background(if (isActionRunning) BrandPrimary.copy(alpha = 0.45f) else BrandPrimary)
                     .clickable(enabled = !isActionRunning, onClick = onRunAutonomousDiscovery)
             ) {
+                val profileLabel = portfolio.promptProfileId.localizedLabel()
                 Text(
-                    text = "研究选股 + 巡检持仓（${portfolio.promptProfileId.uiLabel}）",
+                    text = tr("研究选股 + 巡检持仓（$profileLabel）", "Research & Inspect ($profileLabel)"),
                     style = NumericStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
                     color = Color.White,
                     maxLines = 1,
@@ -945,9 +953,15 @@ private fun ModeAndActionsSection(
                 )
                 Text(
                     text = if (activePortfolioCount >= 2) {
-                        "自动托管中 · 交易日 10:00 / 14:30 / 15:10 自动同步巡检全部 $activePortfolioCount 个策略并复盘"
+                        tr(
+                            "自动托管中 · 交易日 10:00 / 14:30 / 15:10 自动同步巡检全部 $activePortfolioCount 个策略并复盘",
+                            "Auto-managed · Syncs all $activePortfolioCount strategies & reviews at 10:00 / 14:30 / 15:10"
+                        )
                     } else {
-                        "自动托管中 · 交易日 10:00 / 14:30 / 15:10 自动选股、巡检持仓并复盘"
+                        tr(
+                            "自动托管中 · 交易日 10:00 / 14:30 / 15:10 自动选股、巡检持仓并复盘",
+                            "Auto-managed · Auto-screens, inspects positions & reviews at 10:00 / 14:30 / 15:10"
+                        )
                     },
                     style = CodeTextStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
                     color = colors.textSecondary
@@ -960,13 +974,17 @@ private fun ModeAndActionsSection(
             modifier = Modifier.fillMaxWidth()
         ) {
             SimOutlineButton(
-                label = if (pendingOrdersCount > 0) "撮合挂单 ($pendingOrdersCount)" else "检查挂单撮合",
+                label = if (pendingOrdersCount > 0) {
+                    tr("撮合挂单 ($pendingOrdersCount)", "Settle Orders ($pendingOrdersCount)")
+                } else {
+                    tr("检查挂单撮合", "Check Pending Orders")
+                },
                 enabled = !isActionRunning,
                 onClick = onSettleOrders,
                 modifier = Modifier.weight(1f)
             )
             SimOutlineButton(
-                label = "刷新估值 / 评估",
+                label = tr("刷新估值 / 评估", "Refresh Valuation"),
                 enabled = !isActionRunning,
                 onClick = onRefreshValuation,
                 modifier = Modifier.weight(1f)
@@ -978,7 +996,7 @@ private fun ModeAndActionsSection(
             horizontalArrangement = Arrangement.End
         ) {
             Text(
-                text = "仅分析我的自选 A 股 ›",
+                text = tr("仅分析我的自选 A 股 ›", "Analyze My A-Share Watchlist ›"),
                 style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
                 color = if (isActionRunning) colors.textMuted else colors.textSecondary,
                 modifier = Modifier
@@ -1032,7 +1050,7 @@ private fun StrategyHypothesesSection(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
-            text = "AI 自主策略假设与迭代日志",
+            text = tr("AI 自主策略假设与迭代日志", "AI Strategy Hypotheses & Iteration Log"),
             style = StockNameStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
             color = colors.textPrimary
         )
@@ -1053,19 +1071,19 @@ private fun StrategyHypothesesSection(
                 }
                 if (h.observation.isNotBlank()) {
                     Text(
-                        text = "观察：${h.observation}",
+                        text = tr("观察：${h.observation}", "Observation: ${h.observation}"),
                         style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
                         color = colors.textSecondary
                     )
                 }
                 Text(
-                    text = "假设：${h.hypothesis}",
+                    text = tr("假设：${h.hypothesis}", "Hypothesis: ${h.hypothesis}"),
                     style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium, lineHeight = 17.sp),
                     color = colors.textPrimary
                 )
                 if (h.expectedValidationSignal.isNotBlank()) {
                     Text(
-                        text = "验证：${h.expectedValidationSignal}",
+                        text = tr("验证：${h.expectedValidationSignal}", "Validation: ${h.expectedValidationSignal}"),
                         style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
                         color = BrandPrimary
                     )
@@ -1092,7 +1110,7 @@ private fun AutonomousDiscoveryLogSection(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            text = "AI 全市场自主选股与巡检日志",
+            text = tr("AI 全市场自主选股与巡检日志", "AI Autonomous Screening & Inspection Log"),
             style = StockNameStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
             color = colors.textPrimary
         )
@@ -1121,20 +1139,20 @@ private fun AutonomousDiscoveryLogSection(
                                 .padding(horizontal = 5.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                text = cycle.defensiveStance.uiLabel,
+                                text = cycle.defensiveStance.localizedLabel(),
                                 color = AiAccent,
                                 style = BadgeTextStyle.copy(fontSize = 10.sp)
                             )
                         }
                     }
                     val statusColor = when (cycle.status) {
-                        AutonomousCycleStatus.COMPLETED -> colors.stockDown
-                        AutonomousCycleStatus.FAILED -> colors.stockUp
+                        AutonomousCycleStatus.COMPLETED -> colors.statusOk
+                        AutonomousCycleStatus.FAILED -> colors.statusError
                         AutonomousCycleStatus.PARTIAL_FAILED -> WarningAmber
                         else -> AiAccent
                     }
                     Text(
-                        text = cycle.status.uiLabel,
+                        text = cycle.status.localizedLabel(),
                         style = BadgeTextStyle.copy(fontSize = 11.sp),
                         color = statusColor
                     )
@@ -1142,7 +1160,7 @@ private fun AutonomousDiscoveryLogSection(
 
                 if (cycle.marketRegimeSummary.isNotBlank()) {
                     Text(
-                        text = "大盘环境：${cycle.marketRegimeSummary}",
+                        text = tr("大盘环境：${cycle.marketRegimeSummary}", "Market Regime: ${cycle.marketRegimeSummary}"),
                         style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 17.sp),
                         color = colors.textSecondary
                     )
@@ -1157,8 +1175,12 @@ private fun AutonomousDiscoveryLogSection(
                 }
 
                 if (cycle.holdingSymbolsChecked.isNotEmpty()) {
+                    val sep = tr("、", ", ")
                     Text(
-                        text = "已巡检持仓：${cycle.holdingSymbolsChecked.joinToString("、")}",
+                        text = tr(
+                            "已巡检持仓：${cycle.holdingSymbolsChecked.joinToString(sep)}",
+                            "Inspected Holdings: ${cycle.holdingSymbolsChecked.joinToString(sep)}"
+                        ),
                         style = CodeTextStyle.copy(fontSize = 11.sp),
                         color = colors.textMuted
                     )
@@ -1166,7 +1188,7 @@ private fun AutonomousDiscoveryLogSection(
 
                 cycle.proposedHypothesisSummary?.takeIf { it.isNotBlank() }?.let { hyp ->
                     Text(
-                        text = "本轮假设：$hyp",
+                        text = tr("本轮假设：$hyp", "Cycle Hypothesis: $hyp"),
                         style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
                         color = AiAccent
                     )
@@ -1181,7 +1203,7 @@ private fun AutonomousDiscoveryLogSection(
                 if (cycle.discoveryTraces.isNotEmpty()) {
                     val traceLine = cycle.discoveryTraces.joinToString(" → ") { "#${it.sequence} ${it.toolName}" }
                     Text(
-                        text = "工具轨迹：$traceLine",
+                        text = tr("工具轨迹：$traceLine", "Tool Trace: $traceLine"),
                         style = CodeTextStyle.copy(fontSize = 10.sp),
                         color = colors.textMuted
                     )
@@ -1237,8 +1259,8 @@ private fun DiscoveredCandidateFlatRow(
             }
             candidate.finalAction?.let { act ->
                 val (fg, bg) = when (act) {
-                    "BUY" -> colors.stockUp to colors.stockUpPillBg
-                    "SELL", "REDUCE" -> colors.stockDown to colors.stockDownPillBg
+                    "BUY" -> colors.quoteGainColor to colors.quoteGainPillBg
+                    "SELL", "REDUCE" -> colors.quoteLossColor to colors.quoteLossPillBg
                     else -> colors.stockFlat to colors.stockFlatPillBg
                 }
                 Box(
@@ -1264,7 +1286,10 @@ private fun DiscoveredCandidateFlatRow(
         }
         if (!candidate.orderNote.isNullOrBlank()) {
             Text(
-                text = "委托(${candidate.orderStatus.orEmpty()})：${candidate.orderNote}",
+                text = tr(
+                    "委托(${candidate.orderStatus.orEmpty()})：${candidate.orderNote}",
+                    "Order (${candidate.orderStatus.orEmpty()}): ${candidate.orderNote}"
+                ),
                 style = CodeTextStyle.copy(fontSize = 11.sp),
                 color = BrandPrimary
             )
@@ -1289,33 +1314,50 @@ private fun SchedulerAndRuleSection(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Text(
-            text = "交易规则与后端调度状态",
+            text = tr("交易规则与后端调度状态", "Trading Rules & Scheduler Status"),
             style = StockNameStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
             color = colors.textPrimary
         )
         Text(
-            text = "规则口径：${portfolio.tradingRuleVersion}（1x 现金 / T+1 / 涨跌停与停牌保守不成交）",
+            text = tr(
+                "规则口径：${portfolio.tradingRuleVersion}（1x 现金 / T+1 / 涨跌停与停牌保守不成交）",
+                "Rules: ${portfolio.tradingRuleVersion} (1x Cash / T+1 / No fill on limit-up/down or halt)"
+            ),
             style = CodeTextStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
             color = colors.textSecondary
         )
         Text(
-            text = "风控：单股 ≤ ${(portfolio.riskConfig.maxSingleStockRatio * 100).toInt()}% · 总仓 ≤ ${(portfolio.riskConfig.maxTotalPositionRatio * 100).toInt()}% · 预留现金 ≥ ${(portfolio.riskConfig.minCashReserveRatio * 100).toInt()}% · 上限 ${portfolio.riskConfig.maxHoldingCount} 只",
+            text = tr(
+                "风控：单股 ≤ ${(portfolio.riskConfig.maxSingleStockRatio * 100).toInt()}% · 总仓 ≤ ${(portfolio.riskConfig.maxTotalPositionRatio * 100).toInt()}% · 预留现金 ≥ ${(portfolio.riskConfig.minCashReserveRatio * 100).toInt()}% · 上限 ${portfolio.riskConfig.maxHoldingCount} 只",
+                "Risk: Single ≤ ${(portfolio.riskConfig.maxSingleStockRatio * 100).toInt()}% · Total ≤ ${(portfolio.riskConfig.maxTotalPositionRatio * 100).toInt()}% · Cash ≥ ${(portfolio.riskConfig.minCashReserveRatio * 100).toInt()}% · Max ${portfolio.riskConfig.maxHoldingCount} stocks"
+            ),
             style = CodeTextStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
             color = colors.textSecondary
         )
         Text(
-            text = "费率：滑点 ${fmt2(portfolio.feeConfig.slippageRate * 100)}% · 佣金万${fmt2(portfolio.feeConfig.commissionRate * 10000)}（最低 ¥${fmt2(portfolio.feeConfig.minCommissionCny)}）· 印花税 ${fmt2(portfolio.feeConfig.stampDutyRate * 100)}%",
+            text = tr(
+                "费率：滑点 ${fmt2(portfolio.feeConfig.slippageRate * 100)}% · 佣金万${fmt2(portfolio.feeConfig.commissionRate * 10000)}（最低 ¥${fmt2(portfolio.feeConfig.minCommissionCny)}）· 印花税 ${fmt2(portfolio.feeConfig.stampDutyRate * 100)}%",
+                "Fees: Slip ${fmt2(portfolio.feeConfig.slippageRate * 100)}% · Comm ${fmt2(portfolio.feeConfig.commissionRate * 10000)}bps (min ¥${fmt2(portfolio.feeConfig.minCommissionCny)}) · Stamp ${fmt2(portfolio.feeConfig.stampDutyRate * 100)}%"
+            ),
             style = CodeTextStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
             color = colors.textSecondary
         )
         FintechHairline(modifier = Modifier.padding(vertical = 2.dp))
+        val schedStatusText = when {
+            scheduler.enabled && scheduler.unattendedLlmAutoRunReady -> tr("已就绪（无需手动点击）", "Ready (Unattended)")
+            scheduler.enabled -> tr("待同步模型 API Key", "Awaiting API Key Sync")
+            else -> tr("已关闭", "Disabled")
+        }
         Text(
-            text = "无人值守自动巡检：${if (scheduler.enabled && scheduler.unattendedLlmAutoRunReady) "已就绪（无需手动点击）" else if (scheduler.enabled) "待同步 DeepSeek Key" else "已关闭"}",
+            text = tr("无人值守自动巡检：$schedStatusText", "Unattended Auto-Run: $schedStatusText"),
             style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-            color = if (scheduler.enabled && scheduler.unattendedLlmAutoRunReady) colors.stockDown else WarningAmber
+            color = if (scheduler.enabled && scheduler.unattendedLlmAutoRunReady) colors.statusOk else WarningAmber
         )
         Text(
-            text = "自动排班：09:35 开盘撮合 · 10:00 早盘持仓风控 · 14:30 尾盘主力选股 · 15:10 盘后估值与复盘",
+            text = tr(
+                "自动排班：09:35 开盘撮合 · 10:00 早盘持仓风控 · 14:30 尾盘主力选股 · 15:10 盘后估值与复盘",
+                "Schedule: 09:35 Open Match · 10:00 AM Risk Check · 14:30 Screening · 15:10 Close Valuation & Review"
+            ),
             style = CodeTextStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
             color = BrandPrimary
         )
@@ -1348,9 +1390,12 @@ private fun PositionsTabContent(
                 )
             }
             EmptyStatePane(
-                title = "当前模拟账户空仓",
+                title = tr("当前模拟账户空仓", "No Open Positions"),
                 subtitle = portfolioHealth?.summary?.takeIf { it.isNotBlank() }
-                    ?: "空仓与观望完全合法。当 AI 生成有效买入信号并撮合成交后，将在此展示实时盈亏与 T+1 可卖数量。"
+                    ?: tr(
+                        "空仓与观望完全合法。当 AI 生成有效买入信号并撮合成交后，将在此展示实时盈亏与 T+1 可卖数量。",
+                        "Staying in cash is valid. Once AI triggers and fills a buy order, live P&L and T+1 sellable shares appear here."
+                    )
             )
         }
         return
@@ -1429,7 +1474,7 @@ private fun PositionFlatRow(
                     health?.announcementRiskLevel == com.atride.asm.core.model.AnnouncementRiskLevel.WARNING
                 ) {
                     val isFatal = health.announcementRiskLevel == com.atride.asm.core.model.AnnouncementRiskLevel.FATAL
-                    val annFg = if (isFatal) colors.stockUp else WarningAmber
+                    val annFg = if (isFatal) colors.statusError else WarningAmber
                     val annBg = if (isFatal) colors.stockUpPillBg else Color(0x24F5A623)
                     Box(
                         modifier = Modifier
@@ -1438,7 +1483,8 @@ private fun PositionFlatRow(
                             .padding(horizontal = 5.dp, vertical = 1.5.dp)
                     ) {
                         Text(
-                            text = health.announcementRiskTag?.takeIf { it.isNotBlank() } ?: if (isFatal) "硬雷" else "公告",
+                            text = health.announcementRiskTag?.takeIf { it.isNotBlank() }
+                                ?: if (isFatal) tr("硬雷", "Alert") else tr("公告", "Filing"),
                             style = BadgeTextStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
                             color = annFg,
                             maxLines = 1
@@ -1461,9 +1507,9 @@ private fun PositionFlatRow(
         }
 
         Row(modifier = Modifier.fillMaxWidth()) {
-            SimMetricCell("持仓 / 可卖", "${pos.quantity} / ${pos.availableQuantity}", Modifier.weight(1f))
-            SimMetricCell("成本 / 现价", "${fmt2(pos.averageCost)} / ${fmt2(pos.marketPrice)}", Modifier.weight(1.1f))
-            SimMetricCell("市值 / 占比", "¥${fmtMoney(pos.marketValue)} (${fmt1(pos.weightRatio * 100)}%)", Modifier.weight(1.2f))
+            SimMetricCell(tr("持仓 / 可卖", "Shares / Avail"), "${pos.quantity} / ${pos.availableQuantity}", Modifier.weight(1f))
+            SimMetricCell(tr("成本 / 现价", "Cost / Last"), "${fmt2(pos.averageCost)} / ${fmt2(pos.marketPrice)}", Modifier.weight(1.1f))
+            SimMetricCell(tr("市值 / 占比", "Value / Weight"), "¥${fmtMoney(pos.marketValue)} (${fmt1(pos.weightRatio * 100)}%)", Modifier.weight(1.2f))
         }
 
         if (health != null) {
@@ -1480,7 +1526,7 @@ private fun PositionFlatRow(
                         .padding(horizontal = 5.dp, vertical = 1.5.dp)
                 ) {
                     Text(
-                        text = "${health.status.uiLabel} ${health.healthScore}",
+                        text = "${health.status.localizedLabel()} ${health.healthScore}",
                         style = BadgeTextStyle.copy(fontSize = 9.sp),
                         color = hFg
                     )
@@ -1502,7 +1548,7 @@ private fun PositionFlatRow(
                 }
                 if (health.holdingTradingDays > 0) {
                     Text(
-                        text = "持 ${health.holdingTradingDays}日",
+                        text = tr("持 ${health.holdingTradingDays}日", "${health.holdingTradingDays}d"),
                         style = CodeTextStyle.copy(fontSize = 10.sp),
                         color = colors.textMuted
                     )
@@ -1512,14 +1558,17 @@ private fun PositionFlatRow(
                 Text(
                     text = health.advice,
                     style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
-                    color = if (health.status == HealthStatusLevel.WARNING) colors.stockUp else WarningAmber
+                    color = if (health.status == HealthStatusLevel.WARNING) colors.statusError else WarningAmber
                 )
             }
         }
 
         if (!pos.latestAiAction.isNullOrBlank()) {
             Text(
-                text = "AI 信号 ${pos.latestAiAction}（${pos.latestAiDecisionDate.orEmpty()}）· 估值日 ${pos.lastPriceDate}",
+                text = tr(
+                    "AI 信号 ${pos.latestAiAction}（${pos.latestAiDecisionDate.orEmpty()}）· 估值日 ${pos.lastPriceDate}",
+                    "AI Signal ${pos.latestAiAction} (${pos.latestAiDecisionDate.orEmpty()}) · As of ${pos.lastPriceDate}"
+                ),
                 style = CodeTextStyle.copy(fontSize = 10.sp),
                 color = colors.textMuted
             )
@@ -1556,7 +1605,7 @@ private fun MarketRegimeAndHealthCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "市场环境",
+                        text = tr("市场环境", "Market Regime"),
                         style = StockNameStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
                         color = colors.textPrimary
                     )
@@ -1567,7 +1616,7 @@ private fun MarketRegimeAndHealthCard(
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
-                            text = marketRegime.regimeLabel,
+                            text = marketRegime.regime.localizedLabel(),
                             style = BadgeTextStyle.copy(fontSize = 10.sp),
                             color = regimeFg
                         )
@@ -1583,7 +1632,10 @@ private fun MarketRegimeAndHealthCard(
                     }
                 }
                 Text(
-                    text = "趋势 ${marketRegime.trendScore} · 上限 ${marketRegime.suggestedMaxPositionPct}%",
+                    text = tr(
+                        "趋势 ${marketRegime.trendScore} · 上限 ${marketRegime.suggestedMaxPositionPct}%",
+                        "Trend ${marketRegime.trendScore} · Cap ${marketRegime.suggestedMaxPositionPct}%"
+                    ),
                     style = CodeTextStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
                     color = colors.textSecondary
                 )
@@ -1618,20 +1670,20 @@ private fun MarketRegimeAndHealthCard(
                                     maxLines = 1
                                 )
                                 val maLabel = when (idx.aboveMa20) {
-                                    true -> "站MA20"
-                                    false -> "破MA20"
+                                    true -> tr("站MA20", ">MA20")
+                                    false -> tr("破MA20", "<MA20")
                                     null -> ""
                                 }
                                 if (maLabel.isNotBlank()) {
                                     Text(
                                         text = maLabel,
                                         style = CodeTextStyle.copy(fontSize = 9.sp),
-                                        color = if (idx.aboveMa20 == true) colors.stockUp else colors.stockDown
+                                        color = if (idx.aboveMa20 == true) colors.quoteGainColor else colors.quoteLossColor
                                     )
                                 }
                             }
                             Text(
-                                text = "20日 ${formatSignedPct(ret)}",
+                                text = tr("20日 ${formatSignedPct(ret)}", "20D ${formatSignedPct(ret)}"),
                                 style = NumericStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
                                 color = retColor,
                                 maxLines = 1
@@ -1666,7 +1718,7 @@ private fun MarketRegimeAndHealthCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "持仓健康度",
+                        text = tr("持仓健康度", "Portfolio Health"),
                         style = StockNameStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
                         color = colors.textPrimary
                     )
@@ -1676,15 +1728,19 @@ private fun MarketRegimeAndHealthCard(
                             .background(hBg)
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
+                        val statusText = portfolioHealth.status.localizedLabel()
                         Text(
-                            text = "${portfolioHealth.overallScore}分 · ${portfolioHealth.statusLabel}",
+                            text = tr("${portfolioHealth.overallScore}分 · $statusText", "${portfolioHealth.overallScore} · $statusText"),
                             style = BadgeTextStyle.copy(fontSize = 10.sp),
                             color = hFg
                         )
                     }
                 }
                 Text(
-                    text = "仓位 ${fmt1(portfolioHealth.positionRatioPct)}% / 建议≤${portfolioHealth.suggestedMaxPositionPct}%",
+                    text = tr(
+                        "仓位 ${fmt1(portfolioHealth.positionRatioPct)}% / 建议≤${portfolioHealth.suggestedMaxPositionPct}%",
+                        "Pos ${fmt1(portfolioHealth.positionRatioPct)}% / Cap ${portfolioHealth.suggestedMaxPositionPct}%"
+                    ),
                     style = CodeTextStyle.copy(fontSize = 10.sp),
                     color = if (portfolioHealth.positionRatioPct > portfolioHealth.suggestedMaxPositionPct + 8.0) WarningAmber else colors.textMuted
                 )
@@ -1734,7 +1790,7 @@ private fun PortfolioHealthSummaryStrip(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "组合健康体检",
+                    text = tr("组合健康体检", "Portfolio Health Check"),
                     style = StockNameStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
                     color = colors.textPrimary
                 )
@@ -1744,23 +1800,24 @@ private fun PortfolioHealthSummaryStrip(
                         .background(hBg)
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
+                    val statusText = health.status.localizedLabel()
                     Text(
-                        text = "${health.overallScore}分 · ${health.statusLabel}",
+                        text = tr("${health.overallScore}分 · $statusText", "${health.overallScore} · $statusText"),
                         style = BadgeTextStyle.copy(fontSize = 10.sp),
                         color = hFg
                     )
                 }
             }
             Text(
-                text = "预警 ${health.warningPositionCount} 只",
+                text = tr("预警 ${health.warningPositionCount} 只", "${health.warningPositionCount} warnings"),
                 style = CodeTextStyle.copy(fontSize = 11.sp),
-                color = if (health.warningPositionCount > 0) colors.stockUp else colors.textMuted
+                color = if (health.warningPositionCount > 0) colors.statusError else colors.textMuted
             )
         }
         Row(modifier = Modifier.fillMaxWidth()) {
-            SimMetricCell("总仓位 / 上限", "${fmt1(health.positionRatioPct)}% / ${health.suggestedMaxPositionPct}%", Modifier.weight(1.2f))
-            SimMetricCell("最大单票", "${fmt1(health.maxSingleWeightPct)}%", Modifier.weight(0.9f))
-            SimMetricCell("前3集中度", "${fmt1(health.top3WeightPct)}%", Modifier.weight(0.9f))
+            SimMetricCell(tr("总仓位 / 上限", "Pos / Cap"), "${fmt1(health.positionRatioPct)}% / ${health.suggestedMaxPositionPct}%", Modifier.weight(1.2f))
+            SimMetricCell(tr("最大单票", "Max Single"), "${fmt1(health.maxSingleWeightPct)}%", Modifier.weight(0.9f))
+            SimMetricCell(tr("前3集中度", "Top 3"), "${fmt1(health.top3WeightPct)}%", Modifier.weight(0.9f))
         }
         if (health.summary.isNotBlank()) {
             Text(
@@ -1798,7 +1855,7 @@ private fun HealthAlertInlineRow(
                 .padding(horizontal = 5.dp, vertical = 1.dp)
         ) {
             Text(
-                text = alert.severity.uiLabel,
+                text = alert.severity.localizedLabel(),
                 style = BadgeTextStyle.copy(fontSize = 9.sp),
                 color = fg
             )
@@ -1822,10 +1879,10 @@ private fun HealthAlertInlineRow(
 private fun marketRegimeColors(level: MarketRegimeLevel): Pair<Color, Color> {
     val colors = FintechTheme.colors
     return when (level) {
-        MarketRegimeLevel.BULL_OFFENSIVE -> colors.stockUp to colors.stockUpPillBg
+        MarketRegimeLevel.BULL_OFFENSIVE -> colors.quoteGainColor to colors.quoteGainPillBg
         MarketRegimeLevel.RANGE_ROTATION -> BrandPrimary to Color(0x243B82F6)
         MarketRegimeLevel.WEAK_DEFENSIVE -> WarningAmber to Color(0x22F5A623)
-        MarketRegimeLevel.EXTREME_RISK_OFF -> colors.stockDown to colors.stockDownPillBg
+        MarketRegimeLevel.EXTREME_RISK_OFF -> colors.quoteLossColor to colors.quoteLossPillBg
         MarketRegimeLevel.UNKNOWN -> colors.textSecondary to colors.stockFlatPillBg
     }
 }
@@ -1834,9 +1891,9 @@ private fun marketRegimeColors(level: MarketRegimeLevel): Pair<Color, Color> {
 private fun healthColors(level: HealthStatusLevel): Pair<Color, Color> {
     val colors = FintechTheme.colors
     return when (level) {
-        HealthStatusLevel.HEALTHY -> colors.stockDown to colors.stockDownPillBg
+        HealthStatusLevel.HEALTHY -> colors.statusOk to colors.stockDownPillBg
         HealthStatusLevel.ATTENTION -> WarningAmber to Color(0x22F5A623)
-        HealthStatusLevel.WARNING -> colors.stockUp to colors.stockUpPillBg
+        HealthStatusLevel.WARNING -> colors.statusError to colors.stockUpPillBg
     }
 }
 
@@ -1929,7 +1986,7 @@ private fun OrdersAndFillsTabContent(
                         .padding(horizontal = 10.dp)
                 ) {
                     Text(
-                        text = "${m.label} ($count)",
+                        text = "${m.localizedLabel()} ($count)",
                         style = NumericStyle.copy(
                             fontSize = 12.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
@@ -1953,12 +2010,12 @@ private fun OrdersAndFillsTabContent(
                 TradeSideFilter.entries.forEach { sf ->
                     val active = orderSideFilter == sf
                     val accent = when (sf) {
-                        TradeSideFilter.BUY -> colors.stockUp
-                        TradeSideFilter.SELL -> colors.stockDown
+                        TradeSideFilter.BUY -> colors.quoteGainColor
+                        TradeSideFilter.SELL -> colors.quoteLossColor
                         TradeSideFilter.ALL -> colors.textPrimary
                     }
                     CompactFilterChip(
-                        label = sf.label,
+                        label = sf.localizedLabel(),
                         selected = active,
                         activeColor = accent,
                         onClick = { onSelectOrderSide(sf) }
@@ -1974,12 +2031,12 @@ private fun OrdersAndFillsTabContent(
                     val active = orderStatusFilter == stf
                     val accent = when (stf) {
                         OrderStatusFilter.ACTIVE -> BrandPrimary
-                        OrderStatusFilter.FILLED -> colors.stockDown
+                        OrderStatusFilter.FILLED -> colors.statusOk
                         OrderStatusFilter.EXCEPTION -> WarningAmber
                         OrderStatusFilter.ALL -> colors.textPrimary
                     }
                     CompactFilterChip(
-                        label = stf.label,
+                        label = stf.localizedLabel(),
                         selected = active,
                         activeColor = accent,
                         onClick = { onSelectOrderStatus(stf) }
@@ -1989,12 +2046,12 @@ private fun OrdersAndFillsTabContent(
                 TradeSideFilter.entries.forEach { sf ->
                     val active = fillSideFilter == sf
                     val accent = when (sf) {
-                        TradeSideFilter.BUY -> colors.stockUp
-                        TradeSideFilter.SELL -> colors.stockDown
+                        TradeSideFilter.BUY -> colors.quoteGainColor
+                        TradeSideFilter.SELL -> colors.quoteLossColor
                         TradeSideFilter.ALL -> colors.textPrimary
                     }
                     CompactFilterChip(
-                        label = sf.label,
+                        label = sf.localizedLabel(),
                         selected = active,
                         activeColor = accent,
                         onClick = { onSelectFillSide(sf) }
@@ -2009,14 +2066,15 @@ private fun OrdersAndFillsTabContent(
                 FillPnlFilter.entries.forEach { pf ->
                     val active = fillPnlFilter == pf
                     val accent = when (pf) {
-                        FillPnlFilter.PROFIT -> colors.stockUp
-                        FillPnlFilter.LOSS -> colors.stockDown
+                        FillPnlFilter.PROFIT -> colors.quoteGainColor
+                        FillPnlFilter.LOSS -> colors.quoteLossColor
                         FillPnlFilter.ALL -> colors.textPrimary
                     }
+                    val baseLabel = pf.localizedLabel()
                     val label = when (pf) {
-                        FillPnlFilter.PROFIT -> "${pf.label} $winFillCount"
-                        FillPnlFilter.LOSS -> "${pf.label} $lossFillCount"
-                        FillPnlFilter.ALL -> pf.label
+                        FillPnlFilter.PROFIT -> "$baseLabel $winFillCount"
+                        FillPnlFilter.LOSS -> "$baseLabel $lossFillCount"
+                        FillPnlFilter.ALL -> baseLabel
                     }
                     CompactFilterChip(
                         label = label,
@@ -2041,12 +2099,15 @@ private fun OrdersAndFillsTabContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "筛选结果 ${filteredOrders.size} / ${orders.size} 条委托",
+                        text = tr(
+                            "筛选结果 ${filteredOrders.size} / ${orders.size} 条委托",
+                            "Showing ${filteredOrders.size} / ${orders.size} orders"
+                        ),
                         style = CodeTextStyle.copy(fontSize = 11.sp),
                         color = colors.textSecondary
                     )
                     Text(
-                        text = "重置筛选",
+                        text = tr("重置筛选", "Reset"),
                         style = BadgeTextStyle.copy(fontSize = 10.sp),
                         color = BrandPrimary,
                         modifier = Modifier.clickable {
@@ -2060,13 +2121,19 @@ private fun OrdersAndFillsTabContent(
 
             if (orders.isEmpty()) {
                 EmptyStatePane(
-                    title = "暂无模拟委托记录",
-                    subtitle = "在自动模拟模式下，每笔 AI 买卖委托及其风控校验与撮合轨迹都会完整留痕。"
+                    title = tr("暂无模拟委托记录", "No Paper Orders Yet"),
+                    subtitle = tr(
+                        "在自动模拟模式下，每笔 AI 买卖委托及其风控校验与撮合轨迹都会完整留痕。",
+                        "Every AI buy/sell order, risk check, and matching trace will be recorded here."
+                    )
                 )
             } else if (filteredOrders.isEmpty()) {
                 EmptyStatePane(
-                    title = "当前筛选条件下无委托记录",
-                    subtitle = "可切换上方方向或状态条件，或点击「重置筛选」查看全部委托。"
+                    title = tr("当前筛选条件下无委托记录", "No Matching Orders"),
+                    subtitle = tr(
+                        "可切换上方方向或状态条件，或点击「重置筛选」查看全部委托。",
+                        "Adjust side or status filters above, or tap Reset to view all orders."
+                    )
                 )
             } else {
                 LazyColumn(
@@ -2107,20 +2174,20 @@ private fun OrdersAndFillsTabContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "筛选 ${filteredFills.size} / ${fills.size} 笔",
+                            text = tr("筛选 ${filteredFills.size} / ${fills.size} 笔", "${filteredFills.size} / ${fills.size} fills"),
                             style = CodeTextStyle.copy(fontSize = 11.sp),
                             color = colors.textSecondary
                         )
                         if (hasSellInFiltered) {
                             Text(
-                                text = "净盈亏 ${formatSignedMoney(realizedSum)}",
+                                text = tr("净盈亏 ${formatSignedMoney(realizedSum)}", "Net P&L ${formatSignedMoney(realizedSum)}"),
                                 style = NumericStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
                                 color = pnlColor(realizedSum)
                             )
                         }
                     }
                     Text(
-                        text = "重置筛选",
+                        text = tr("重置筛选", "Reset"),
                         style = BadgeTextStyle.copy(fontSize = 10.sp),
                         color = BrandPrimary,
                         modifier = Modifier.clickable {
@@ -2134,13 +2201,19 @@ private fun OrdersAndFillsTabContent(
 
             if (fills.isEmpty()) {
                 EmptyStatePane(
-                    title = "暂无模拟成交记录",
-                    subtitle = "挂单满足撮合条件并成交后，将按真实行情 + 滑点/费用生成完整成交凭证。"
+                    title = tr("暂无模拟成交记录", "No Paper Fills Yet"),
+                    subtitle = tr(
+                        "挂单满足撮合条件并成交后，将按真实行情 + 滑点/费用生成完整成交凭证。",
+                        "Filled orders will appear here with market execution prices, slippage, and fees."
+                    )
                 )
             } else if (filteredFills.isEmpty()) {
                 EmptyStatePane(
-                    title = "当前筛选条件下无成交记录",
-                    subtitle = "盈亏筛选针对已平仓卖出成交；可切换方向/盈亏标签或点击「重置筛选」。"
+                    title = tr("当前筛选条件下无成交记录", "No Matching Fills"),
+                    subtitle = tr(
+                        "盈亏筛选针对已平仓卖出成交；可切换方向/盈亏标签或点击「重置筛选」。",
+                        "P&L filter applies to closed sell fills. Switch chips above or tap Reset."
+                    )
                 )
             } else {
                 LazyColumn(
@@ -2201,8 +2274,8 @@ private fun OrderFlatRow(
 ) {
     val colors = FintechTheme.colors
     val (bg, fg) = orderStatusColors(order.status)
-    val sideColor = if (order.side == OrderSide.BUY) colors.stockUp else colors.stockDown
-    val sideBg = if (order.side == OrderSide.BUY) colors.stockUpPillBg else colors.stockDownPillBg
+    val sideColor = if (order.side == OrderSide.BUY) colors.quoteGainColor else colors.quoteLossColor
+    val sideBg = if (order.side == OrderSide.BUY) colors.quoteGainPillBg else colors.quoteLossPillBg
 
     Column(
         modifier = Modifier
@@ -2228,7 +2301,7 @@ private fun OrderFlatRow(
                         .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = order.side.uiLabel,
+                        text = order.side.localizedLabel(),
                         color = sideColor,
                         style = BadgeTextStyle.copy(fontSize = 10.sp)
                     )
@@ -2253,7 +2326,7 @@ private fun OrderFlatRow(
                     .padding(horizontal = 6.dp, vertical = 2.5.dp)
             ) {
                 Text(
-                    text = order.status.uiLabel,
+                    text = order.status.localizedLabel(),
                     color = fg,
                     style = BadgeTextStyle.copy(fontSize = 10.sp)
                 )
@@ -2261,14 +2334,15 @@ private fun OrderFlatRow(
         }
 
         val qtyText = if (order.status == PaperOrderStatus.PARTIALLY_FILLED) {
-            "已成 ${order.filledQuantity}/${order.requestedQuantity}股"
+            tr("已成 ${order.filledQuantity}/${order.requestedQuantity}股", "Filled ${order.filledQuantity}/${order.requestedQuantity} sh")
         } else {
-            "${order.requestedQuantity}股"
+            tr("${order.requestedQuantity}股", "${order.requestedQuantity} sh")
         }
-        val limitText = order.limitPrice?.let { " · 限价 ${fmt2(it)}" } ?: ""
+        val limitText = order.limitPrice?.let { tr(" · 限价 ${fmt2(it)}", " · Limit ${fmt2(it)}") } ?: ""
+        val execText = order.executedPrice?.let { tr(" · 成交 ${fmt2(it)}", " · Fill ${fmt2(it)}") }
+            ?: tr(" · 预计 ${fmt2(order.expectedPrice)}", " · Est ${fmt2(order.expectedPrice)}")
         Text(
-            text = "$qtyText$limitText · 参考 ${fmt2(order.referencePrice)}" +
-                (order.executedPrice?.let { " · 成交 ${fmt2(it)}" } ?: " · 预计 ${fmt2(order.expectedPrice)}"),
+            text = "$qtyText$limitText" + tr(" · 参考 ${fmt2(order.referencePrice)}", " · Ref ${fmt2(order.referencePrice)}") + execText,
             style = CodeTextStyle.copy(fontSize = 12.sp),
             color = colors.textPrimary
         )
@@ -2279,12 +2353,15 @@ private fun OrderFlatRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             val typeLabel = when (order.orderType) {
-                "LIVE_INTRADAY" -> "盘中实时"
-                "LIMIT" -> "严格限价"
-                else -> "次日开盘"
+                "LIVE_INTRADAY" -> tr("盘中实时", "Intraday")
+                "LIMIT" -> tr("严格限价", "Limit")
+                else -> tr("次日开盘", "Next Open")
             }
             Text(
-                text = "$typeLabel · 生效 ${order.effectiveTradeDate} · 至 ${order.expireDate}",
+                text = tr(
+                    "$typeLabel · 生效 ${order.effectiveTradeDate} · 至 ${order.expireDate}",
+                    "$typeLabel · Eff ${order.effectiveTradeDate} · Exp ${order.expireDate}"
+                ),
                 style = CodeTextStyle.copy(fontSize = 11.sp),
                 color = colors.textMuted
             )
@@ -2297,8 +2374,12 @@ private fun OrderFlatRow(
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
-                        text = if (order.status == PaperOrderStatus.PARTIALLY_FILLED) "撤余单" else "撤单",
-                        color = colors.stockUp,
+                        text = if (order.status == PaperOrderStatus.PARTIALLY_FILLED) {
+                            tr("撤余单", "Cancel Rem.")
+                        } else {
+                            tr("撤单", "Cancel")
+                        },
+                        color = colors.statusError,
                         style = BadgeTextStyle.copy(fontSize = 11.sp)
                     )
                 }
@@ -2307,7 +2388,7 @@ private fun OrderFlatRow(
 
         if (!order.rejectReason.isNullOrBlank()) {
             Text(
-                text = "说明：${order.rejectReason}",
+                text = tr("说明：${order.rejectReason}", "Note: ${order.rejectReason}"),
                 style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
                 color = WarningAmber
             )
@@ -2318,8 +2399,8 @@ private fun OrderFlatRow(
 @Composable
 private fun FillFlatRow(fill: PaperFill) {
     val colors = FintechTheme.colors
-    val sideColor = if (fill.side == OrderSide.BUY) colors.stockUp else colors.stockDown
-    val sideBg = if (fill.side == OrderSide.BUY) colors.stockUpPillBg else colors.stockDownPillBg
+    val sideColor = if (fill.side == OrderSide.BUY) colors.quoteGainColor else colors.quoteLossColor
+    val sideBg = if (fill.side == OrderSide.BUY) colors.quoteGainPillBg else colors.quoteLossPillBg
 
     Column(
         modifier = Modifier
@@ -2339,7 +2420,7 @@ private fun FillFlatRow(fill: PaperFill) {
                         .background(sideBg)
                         .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
-                    Text(fill.side.uiLabel, color = sideColor, style = BadgeTextStyle.copy(fontSize = 10.sp))
+                    Text(fill.side.localizedLabel(), color = sideColor, style = BadgeTextStyle.copy(fontSize = 10.sp))
                 }
                 Text(fill.stockName, style = StockNameStyle, color = colors.textPrimary)
                 Text(fill.symbol, style = CodeTextStyle, color = colors.textMuted)
@@ -2347,25 +2428,34 @@ private fun FillFlatRow(fill: PaperFill) {
             Text(fill.tradeDate, style = CodeTextStyle.copy(fontSize = 11.sp), color = colors.textMuted)
         }
         Text(
-            text = "成交 ¥${fmt2(fill.fillPrice)} × ${fill.filledQuantity} 股 = ¥${fmtMoney(fill.grossAmount)}",
+            text = tr(
+                "成交 ¥${fmt2(fill.fillPrice)} × ${fill.filledQuantity} 股 = ¥${fmtMoney(fill.grossAmount)}",
+                "Fill ¥${fmt2(fill.fillPrice)} × ${fill.filledQuantity} sh = ¥${fmtMoney(fill.grossAmount)}"
+            ),
             style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
             color = colors.textPrimary
         )
         Text(
-            text = "费用 ¥${fmt2(fill.totalFees)}（佣 ¥${fmt2(fill.commission)} · 税 ¥${fmt2(fill.stampDuty)} · 过 ¥${fmt2(fill.transferFee)}）· 净变动 ${formatSignedMoney(fill.netCashChange)}",
+            text = tr(
+                "费用 ¥${fmt2(fill.totalFees)}（佣 ¥${fmt2(fill.commission)} · 税 ¥${fmt2(fill.stampDuty)} · 过 ¥${fmt2(fill.transferFee)}）· 净变动 ${formatSignedMoney(fill.netCashChange)}",
+                "Fees ¥${fmt2(fill.totalFees)} (Comm ¥${fmt2(fill.commission)} · Tax ¥${fmt2(fill.stampDuty)} · Xfer ¥${fmt2(fill.transferFee)}) · Net ${formatSignedMoney(fill.netCashChange)}"
+            ),
             style = CodeTextStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
             color = colors.textSecondary
         )
         if (fill.side == OrderSide.SELL) {
+            val holdText = fill.holdingTradingDays?.let { tr(" · 持有 $it 交易日", " · Held ${it}d") } ?: ""
             Text(
-                text = "本笔已实现盈亏 ${formatSignedMoney(fill.realizedPnlDelta)}" +
-                    (fill.holdingTradingDays?.let { " · 持有 $it 交易日" } ?: ""),
+                text = tr(
+                    "本笔已实现盈亏 ${formatSignedMoney(fill.realizedPnlDelta)}$holdText",
+                    "Realized P&L ${formatSignedMoney(fill.realizedPnlDelta)}$holdText"
+                ),
                 style = NumericStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
                 color = pnlColor(fill.realizedPnlDelta)
             )
         }
         Text(
-            text = "溯源 ${fill.decisionId} · ${fill.executionRuleVersion}",
+            text = tr("溯源 ${fill.decisionId} · ${fill.executionRuleVersion}", "Ref ${fill.decisionId} · ${fill.executionRuleVersion}"),
             style = CodeTextStyle.copy(fontSize = 10.sp),
             color = colors.textMuted,
             maxLines = 1,
@@ -2455,34 +2545,34 @@ private fun ReviewTabContent(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "账户表现与沪深 300 基准对比",
+                    text = tr("账户表现与沪深 300 基准对比", "Performance vs. CSI 300 Benchmark"),
                     style = StockNameStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
                     color = colors.textPrimary
                 )
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    SimMetricCell("累计收益", formatSignedPct(review.cumulativeReturnPct), Modifier.weight(1f), pnlColor(review.cumulativeReturnPct))
+                    SimMetricCell(tr("累计收益", "Cum. Return"), formatSignedPct(review.cumulativeReturnPct), Modifier.weight(1f), pnlColor(review.cumulativeReturnPct))
                     SimMetricCell(
-                        "沪深300同期",
-                        review.benchmarkReturnPct?.let { formatSignedPct(it) } ?: "暂缺",
+                        tr("沪深300同期", "CSI 300"),
+                        review.benchmarkReturnPct?.let { formatSignedPct(it) } ?: tr("暂缺", "N/A"),
                         Modifier.weight(1f),
                         review.benchmarkReturnPct?.let { pnlColor(it) } ?: colors.textMuted
                     )
                     SimMetricCell(
-                        "超额收益",
+                        tr("超额收益", "Excess"),
                         review.excessReturnPct?.let { formatSignedPct(it) } ?: "—",
                         Modifier.weight(1f),
                         review.excessReturnPct?.let { pnlColor(it) } ?: colors.textMuted
                     )
                 }
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    SimMetricCell("账户最大回撤", "${fmt2(review.maxDrawdownPct)}%", Modifier.weight(1f), colors.stockDown)
-                    SimMetricCell("基准最大回撤", review.benchmarkMaxDrawdownPct?.let { "${fmt2(it)}%" } ?: "—", Modifier.weight(1f))
-                    SimMetricCell("手续费合计", "¥${fmt2(review.totalFeesCny)}", Modifier.weight(1f))
+                    SimMetricCell(tr("账户最大回撤", "Max DD"), "${fmt2(review.maxDrawdownPct)}%", Modifier.weight(1f), colors.quoteLossColor)
+                    SimMetricCell(tr("基准最大回撤", "Bench DD"), review.benchmarkMaxDrawdownPct?.let { "${fmt2(it)}%" } ?: "—", Modifier.weight(1f))
+                    SimMetricCell(tr("手续费合计", "Total Fees"), "¥${fmt2(review.totalFeesCny)}", Modifier.weight(1f))
                 }
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    SimMetricCell("1周收益", review.return1wPct?.let { formatSignedPct(it) } ?: "—", Modifier.weight(1f))
-                    SimMetricCell("1月收益", review.return1mPct?.let { formatSignedPct(it) } ?: "—", Modifier.weight(1f))
-                    SimMetricCell("3月收益", review.return3mPct?.let { formatSignedPct(it) } ?: "—", Modifier.weight(1f))
+                    SimMetricCell(tr("1周收益", "1W Return"), review.return1wPct?.let { formatSignedPct(it) } ?: "—", Modifier.weight(1f))
+                    SimMetricCell(tr("1月收益", "1M Return"), review.return1mPct?.let { formatSignedPct(it) } ?: "—", Modifier.weight(1f))
+                    SimMetricCell(tr("3月收益", "3M Return"), review.return3mPct?.let { formatSignedPct(it) } ?: "—", Modifier.weight(1f))
                 }
             }
         }
@@ -2498,25 +2588,34 @@ private fun ReviewTabContent(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "已完成交易质量统计",
+                    text = tr("已完成交易质量统计", "Closed Trade Quality"),
                     style = StockNameStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
                     color = colors.textPrimary
                 )
+                val winRatePart = review.winRatePct?.let {
+                    tr(" · 胜率 ${fmt1(it)}%", " · Win Rate ${fmt1(it)}%")
+                } ?: tr(" · 暂无已平仓样本", " · No closed trades yet")
                 Text(
-                    text = "盈利 ${review.winningTradeCount} / 亏损 ${review.losingTradeCount} / 共 ${review.completedTradeCount} 笔" +
-                        (review.winRatePct?.let { " · 胜率 ${fmt1(it)}%" } ?: " · 暂无已平仓样本"),
+                    text = tr(
+                        "盈利 ${review.winningTradeCount} / 亏损 ${review.losingTradeCount} / 共 ${review.completedTradeCount} 笔$winRatePart",
+                        "Win ${review.winningTradeCount} / Loss ${review.losingTradeCount} / Total ${review.completedTradeCount}$winRatePart"
+                    ),
                     style = CodeTextStyle.copy(fontSize = 12.sp),
                     color = colors.textSecondary
                 )
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    SimMetricCell("平均盈利", review.avgWinCny?.let { formatSignedMoney(it) } ?: "—", Modifier.weight(1f), colors.stockUp)
-                    SimMetricCell("平均亏损", review.avgLossCny?.let { formatSignedMoney(it) } ?: "—", Modifier.weight(1f), colors.stockDown)
-                    SimMetricCell("盈亏比", review.profitLossRatio?.let { fmt2(it) } ?: "—", Modifier.weight(1f))
+                    SimMetricCell(tr("平均盈利", "Avg Win"), review.avgWinCny?.let { formatSignedMoney(it) } ?: "—", Modifier.weight(1f), colors.quoteGainColor)
+                    SimMetricCell(tr("平均亏损", "Avg Loss"), review.avgLossCny?.let { formatSignedMoney(it) } ?: "—", Modifier.weight(1f), colors.quoteLossColor)
+                    SimMetricCell(tr("盈亏比", "P/L Ratio"), review.profitLossRatio?.let { fmt2(it) } ?: "—", Modifier.weight(1f))
                 }
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    SimMetricCell("平均持有日", review.avgHoldingTradingDays?.let { "${fmt1(it)} 日" } ?: "—", Modifier.weight(1f))
-                    SimMetricCell("换手率", review.turnoverRatePct?.let { "${fmt1(it)}%" } ?: "—", Modifier.weight(1f))
-                    SimMetricCell("累计成交", "${review.totalFillCount} 笔", Modifier.weight(1f))
+                    SimMetricCell(
+                        tr("平均持有日", "Avg Hold"),
+                        review.avgHoldingTradingDays?.let { tr("${fmt1(it)} 日", "${fmt1(it)}d") } ?: "—",
+                        Modifier.weight(1f)
+                    )
+                    SimMetricCell(tr("换手率", "Turnover"), review.turnoverRatePct?.let { "${fmt1(it)}%" } ?: "—", Modifier.weight(1f))
+                    SimMetricCell(tr("累计成交", "Total Fills"), tr("${review.totalFillCount} 笔", "${review.totalFillCount}"), Modifier.weight(1f))
                 }
             }
         }
@@ -2529,7 +2628,7 @@ private fun ReviewTabContent(
 
         item(key = "eval_header") {
             Text(
-                text = "AI 决策后续表现追踪（1 / 5 / 10 / 20 交易日）",
+                text = tr("AI 决策后续表现追踪（1 / 5 / 10 / 20 交易日）", "AI Decision Post-Tracking (1 / 5 / 10 / 20D)"),
                 style = StockNameStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
                 color = colors.textPrimary,
                 modifier = Modifier.padding(top = 4.dp)
@@ -2547,7 +2646,10 @@ private fun ReviewTabContent(
                         .padding(14.dp)
                 ) {
                     Text(
-                        text = "暂无历史决策追踪记录。生成有效 AI 决策并刷新收盘估值后，系统将在后续 1/5/10/20 个交易日自动统计收益、MFE 与 MAE。",
+                        text = tr(
+                            "暂无历史决策追踪记录。生成有效 AI 决策并刷新收盘估值后，系统将在后续 1/5/10/20 个交易日自动统计收益、MFE 与 MAE。",
+                            "No decision tracking records yet. After valid AI decisions and close valuations, returns, MFE, and MAE will be tracked over 1/5/10/20 trading days."
+                        ),
                         style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 18.sp),
                         color = colors.textSecondary
                     )
@@ -2598,7 +2700,7 @@ private fun AiSelfReviewJournalSection(
                     modifier = Modifier.size(15.dp)
                 )
                 Text(
-                    text = "AI 自动自我复盘日记",
+                    text = tr("AI 自动自我复盘日记", "AI Self-Review Journal"),
                     style = StockNameStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
                     color = colors.textPrimary
                 )
@@ -2616,7 +2718,7 @@ private fun AiSelfReviewJournalSection(
                     .padding(horizontal = 8.dp, vertical = 3.5.dp)
             ) {
                 Text(
-                    text = if (isActionRunning) "复盘中..." else "立即复盘",
+                    text = if (isActionRunning) tr("复盘中...", "Reviewing...") else tr("立即复盘", "Review Now"),
                     style = BadgeTextStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
                     color = if (isActionRunning) colors.textMuted else AiAccent
                 )
@@ -2625,7 +2727,10 @@ private fun AiSelfReviewJournalSection(
 
         if (reviews.isEmpty()) {
             Text(
-                text = "无需手动操作：每日 15:10 盘后估值结算后或产生真实持仓/成交后，AI 将自动对照真实账本复盘盈亏得失，并把沉淀的纪律自动注入下一轮决策记忆。",
+                text = tr(
+                    "无需手动操作：每日 15:10 盘后估值结算后或产生真实持仓/成交后，AI 将自动对照真实账本复盘盈亏得失，并把沉淀的纪律自动注入下一轮决策记忆。",
+                    "No manual action required: after 15:10 daily close settlement or executed trades, AI reviews its ledger and carries refined rules into the next session's memory."
+                ),
                 style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 18.sp),
                 color = colors.textMuted
             )
@@ -2654,9 +2759,9 @@ private fun SelfReviewEntryBlock(
     val colors = FintechTheme.colors
     var expanded by remember(item.id) { mutableStateOf(expandedByDefault) }
     val scoreColor = when {
-        item.selfScore >= 75 -> colors.stockDown
+        item.selfScore >= 75 -> colors.statusOk
         item.selfScore >= 55 -> WarningAmber
-        else -> colors.stockUp
+        else -> colors.statusError
     }
     val scoreBg = when {
         item.selfScore >= 75 -> colors.stockDownPillBg
@@ -2664,9 +2769,9 @@ private fun SelfReviewEntryBlock(
         else -> colors.stockUpPillBg
     }
     val triggerLabel = when (item.triggerSource) {
-        "POST_CLOSE_AUTO" -> "盘后终局复盘"
-        "USER_MANUAL" -> "手动即时复盘"
-        else -> "周期自动复盘"
+        "POST_CLOSE_AUTO" -> tr("盘后终局复盘", "Post-Close Auto")
+        "USER_MANUAL" -> tr("手动即时复盘", "Manual Review")
+        else -> tr("周期自动复盘", "Scheduled Auto")
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2692,7 +2797,7 @@ private fun SelfReviewEntryBlock(
                     color = colors.textMuted
                 )
                 Text(
-                    text = if (expanded) "收起" else "展开详情",
+                    text = if (expanded) tr("收起", "Collapse") else tr("展开详情", "Details"),
                     style = CodeTextStyle.copy(fontSize = 10.sp),
                     color = BrandPrimary
                 )
@@ -2704,7 +2809,7 @@ private fun SelfReviewEntryBlock(
                     .padding(horizontal = 7.dp, vertical = 2.5.dp)
             ) {
                 Text(
-                    text = "自评 ${item.selfScore} 分",
+                    text = tr("自评 ${item.selfScore} 分", "Score ${item.selfScore}"),
                     style = BadgeTextStyle.copy(fontSize = 10.sp),
                     color = scoreColor
                 )
@@ -2727,7 +2832,7 @@ private fun SelfReviewEntryBlock(
             if (item.tradeReflections.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "逐笔操作解剖",
+                        text = tr("逐笔操作解剖", "Trade-by-Trade Breakdown"),
                         style = BadgeTextStyle.copy(fontSize = 11.sp),
                         color = BrandPrimary
                     )
@@ -2740,7 +2845,7 @@ private fun SelfReviewEntryBlock(
             if (item.mistakesAndBlindSpots.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
-                        text = "暴露问题与盲区",
+                        text = tr("暴露问题与盲区", "Mistakes & Blind Spots"),
                         style = BadgeTextStyle.copy(fontSize = 11.sp),
                         color = WarningAmber
                     )
@@ -2757,9 +2862,9 @@ private fun SelfReviewEntryBlock(
             if (item.whatWorkedWell.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
-                        text = "做对的纪律",
+                        text = tr("做对的纪律", "What Worked Well"),
                         style = BadgeTextStyle.copy(fontSize = 11.sp),
-                        color = colors.stockDown
+                        color = colors.statusOk
                     )
                     item.whatWorkedWell.forEach { w ->
                         Text(
@@ -2774,7 +2879,7 @@ private fun SelfReviewEntryBlock(
             if (item.hypothesisVerdicts.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "旧策略假设验真",
+                        text = tr("旧策略假设验真", "Hypothesis Verification"),
                         style = BadgeTextStyle.copy(fontSize = 11.sp),
                         color = colors.textPrimary
                     )
@@ -2806,7 +2911,7 @@ private fun SelfReviewEntryBlock(
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(
-                    text = "下一轮自定纪律（已自动注入决策记忆）",
+                    text = tr("下一轮自定纪律（已自动注入决策记忆）", "Next-Session Rules (Injected into Memory)"),
                     style = BadgeTextStyle.copy(fontSize = 10.sp),
                     color = AiAccent
                 )
@@ -2821,7 +2926,10 @@ private fun SelfReviewEntryBlock(
         }
 
         Text(
-            text = "${item.modelId} · 收益 ${formatSignedPct(item.cumulativeReturnPct)} · ${item.createdAt.take(19)}",
+            text = tr(
+                "${item.modelId} · 收益 ${formatSignedPct(item.cumulativeReturnPct)} · ${item.createdAt.take(19)}",
+                "${item.modelId} · Return ${formatSignedPct(item.cumulativeReturnPct)} · ${item.createdAt.take(19)}"
+            ),
             style = CodeTextStyle.copy(fontSize = 10.sp),
             color = colors.textMuted
         )
@@ -2835,11 +2943,11 @@ private fun SelfReviewTradeNoteRow(
 ) {
     val colors = FintechTheme.colors
     val (catLabel, catFg, catBg) = when (note.category) {
-        "WIN" -> Triple("盈利", colors.stockUp, colors.stockUpPillBg)
-        "LOSS" -> Triple("亏损", colors.stockDown, colors.stockDownPillBg)
-        "MISSED_ORDER" -> Triple("踏空", WarningAmber, Color(0x22F5A623))
-        "REJECTED" -> Triple("拒单", colors.stockUp, colors.stockUpPillBg)
-        else -> Triple("持仓", BrandPrimary, Color(0x243B82F6))
+        "WIN" -> Triple(tr("盈利", "Win"), colors.quoteGainColor, colors.quoteGainPillBg)
+        "LOSS" -> Triple(tr("亏损", "Loss"), colors.quoteLossColor, colors.quoteLossPillBg)
+        "MISSED_ORDER" -> Triple(tr("踏空", "Missed"), WarningAmber, Color(0x22F5A623))
+        "REJECTED" -> Triple(tr("拒单", "Rejected"), colors.statusError, colors.stockUpPillBg)
+        else -> Triple(tr("持仓", "Holding"), BrandPrimary, Color(0x243B82F6))
     }
 
     Column(
@@ -2895,7 +3003,7 @@ private fun SelfReviewTradeNoteRow(
         }
         if (note.improvement.isNotBlank()) {
             Text(
-                text = "改进：${note.improvement}",
+                text = tr("改进：${note.improvement}", "Action: ${note.improvement}"),
                 style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
                 color = BrandPrimary
             )
@@ -2907,9 +3015,9 @@ private fun SelfReviewTradeNoteRow(
 private fun SelfReviewHypothesisRow(hv: SelfReviewHypothesisVerdictItem) {
     val colors = FintechTheme.colors
     val (label, fg, bg) = when (hv.verdict) {
-        "SUPPORTED" -> Triple("已证实", colors.stockDown, colors.stockDownPillBg)
-        "REFUTED" -> Triple("已证伪", colors.stockUp, colors.stockUpPillBg)
-        else -> Triple("待观察", colors.textSecondary, colors.stockFlatPillBg)
+        "SUPPORTED" -> Triple(tr("已证实", "Supported"), colors.statusOk, colors.stockDownPillBg)
+        "REFUTED" -> Triple(tr("已证伪", "Refuted"), colors.statusError, colors.stockUpPillBg)
+        else -> Triple(tr("待观察", "Pending"), colors.textSecondary, colors.stockFlatPillBg)
     }
     Column(
         modifier = Modifier
@@ -2972,12 +3080,12 @@ private fun ArenaComparisonSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "多模型 · 多策略竞技榜 (Arena)",
+                text = tr("多模型 · 多策略竞技榜 (Arena)", "Multi-Model & Strategy Arena"),
                 style = StockNameStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
                 color = colors.textPrimary
             )
             Text(
-                text = "+ 添加对照",
+                text = tr("+ 添加对照", "+ Add"),
                 style = BadgeTextStyle.copy(fontSize = 11.sp),
                 color = BrandPrimary,
                 modifier = Modifier
@@ -3049,7 +3157,7 @@ private fun ArenaComparisonSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = item.promptProfileId.uiLabel,
+                        text = item.promptProfileId.localizedLabel(),
                         style = CodeTextStyle.copy(fontSize = 10.sp),
                         color = colors.textSecondary
                     )
@@ -3071,15 +3179,20 @@ private fun ArenaComparisonSection(
                     }
                 }
                 Text(
-                    text = "资产 ¥${fmtMoney(item.totalAsset)} · 仓位 ${fmt1(item.positionRatioPct)}% · 回撤 ${fmt2(item.maxDrawdownPct)}%",
+                    text = tr(
+                        "资产 ¥${fmtMoney(item.totalAsset)} · 仓位 ${fmt1(item.positionRatioPct)}% · 回撤 ${fmt2(item.maxDrawdownPct)}%",
+                        "Equity ¥${fmtMoney(item.totalAsset)} · Pos ${fmt1(item.positionRatioPct)}% · DD ${fmt2(item.maxDrawdownPct)}%"
+                    ),
                     style = CodeTextStyle.copy(fontSize = 11.sp),
                     color = colors.textSecondary
                 )
+                val winPart = item.winRatePct?.let { tr(" (胜率 ${fmt1(it)}%)", " (Win ${fmt1(it)}%)") } ?: ""
+                val excessPart = item.excessReturnPct?.let { tr(" · 超额 ${formatSignedPct(it)}", " · Alpha ${formatSignedPct(it)}") } ?: ""
                 Text(
-                    text = "持仓 ${item.openPositionCount} · 挂单 ${item.pendingOrderCount} · 平仓 ${item.completedTradeCount}" +
-                        (item.winRatePct?.let { " (胜率 ${fmt1(it)}%)" } ?: "") +
-                        (item.excessReturnPct?.let { " · 超额 ${formatSignedPct(it)}" } ?: "") +
-                        " · 假设 ${item.hypothesisCount}",
+                    text = tr(
+                        "持仓 ${item.openPositionCount} · 挂单 ${item.pendingOrderCount} · 平仓 ${item.completedTradeCount}$winPart$excessPart · 假设 ${item.hypothesisCount}",
+                        "Pos ${item.openPositionCount} · Open ${item.pendingOrderCount} · Closed ${item.completedTradeCount}$winPart$excessPart · Hyp ${item.hypothesisCount}"
+                    ),
                     style = CodeTextStyle.copy(fontSize = 10.sp),
                     color = colors.textMuted
                 )
@@ -3101,7 +3214,7 @@ private fun VersionGroupsSection(groups: List<VersionPerformanceGroup>) {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
-            text = "按模型 / Prompt 版本隔离统计",
+            text = tr("按模型 / Prompt 版本隔离统计", "Performance by Model / Prompt Version"),
             style = StockNameStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
             color = colors.textPrimary
         )
@@ -3113,10 +3226,13 @@ private fun VersionGroupsSection(groups: List<VersionPerformanceGroup>) {
                     style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
                     color = colors.textPrimary
                 )
+                val avg5d = g.avg5dReturnPct?.let { formatSignedPct(it) } ?: tr("待满5日", "Pending")
+                val avg20d = g.avg20dReturnPct?.let { formatSignedPct(it) } ?: tr("待满20日", "Pending")
                 Text(
-                    text = "决策 ${g.decisionCount} · 5日均 ${g.avg5dReturnPct?.let { formatSignedPct(it) } ?: "待满5日"}(n=${g.evaluated5dCount}) · " +
-                        "20日均 ${g.avg20dReturnPct?.let { formatSignedPct(it) } ?: "待满20日"}(n=${g.evaluated20dCount}) · " +
-                        "已平仓 ${g.completedSellTrades}(胜 ${g.winTrades}) · 已实现 ${formatSignedMoney(g.realizedPnlCny)}",
+                    text = tr(
+                        "决策 ${g.decisionCount} · 5日均 $avg5d(n=${g.evaluated5dCount}) · 20日均 $avg20d(n=${g.evaluated20dCount}) · 已平仓 ${g.completedSellTrades}(胜 ${g.winTrades}) · 已实现 ${formatSignedMoney(g.realizedPnlCny)}",
+                        "Calls ${g.decisionCount} · 5D Avg $avg5d(n=${g.evaluated5dCount}) · 20D Avg $avg20d(n=${g.evaluated20dCount}) · Closed ${g.completedSellTrades}(W ${g.winTrades}) · Realized ${formatSignedMoney(g.realizedPnlCny)}"
+                    ),
                     style = CodeTextStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
                     color = colors.textSecondary
                 )
@@ -3173,7 +3289,11 @@ private fun DecisionEvaluationFlatCard(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Text("${ev.horizonTradingDays}日", style = CodeTextStyle.copy(fontSize = 10.sp), color = colors.textMuted)
+                    Text(
+                        tr("${ev.horizonTradingDays}日", "${ev.horizonTradingDays}D"),
+                        style = CodeTextStyle.copy(fontSize = 10.sp),
+                        color = colors.textMuted
+                    )
                     if (ev.evaluationStatus == DecisionEvaluationStatus.EVALUATED && ev.returnRatePct != null) {
                         Text(
                             text = formatSignedPct(ev.returnRatePct),
@@ -3192,7 +3312,7 @@ private fun DecisionEvaluationFlatCard(
                         )
                     } else {
                         Text(
-                            text = ev.evaluationStatus.uiLabel,
+                            text = ev.evaluationStatus.localizedLabel(),
                             style = CodeTextStyle.copy(fontSize = 10.sp),
                             color = colors.textMuted
                         )
@@ -3261,7 +3381,7 @@ private fun DisconnectedPane(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "未连接到本机模拟交易服务",
+                text = tr("未连接到本机模拟交易服务", "Paper Trading Server Disconnected"),
                 style = StockNameStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
                 color = colors.textPrimary
             )
@@ -3279,7 +3399,7 @@ private fun DisconnectedPane(
                     .padding(horizontal = 20.dp, vertical = 9.dp)
             ) {
                 Text(
-                    text = "重试连接",
+                    text = tr("重试连接", "Retry Connection"),
                     style = NumericStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
                     color = Color.White
                 )
@@ -3319,9 +3439,9 @@ private fun EmptyStatePane(title: String, subtitle: String) {
 private fun orderStatusColors(status: PaperOrderStatus): Pair<Color, Color> {
     val colors = FintechTheme.colors
     return when (status) {
-        PaperOrderStatus.FILLED -> colors.stockDownPillBg to colors.stockDown
+        PaperOrderStatus.FILLED -> colors.stockDownPillBg to colors.statusOk
         PaperOrderStatus.PENDING, PaperOrderStatus.CREATED, PaperOrderStatus.PARTIALLY_FILLED -> AiAccentContainer to AiAccent
-        PaperOrderStatus.REJECTED_RISK, PaperOrderStatus.REJECTED_DATA, PaperOrderStatus.REJECTED_EXECUTION -> colors.stockUpPillBg to colors.stockUp
+        PaperOrderStatus.REJECTED_RISK, PaperOrderStatus.REJECTED_DATA, PaperOrderStatus.REJECTED_EXECUTION -> colors.stockUpPillBg to colors.statusError
         PaperOrderStatus.EXPIRED, PaperOrderStatus.CANCELLED -> colors.stockFlatPillBg to colors.stockFlat
     }
 }

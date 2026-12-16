@@ -44,6 +44,9 @@ import com.atride.asm.feature.simulation.model.EquityRange
 import com.atride.asm.ui.ComponentThemePreviews
 import com.atride.asm.ui.PreviewFixtures
 import com.atride.asm.ui.StockMonitorAdaptiveThemePreview
+import com.atride.asm.ui.i18n.isChineseUi
+import com.atride.asm.ui.i18n.localizedLabel
+import com.atride.asm.ui.i18n.tr
 import com.atride.asm.ui.theme.BrandPrimary
 import com.atride.asm.ui.theme.CodeTextStyle
 import com.atride.asm.ui.theme.FintechTheme
@@ -88,7 +91,7 @@ fun EquityCurveCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "资产收益曲线",
+                text = tr("资产收益曲线", "Equity Curve"),
                 style = StockNameStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
                 color = colors.textPrimary
             )
@@ -96,10 +99,10 @@ fun EquityCurveCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LegendDot(color = BrandPrimary, label = "模拟账户")
+                LegendDot(color = BrandPrimary, label = tr("模拟账户", "Portfolio"))
                 LegendDot(
                     color = if (hasBenchmark) colors.avgPriceLine else colors.textMuted,
-                    label = if (hasBenchmark) "沪深300" else "基准暂缺"
+                    label = if (hasBenchmark) tr("沪深300", "CSI 300") else tr("基准暂缺", "No Bench")
                 )
             }
         }
@@ -127,7 +130,7 @@ fun EquityCurveCard(
                         .padding(horizontal = 9.dp)
                 ) {
                     Text(
-                        text = range.label,
+                        text = range.localizedLabel(),
                         style = NumericStyle.copy(
                             fontSize = 11.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
@@ -153,15 +156,24 @@ fun EquityCurveCard(
                 val last = visible.lastOrNull()
                 Text(
                     text = if (last == null) {
-                        "尚无每日收盘估值快照（点击「刷新估值」生成首日基线）"
+                        tr(
+                            "尚无每日收盘估值快照（点击「刷新估值」生成首日基线）",
+                            "No daily valuation snapshot yet (tap Refresh Valuation to create baseline)"
+                        )
                     } else {
-                        "已记录首日快照（${last.tradeDate} · 总资产 ¥${String.format(Locale.US, "%,.2f", last.totalAsset)}）"
+                        tr(
+                            "已记录首日快照（${last.tradeDate} · 总资产 ¥${String.format(Locale.US, "%,.2f", last.totalAsset)}）",
+                            "Day-1 baseline recorded (${last.tradeDate} · Equity ¥${String.format(Locale.US, "%,.2f", last.totalAsset)})"
+                        )
                     },
                     style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
                     color = colors.textPrimary
                 )
                 Text(
-                    text = "累计满 2 个交易日收盘快照后自动绘制真实资产曲线与沪深 300 基准对比，绝不编造历史点位。",
+                    text = tr(
+                        "累计满 2 个交易日收盘快照后自动绘制真实资产曲线与沪深 300 基准对比，绝不编造历史点位。",
+                        "Equity curve vs CSI 300 renders automatically once 2+ trading days of snapshots are recorded."
+                    ),
                     style = CodeTextStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
                     color = colors.textMuted
                 )
@@ -193,8 +205,8 @@ fun EquityCurveCard(
 
         val lastPfRet = portfolioReturns.last()
         val pfColor = when {
-            lastPfRet > 0.005 -> colors.stockUp
-            lastPfRet < -0.005 -> colors.stockDown
+            lastPfRet > 0.005 -> colors.quoteGainColor
+            lastPfRet < -0.005 -> colors.quoteLossColor
             else -> BrandPrimary
         }
         val gridColor = colors.hairline
@@ -210,11 +222,8 @@ fun EquityCurveCard(
             val snap = visible[activeScrubIdx]
             val pfRet = portfolioReturns[activeScrubIdx]
             val benchRet = benchmarkReturns[activeScrubIdx]
-            val retColor = when {
-                pfRet > 0.005 -> colors.stockUp
-                pfRet < -0.005 -> colors.stockDown
-                else -> colors.textSecondary
-            }
+            val retColor = colors.quoteColor(pfRet)
+            val isChinese = isChineseUi()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -228,15 +237,21 @@ fun EquityCurveCard(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "${snap.tradeDate} · 总资产 ¥${String.format(Locale.US, "%,.2f", snap.totalAsset)}",
+                        text = if (isChinese) {
+                            "${snap.tradeDate} · 总资产 ¥${String.format(Locale.US, "%,.2f", snap.totalAsset)}"
+                        } else {
+                            "${snap.tradeDate} · Equity ¥${String.format(Locale.US, "%,.2f", snap.totalAsset)}"
+                        },
                         style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
                         color = colors.textPrimary
                     )
                     Text(
                         text = buildString {
-                            append("回撤 ${String.format(Locale.US, "%.2f%%", snap.drawdownPct)}")
+                            append(if (isChinese) "回撤 " else "DD ")
+                            append(String.format(Locale.US, "%.2f%%", snap.drawdownPct))
                             if (benchRet != null) {
-                                append(" · 沪深300 ${formatSignedPct(benchRet)}")
+                                append(if (isChinese) " · 沪深300 " else " · CSI300 ")
+                                append(formatSignedPct(benchRet))
                             }
                         },
                         style = CodeTextStyle.copy(fontSize = 10.sp),
@@ -413,13 +428,16 @@ fun EquityCurveCard(
                 color = colors.textMuted
             )
             val benchLast = benchmarkReturns.lastOrNull()
+            val isChineseFooter = isChineseUi()
             Text(
                 text = buildString {
-                    append("区间 ${formatSignedPct(lastPfRet)}")
+                    append(if (isChineseFooter) "区间 " else "Range ")
+                    append(formatSignedPct(lastPfRet))
                     if (benchLast != null) {
-                        append(" · 沪深300 ${formatSignedPct(benchLast)}")
+                        append(if (isChineseFooter) " · 沪深300 " else " · CSI300 ")
+                        append(formatSignedPct(benchLast))
                     }
-                    append(" · 滑动查净值")
+                    append(if (isChineseFooter) " · 滑动查净值" else " · Drag to inspect")
                 },
                 style = CodeTextStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
                 color = colors.textSecondary

@@ -52,6 +52,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import com.atride.asm.R
 import com.atride.asm.core.adaptive.AppWindowInfo
+import com.atride.asm.core.format.MarketFormatters
+import com.atride.asm.ui.i18n.isChineseUi
+import com.atride.asm.ui.i18n.localizedLabel
+import com.atride.asm.ui.i18n.tr
+import com.atride.asm.ui.i18n.trRuntime
 import com.atride.asm.core.adaptive.rememberAppWindowInfo
 import com.atride.asm.core.model.EventType
 import com.atride.asm.core.model.MarketEvent
@@ -226,9 +231,9 @@ fun MonitorContent(
                             onSelect = { onIntent(MonitorUiIntent.SelectRankType(it)) }
                         )
                         FintechTableColumnHeader(
-                            leftLabel = "名称 / ${rankMetricHeaderLabel(state.selectedRankType)}",
-                            priceLabel = "最新价",
-                            changeLabel = "涨跌幅"
+                            leftLabel = "${tr("名称", "Symbol")} / ${rankMetricHeaderLabel(state.selectedRankType)}",
+                            priceLabel = tr("最新价", "Last"),
+                            changeLabel = tr("涨跌幅", "Chg %")
                         )
                     }
                     when {
@@ -285,12 +290,12 @@ fun MonitorContent(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "7×24 AI 盯盘电报",
+                                text = tr("7×24 AI 盯盘电报", "24/7 AI Market Wire"),
                                 style = StockNameStyle.copy(fontWeight = FontWeight.SemiBold),
                                 color = colors.textPrimary
                             )
                             Text(
-                                text = "${state.events.size} 条",
+                                text = tr("${state.events.size} 条", "${state.events.size}"),
                                 style = CodeTextStyle,
                                 color = colors.textMuted
                             )
@@ -319,9 +324,9 @@ fun MonitorContent(
                         onSelect = { onIntent(MonitorUiIntent.SelectRankType(it)) }
                     )
                     FintechTableColumnHeader(
-                        leftLabel = "${state.selectedMarket.displayName} · ${rankMetricHeaderLabel(state.selectedRankType)}",
-                        priceLabel = "最新价",
-                        changeLabel = "涨跌幅"
+                        leftLabel = "${state.selectedMarket.localizedLabel()} · ${rankMetricHeaderLabel(state.selectedRankType)}",
+                        priceLabel = tr("最新价", "Last"),
+                        changeLabel = tr("涨跌幅", "Chg %")
                     )
 
                     when {
@@ -357,10 +362,11 @@ fun MonitorContent(
     }
 }
 
+@Composable
 private fun rankMetricHeaderLabel(rankType: MarketRankType): String = when (rankType) {
-    MarketRankType.TOP_GAINERS, MarketRankType.TOP_TURNOVER -> "成交额"
-    MarketRankType.VOLUME_RATIO -> "量比"
-    MarketRankType.TURNOVER_RATE -> "换手率"
+    MarketRankType.TOP_GAINERS, MarketRankType.TOP_TURNOVER -> tr("成交额", "Turnover")
+    MarketRankType.VOLUME_RATIO -> tr("量比", "Vol Ratio")
+    MarketRankType.TURNOVER_RATE -> tr("换手率", "Turn %")
 }
 
 /**
@@ -476,7 +482,7 @@ private fun MonitorTerminalHeader(
                 IconButton(onClick = onRefresh, modifier = Modifier.size(38.dp)) {
                     Icon(
                         imageVector = AppIcons.Refresh,
-                        contentDescription = "刷新",
+                        contentDescription = tr("刷新", "Refresh"),
                         tint = colors.textSecondary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -694,7 +700,7 @@ private fun RankTypeFilterStrip(
                     .padding(horizontal = 10.dp)
             ) {
                 Text(
-                    text = type.label,
+                    text = type.localizedLabel(),
                     style = NumericStyle.copy(
                         fontSize = 12.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
@@ -720,13 +726,15 @@ private fun MarketRankStockRow(
     val colors = FintechTheme.colors
     val isRedUp = colors.isRedUp
 
+    val isChinese = isChineseUi()
     val focusMetric = when (rankType) {
         MarketRankType.TOP_GAINERS, MarketRankType.TOP_TURNOVER ->
-            String.format(Locale.US, "额 %.2f亿", stock.turnover)
+            if (isChinese) String.format(Locale.US, "额 %.2f亿", stock.turnover)
+            else "Amt ${MarketFormatters.formatCompactAmount(stock.turnover * 1e8, false)}"
         MarketRankType.VOLUME_RATIO ->
-            "量比 ${if (stock.volumeRatio.isNaN()) "—" else String.format(Locale.US, "%.2f", stock.volumeRatio)}"
+            "${tr("量比", "VR")} ${if (stock.volumeRatio.isNaN()) "—" else String.format(Locale.US, "%.2f", stock.volumeRatio)}"
         MarketRankType.TURNOVER_RATE ->
-            "换手 ${if (stock.turnoverRate.isNaN()) "—" else String.format(Locale.US, "%.2f%%", stock.turnoverRate)}"
+            "${tr("换手", "TR")} ${if (stock.turnoverRate.isNaN()) "—" else String.format(Locale.US, "%.2f%%", stock.turnoverRate)}"
     }
 
     Row(
@@ -809,7 +817,7 @@ private fun RankingErrorBlock(message: String, onRetry: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "榜单加载失败：$message",
+            text = tr("榜单加载失败：$message", "Failed to load movers: $message"),
             style = CodeTextStyle,
             color = colors.textSecondary
         )
@@ -822,7 +830,7 @@ private fun RankingErrorBlock(message: String, onRetry: () -> Unit) {
                 .padding(horizontal = 16.dp, vertical = 7.dp)
         ) {
             Text(
-                text = "重新加载",
+                text = tr("重新加载", "Retry"),
                 style = CodeTextStyle.copy(fontWeight = FontWeight.Medium),
                 color = colors.textPrimary
             )
@@ -975,7 +983,10 @@ private fun FinancialWireEventRow(
                     )
                     if (event.dataSourceTime.isNotBlank()) {
                         Text(
-                            text = "行情 ${event.dataSourceTime} · AI ${event.analysisGeneratedTime}",
+                            text = tr(
+                                "行情 ${event.dataSourceTime} · AI ${event.analysisGeneratedTime}",
+                                "Quote ${event.dataSourceTime} · AI ${event.analysisGeneratedTime}"
+                            ),
                             style = CodeTextStyle.copy(fontSize = 10.sp),
                             color = colors.textMuted
                         )
@@ -1004,7 +1015,7 @@ private fun FinancialWireEventRow(
                         modifier = Modifier.size(12.dp)
                     )
                     Text(
-                        text = "设为监控",
+                        text = tr("设为监控", "Alert"),
                         style = BadgeTextStyle.copy(fontSize = 10.sp),
                         color = colors.textPrimary
                     )
@@ -1015,7 +1026,7 @@ private fun FinancialWireEventRow(
                     modifier = Modifier.clickable(onClick = onRowClick)
                 ) {
                     Text(
-                        text = "盘口详情",
+                        text = tr("盘口详情", "Chart & Detail"),
                         style = BadgeTextStyle.copy(fontSize = 11.sp),
                         color = BrandPrimary
                     )
@@ -1046,7 +1057,7 @@ private val WIRE_TIME_HH_MM_REGEX = Regex("""(\d{2}:\d{2})(?::\d{2})?""")
  */
 internal fun formatWireTimeLabel(raw: String): String {
     val trimmed = raw.trim()
-    if (trimmed.isBlank()) return "最新"
+    if (trimmed.isBlank()) return trRuntime("最新", "Live")
     return WIRE_TIME_HH_MM_REGEX.find(trimmed)?.groupValues?.getOrNull(1)
         ?: trimmed.take(5)
 }
@@ -1069,7 +1080,7 @@ private fun EventTypeBadge(type: EventType) {
             .padding(horizontal = 5.dp, vertical = 2.dp)
     ) {
         Text(
-            text = type.label,
+            text = type.localizedLabel(),
             color = textColor,
             style = BadgeTextStyle.copy(fontSize = 10.sp)
         )

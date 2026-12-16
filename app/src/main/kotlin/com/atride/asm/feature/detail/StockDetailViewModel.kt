@@ -15,6 +15,7 @@ import com.atride.asm.feature.detail.model.ChartPeriod
 import com.atride.asm.feature.detail.model.StockDetailUiEffect
 import com.atride.asm.feature.detail.model.StockDetailUiIntent
 import com.atride.asm.feature.detail.model.StockDetailUiState
+import com.atride.asm.ui.i18n.trRuntime
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -87,7 +88,10 @@ class StockDetailViewModel(
                 }
                 val sym = currentState.symbol.ifBlank { intent.item.symbol }
                 val name = currentState.stock?.name?.takeIf { it.isNotBlank() } ?: sym
-                val prompt = "请帮我解读 $name($sym) ${intent.item.publishDate} 发布的公告《${intent.item.title}》，分析是利好还是利空、对短期走势与持仓风险有何影响？"
+                val prompt = trRuntime(
+                    "请帮我解读 $name($sym) ${intent.item.publishDate} 发布的公告《${intent.item.title}》，分析是利好还是利空、对短期走势与持仓风险有何影响？",
+                    "Please analyze the filing \"${intent.item.title}\" published on ${intent.item.publishDate} by $name ($sym). Is it bullish or bearish, and what are the short-term price & position risks?"
+                )
                 sendEffect(StockDetailUiEffect.NavigateToAnalysisWithPrompt(sym, prompt))
             }
             StockDetailUiIntent.ToggleWatch -> toggleWatch()
@@ -117,7 +121,7 @@ class StockDetailViewModel(
                 setState { copy(isRerunDialogVisible = false) }
                 runDecision(
                     triggerType = AnalysisTriggerType.USER_MANUAL,
-                    rerunReason = intent.reason.trim().ifBlank { "用户手动重新分析" }
+                    rerunReason = intent.reason.trim().ifBlank { trRuntime("用户手动重新分析", "Manual re-evaluation") }
                 )
             }
             is StockDetailUiIntent.OpenFullAnalysis -> {
@@ -162,7 +166,7 @@ class StockDetailViewModel(
                             copy(
                                 activeAgentRun = res.run,
                                 agentError = if (res.run.status != AgentRunStatus.COMPLETED) {
-                                    res.run.errorMessage ?: res.run.status.uiLabel
+                                    res.run.errorMessage ?: trRuntime(res.run.status.uiLabel, res.run.status.name)
                                 } else {
                                     null
                                 }
@@ -170,13 +174,22 @@ class StockDetailViewModel(
                         }
                         val toast = when {
                             res.run.wasIdempotentHit ->
-                                "服务端当日已有正式决策，已同步展示（共 ${res.run.toolCallCount} 次工具调用）"
+                                trRuntime(
+                                    "服务端当日已有正式决策，已同步展示（共 ${res.run.toolCallCount} 次工具调用）",
+                                    "Synced today's existing decision (${res.run.toolCallCount} tool calls)"
+                                )
                             res.run.status != AgentRunStatus.COMPLETED ->
-                                "Agent 任务状态：${res.run.status.uiLabel}（${res.run.errorMessage.orEmpty()}）"
+                                trRuntime(
+                                    "Agent 任务状态：${res.run.status.uiLabel}（${res.run.errorMessage.orEmpty()}）",
+                                    "Agent status: ${res.run.status.name} (${res.run.errorMessage.orEmpty()})"
+                                )
                             res.decision?.validationStatus == DecisionValidationStatus.VALID ->
-                                "Agent 完成（${res.run.iterationCount}轮 / ${res.run.toolCallCount}次工具）：${res.decision.action.uiLabel}"
+                                trRuntime(
+                                    "Agent 完成（${res.run.iterationCount}轮 / ${res.run.toolCallCount}次工具）：${res.decision.action.uiLabel}",
+                                    "Agent completed (${res.run.iterationCount} steps / ${res.run.toolCallCount} tools): ${res.decision.action.name}"
+                                )
                             else ->
-                                res.decision?.errorMessage ?: "校验未通过"
+                                res.decision?.errorMessage ?: trRuntime("校验未通过", "Validation failed")
                         }
                         sendEffect(StockDetailUiEffect.ShowToast(toast))
                     }
@@ -194,7 +207,7 @@ class StockDetailViewModel(
 
     private fun bind(symbol: String) {
         if (symbol.isBlank()) {
-            setState { copy(isLoading = false, error = "缺少股票代码") }
+            setState { copy(isLoading = false, error = trRuntime("缺少股票代码", "Missing stock symbol")) }
             return
         }
         if (boundSymbol == symbol && currentState.stock != null) return
@@ -230,7 +243,7 @@ class StockDetailViewModel(
                     copy(
                         stock = stock,
                         isLoading = false,
-                        error = if (stock == null) "未获取到 $symbol 的行情数据" else null
+                        error = if (stock == null) trRuntime("未获取到 $symbol 的行情数据", "Quote unavailable for $symbol") else null
                     )
                 }
             }
@@ -376,10 +389,10 @@ class StockDetailViewModel(
         viewModelScope.launch {
             if (currentState.isWatched) {
                 watchlistRepository.removeStock(stock.symbol)
-                sendEffect(StockDetailUiEffect.ShowToast("已移出自选"))
+                sendEffect(StockDetailUiEffect.ShowToast(trRuntime("已移出自选", "Removed from watchlist")))
             } else {
                 watchlistRepository.addStock(stock)
-                sendEffect(StockDetailUiEffect.ShowToast("已加入自选"))
+                sendEffect(StockDetailUiEffect.ShowToast(trRuntime("已加入自选", "Added to watchlist")))
             }
         }
     }

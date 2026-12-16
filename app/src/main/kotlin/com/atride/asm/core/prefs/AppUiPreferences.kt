@@ -206,6 +206,20 @@ object AppLocaleHelper {
         return active?.language.equals("zh", ignoreCase = true)
     }
 
+    /**
+     * 在 Activity 启动时将 JVM 默认 Locale 与当前 Activity Configuration 对齐，
+     * 确保 ViewModel / Formatter / AI Prompt 读取 Locale.getDefault() 时与系统单应用语言完全同步。
+     */
+    fun syncDefaultLocale(context: Context) {
+        val locales = context.resources.configuration.locales
+        if (!locales.isEmpty) {
+            val active = locales[0]
+            if (active != null && Locale.getDefault() != active) {
+                Locale.setDefault(active)
+            }
+        }
+    }
+
     fun acceptLanguageTag(context: Context): String =
         if (isChineseActive(context)) "zh-CN" else "en-US"
 }

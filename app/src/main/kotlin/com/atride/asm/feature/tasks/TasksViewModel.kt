@@ -11,6 +11,7 @@ import com.atride.asm.data.repository.WatchlistRepository
 import com.atride.asm.feature.tasks.model.TasksUiEffect
 import com.atride.asm.feature.tasks.model.TasksUiIntent
 import com.atride.asm.feature.tasks.model.TasksUiState
+import com.atride.asm.ui.i18n.trRuntime
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import java.util.UUID
@@ -35,7 +36,7 @@ class TasksViewModel(
             }
             is TasksUiIntent.DeleteTask -> {
                 taskRepository.deleteTask(intent.taskId)
-                sendEffect(TasksUiEffect.ShowToast("任务已删除"))
+                sendEffect(TasksUiEffect.ShowToast(trRuntime("任务已删除", "Alert deleted")))
             }
             is TasksUiIntent.SelectTask -> {
                 setState { copy(selectedTask = intent.task) }
@@ -80,19 +81,19 @@ class TasksViewModel(
         val task = MonitorTask(
             id = UUID.randomUUID().toString(),
             stockSymbol = rule.symbol,
-            stockName = stock?.name ?: rule.symbol.ifBlank { "未指定标的" },
+            stockName = stock?.name ?: rule.symbol.ifBlank { trRuntime("未指定标的", "Any Symbol") },
             title = state.naturalLanguageInput.take(24),
             naturalPrompt = state.naturalLanguageInput,
             structuredRuleSummary = rule.summary,
             status = TaskStatus.RUNNING,
             checkFrequency = rule.checkTrigger.label,
-            lastCheckedTime = "刚刚",
+            lastCheckedTime = trRuntime("刚刚", "Just now"),
             rule = rule
         )
 
         taskRepository.createTask(task)
         resetDraft()
-        sendEffect(TasksUiEffect.ShowToast("监控任务已创建"))
+        sendEffect(TasksUiEffect.ShowToast(trRuntime("监控任务已创建", "Alert created")))
     }
 
     private fun resetDraft() {

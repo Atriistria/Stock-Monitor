@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -72,6 +73,8 @@ import com.atride.asm.ui.ThemePreviews
 import com.atride.asm.ui.component.FintechHairline
 import com.atride.asm.ui.component.MarketBoardTag
 import com.atride.asm.ui.component.fintechRowClickable
+import com.atride.asm.ui.i18n.localizedLabel
+import com.atride.asm.ui.i18n.tr
 import com.atride.asm.ui.theme.AiAccent
 import com.atride.asm.ui.theme.AiAccentContainer
 import com.atride.asm.ui.theme.AppIcons
@@ -249,7 +252,7 @@ fun TasksContent(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "暂无匹配条件的盯盘规则",
+                        text = tr("暂无匹配条件的盯盘规则", "No alert rules match the current filter"),
                         style = CodeTextStyle,
                         color = colors.textMuted
                     )
@@ -262,7 +265,7 @@ fun TasksContent(
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                     ) {
                         Text(
-                            text = "用自然语言新建一条监控",
+                            text = tr("用自然语言新建一条监控", "Create an Alert with Natural Language"),
                             style = CodeTextStyle.copy(fontWeight = FontWeight.Medium),
                             color = colors.textPrimary
                         )
@@ -446,7 +449,7 @@ private fun TaskFlatRow(
                 .padding(horizontal = 10.dp, vertical = 7.dp)
         ) {
             Text(
-                text = "规则引擎：${task.structuredRuleSummary}",
+                text = tr("规则引擎：${task.structuredRuleSummary}", "Rule Engine: ${task.structuredRuleSummary}"),
                 style = CodeTextStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
                 color = BrandPrimary
             )
@@ -458,7 +461,10 @@ private fun TaskFlatRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "已触发 ${task.triggerCount} 次 · 检查 ${task.lastCheckedTime.ifBlank { "—" }}",
+                text = tr(
+                    "已触发 ${task.triggerCount} 次 · 检查 ${task.lastCheckedTime.ifBlank { "—" }}",
+                    "Triggered ${task.triggerCount}x · Checked ${task.lastCheckedTime.ifBlank { "—" }}"
+                ),
                 style = CodeTextStyle.copy(fontSize = 11.sp),
                 color = colors.textMuted
             )
@@ -467,7 +473,7 @@ private fun TaskFlatRow(
                 IconButton(onClick = onToggle, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = if (task.status == TaskStatus.RUNNING) AppIcons.Pause else AppIcons.PlayArrow,
-                        contentDescription = if (task.status == TaskStatus.RUNNING) "暂停" else "启动",
+                        contentDescription = if (task.status == TaskStatus.RUNNING) tr("暂停", "Pause") else tr("启动", "Resume"),
                         tint = BrandPrimary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -475,7 +481,7 @@ private fun TaskFlatRow(
                 IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
                     Icon(
                         imageVector = AppIcons.Delete,
-                        contentDescription = "删除",
+                        contentDescription = tr("删除", "Delete"),
                         tint = colors.textMuted,
                         modifier = Modifier.size(17.dp)
                     )
@@ -489,7 +495,7 @@ private fun TaskFlatRow(
 fun TaskStatusBadge(status: TaskStatus) {
     val colors = FintechTheme.colors
     val (fg, bg) = when (status) {
-        TaskStatus.RUNNING -> colors.stockDown to colors.stockDownPillBg
+        TaskStatus.RUNNING -> colors.statusOk to colors.statusOk.copy(alpha = 0.14f)
         TaskStatus.PAUSED -> colors.textSecondary to colors.stockFlatPillBg
         TaskStatus.TRIGGERED -> WarningAmber to Color(0x22F5A623)
         TaskStatus.ARCHIVED -> colors.textMuted to colors.stockFlatPillBg
@@ -502,7 +508,7 @@ fun TaskStatusBadge(status: TaskStatus) {
             .padding(horizontal = 6.dp, vertical = 2.5.dp)
     ) {
         Text(
-            text = status.displayName,
+            text = status.localizedLabel(),
             color = fg,
             style = BadgeTextStyle.copy(fontSize = 10.sp)
         )
@@ -524,9 +530,10 @@ fun CreateTaskDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.bgSurface,
+        modifier = Modifier.widthIn(max = 560.dp),
         title = {
             Text(
-                text = "新建 AI 盯盘监控",
+                text = tr("新建 AI 盯盘监控", "New Natural-Language Alert"),
                 style = StockNameStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
                 color = colors.textPrimary
             )
@@ -535,20 +542,25 @@ fun CreateTaskDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (draftSymbol.isNotBlank()) {
                     Text(
-                        text = "监控标的：$draftSymbol",
+                        text = tr("监控标的：$draftSymbol", "Symbol: $draftSymbol"),
                         style = CodeTextStyle.copy(fontSize = 11.sp),
                         color = BrandPrimary
                     )
                 }
                 Text(
-                    text = "用一句话描述关注目标，AI 将解析为确定性规则条件；确认启用前可预览解析结果。",
+                    text = tr(
+                        "用一句话描述关注目标，AI 将解析为确定性规则条件；确认启用前可预览解析结果。",
+                        "Describe your trigger in plain language. AI parses it into deterministic rule conditions for preview."
+                    ),
                     style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 18.sp),
                     color = colors.textSecondary
                 )
                 OutlinedTextField(
                     value = naturalPrompt,
                     onValueChange = onPromptChange,
-                    placeholder = { Text("例如：当放量突破近20日高点时提醒我") },
+                    placeholder = {
+                        Text(tr("例如：当放量突破近20日高点时提醒我", "e.g. Alert me when volume ratio > 2 and price breaks 20-day high"))
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 3
                 )
@@ -562,7 +574,7 @@ fun CreateTaskDialog(
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
                     Text(
-                        text = if (isParsing) "解析中…" else "解析规则条件",
+                        text = if (isParsing) tr("解析中…", "Parsing…") else tr("解析规则条件", "Parse Rule"),
                         style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
                         color = if (naturalPrompt.isNotBlank() && !isParsing) colors.textPrimary else colors.textMuted
                     )
@@ -578,9 +590,12 @@ fun CreateTaskDialog(
                     ) {
                         Text(
                             text = if (rule.isEmpty) {
-                                "未能识别出可执行条件，请补充具体指标或阈值。"
+                                tr("未能识别出可执行条件，请补充具体指标或阈值。", "No executable conditions parsed. Please specify an indicator or threshold.")
                             } else {
-                                "解析结果：${rule.summary}\n检查时机：${rule.checkTrigger.label}"
+                                tr(
+                                    "解析结果：${rule.summary}\n检查时机：${rule.checkTrigger.localizedLabel()}",
+                                    "Parsed: ${rule.summary}\nTrigger: ${rule.checkTrigger.localizedLabel()}"
+                                )
                             },
                             style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
                             color = AiAccent
@@ -596,12 +611,12 @@ fun CreateTaskDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
                 shape = RoundedCornerShape(6.dp)
             ) {
-                Text("确认启用")
+                Text(tr("确认启用", "Enable"))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消", color = colors.textSecondary)
+                Text(tr("取消", "Cancel"), color = colors.textSecondary)
             }
         }
     )
@@ -619,7 +634,7 @@ private fun TaskDetailPane(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "选择左侧任务查看规则详情",
+                text = tr("选择左侧任务查看规则详情", "Select a rule on the left to view details"),
                 style = CodeTextStyle,
                 color = colors.textMuted
             )
@@ -650,12 +665,12 @@ private fun TaskDetailPane(
                 color = colors.textPrimary
             )
             FintechHairline()
-            TaskDetailLine("自然语言描述", "“${task.naturalPrompt}”")
-            TaskDetailLine("结构化条件", task.structuredRuleSummary, BrandPrimary)
-            TaskDetailLine("检查时机", task.checkFrequency)
-            TaskDetailLine("已触发", "${task.triggerCount} 次")
-            TaskDetailLine("最近检查", task.lastCheckedTime.ifBlank { "—" })
-            TaskDetailLine("最近触发", task.lastTriggeredTime ?: "—")
+            TaskDetailLine(tr("自然语言描述", "Prompt"), "“${task.naturalPrompt}”")
+            TaskDetailLine(tr("结构化条件", "Rule Conditions"), task.structuredRuleSummary, BrandPrimary)
+            TaskDetailLine(tr("检查时机", "Check Frequency"), task.checkFrequency)
+            TaskDetailLine(tr("已触发", "Triggered"), tr("${task.triggerCount} 次", "${task.triggerCount}x"))
+            TaskDetailLine(tr("最近检查", "Last Checked"), task.lastCheckedTime.ifBlank { "—" })
+            TaskDetailLine(tr("最近触发", "Last Triggered"), task.lastTriggeredTime ?: "—")
         }
     }
 }

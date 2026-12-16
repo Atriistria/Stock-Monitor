@@ -21,6 +21,7 @@ import com.atride.asm.feature.watchlist.model.WatchlistSortMode
 import com.atride.asm.feature.watchlist.model.WatchlistUiEffect
 import com.atride.asm.feature.watchlist.model.WatchlistUiIntent
 import com.atride.asm.feature.watchlist.model.WatchlistUiState
+import com.atride.asm.ui.i18n.trRuntime
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -107,7 +108,12 @@ class WatchlistViewModel(
             }
             is WatchlistUiIntent.TogglePin -> {
                 val pinned = watchlistRepository.togglePinSymbol(intent.symbol)
-                sendEffect(WatchlistUiEffect.ShowToast(if (pinned) "已置顶 ${intent.symbol}" else "已取消置顶"))
+                sendEffect(
+                    WatchlistUiEffect.ShowToast(
+                        if (pinned) trRuntime("已置顶 ${intent.symbol}", "Pinned ${intent.symbol}")
+                        else trRuntime("已取消置顶", "Unpinned")
+                    )
+                )
             }
             is WatchlistUiIntent.AskAi -> {
                 sendEffect(WatchlistUiEffect.NavigateToAskAi(intent.symbol))
@@ -120,12 +126,12 @@ class WatchlistViewModel(
             }
             is WatchlistUiIntent.RemoveStock -> {
                 watchlistRepository.removeStock(intent.symbol)
-                sendEffect(WatchlistUiEffect.ShowToast("已移出自选"))
+                sendEffect(WatchlistUiEffect.ShowToast(trRuntime("已移出自选", "Removed from watchlist")))
             }
             is WatchlistUiIntent.Refresh -> {
                 setState { copy(isLoading = true) }
                 when (val res = watchlistRepository.refreshQuotes()) {
-                    is ApiResult.Error -> sendEffect(WatchlistUiEffect.ShowToast("刷新失败：${res.message}"))
+                    is ApiResult.Error -> sendEffect(WatchlistUiEffect.ShowToast(trRuntime("刷新失败：${res.message}", "Refresh failed: ${res.message}")))
                     else -> Unit
                 }
                 decisionRepository.syncWatchlistToServer(allStocks)
@@ -170,10 +176,10 @@ class WatchlistViewModel(
             is WatchlistUiIntent.AddSearchCandidate -> {
                 when (val res = watchlistRepository.addStockFromCandidate(intent.candidate)) {
                     is ApiResult.Success -> {
-                        sendEffect(WatchlistUiEffect.ShowToast("已添加 ${intent.candidate.name}（${intent.candidate.symbol}）"))
+                        sendEffect(WatchlistUiEffect.ShowToast(trRuntime("已添加 ${intent.candidate.name}（${intent.candidate.symbol}）", "Added ${intent.candidate.name} (${intent.candidate.symbol})")))
                     }
                     is ApiResult.Error -> {
-                        sendEffect(WatchlistUiEffect.ShowToast("添加失败：${res.message}"))
+                        sendEffect(WatchlistUiEffect.ShowToast(trRuntime("添加失败：${res.message}", "Failed to add: ${res.message}")))
                     }
                     ApiResult.Loading -> Unit
                 }
@@ -185,14 +191,14 @@ class WatchlistViewModel(
         if (currentState.isRunningRadarAnalysis) return
         val targets = allStocks
         if (targets.isEmpty()) {
-            sendEffect(WatchlistUiEffect.ShowToast("自选股列表为空"))
+            sendEffect(WatchlistUiEffect.ShowToast(trRuntime("自选股列表为空", "Watchlist is empty")))
             return
         }
         viewModelScope.launch {
             setState {
                 copy(
                     isRunningRadarAnalysis = true,
-                    radarProgressText = "准备拉取收盘行情与指标...",
+                    radarProgressText = trRuntime("准备拉取收盘行情与指标...", "Preparing quotes and indicators…"),
                     lastRadarRunMessage = null
                 )
             }
@@ -201,17 +207,17 @@ class WatchlistViewModel(
                 triggerType = AnalysisTriggerType.DAILY_AUTO,
                 onProgress = { completed, total, name ->
                     setState {
-                        copy(radarProgressText = "Agent 服务端分析中 ($completed/$total) · $name")
+                        copy(radarProgressText = trRuntime("Agent 服务端分析中 ($completed/$total) · $name", "Agent analyzing ($completed/$total) · $name"))
                     }
                 }
             )
             val msg = buildString {
-                append("决策日 ${summary.decisionDate}：")
-                if (summary.validCount > 0) append("新生成 ${summary.validCount} 只 ")
-                if (summary.idempotentSkippedCount > 0) append("复用已有 ${summary.idempotentSkippedCount} 只 ")
-                if (summary.blockedOrInsufficientCount > 0) append("数据不足 ${summary.blockedOrInsufficientCount} 只 ")
-                if (summary.failedCount > 0) append("失败 ${summary.failedCount} 只 ")
-                if (summary.nonAShareSkippedCount > 0) append("（跳过非A股 ${summary.nonAShareSkippedCount} 只）")
+                append(trRuntime("决策日 ${summary.decisionDate}：", "Date ${summary.decisionDate}: "))
+                if (summary.validCount > 0) append(trRuntime("新生成 ${summary.validCount} 只 ", "new ${summary.validCount} "))
+                if (summary.idempotentSkippedCount > 0) append(trRuntime("复用已有 ${summary.idempotentSkippedCount} 只 ", "cached ${summary.idempotentSkippedCount} "))
+                if (summary.blockedOrInsufficientCount > 0) append(trRuntime("数据不足 ${summary.blockedOrInsufficientCount} 只 ", "no-data ${summary.blockedOrInsufficientCount} "))
+                if (summary.failedCount > 0) append(trRuntime("失败 ${summary.failedCount} 只 ", "failed ${summary.failedCount} "))
+                if (summary.nonAShareSkippedCount > 0) append(trRuntime("（跳过非A股 ${summary.nonAShareSkippedCount} 只）", "(skipped ${summary.nonAShareSkippedCount} non-A-Share)"))
                 if (summary.firstError != null && (summary.failedCount > 0 || summary.blockedOrInsufficientCount > 0 || summary.totalProcessed == 0)) {
                     append("· ${summary.firstError}")
                 }
@@ -324,7 +330,7 @@ class WatchlistViewModel(
                                     d.highestRisk14d == AnnouncementRiskLevel.WARNING
                                 ) {
                                     val tag = d.highestRiskTag14d?.takeIf { it.isNotBlank() }
-                                        ?: d.highestRisk14d.uiLabel
+                                        ?: trRuntime(d.highestRisk14d.uiLabel, if (d.highestRisk14d == AnnouncementRiskLevel.FATAL) "Critical" else "Caution")
                                     sym to AnnouncementRiskBadge(level = d.highestRisk14d, tag = tag)
                                 } else {
                                     null

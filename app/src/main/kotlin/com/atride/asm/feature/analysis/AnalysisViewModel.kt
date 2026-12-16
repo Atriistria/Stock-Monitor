@@ -14,6 +14,7 @@ import com.atride.asm.data.repository.WatchlistRepository
 import com.atride.asm.feature.analysis.model.AnalysisUiEffect
 import com.atride.asm.feature.analysis.model.AnalysisUiIntent
 import com.atride.asm.feature.analysis.model.AnalysisUiState
+import com.atride.asm.ui.i18n.trRuntime
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.launchIn
@@ -48,7 +49,7 @@ class AnalysisViewModel(
             AnalysisUiIntent.ClearConversation -> {
                 if (currentState.isAnalyzing) return
                 analysisRepository.clearMessages()
-                sendEffect(AnalysisUiEffect.ShowToast("已清空对话记录"))
+                sendEffect(AnalysisUiEffect.ShowToast(trRuntime("已清空对话记录", "Conversation cleared")))
             }
             AnalysisUiIntent.OpenStockSearch -> {
                 setState {
@@ -86,7 +87,12 @@ class AnalysisViewModel(
                     )
                 }
                 sendEffect(
-                    AnalysisUiEffect.ShowToast("已切换分析标的：${intent.candidate.name} (${intent.candidate.symbol})")
+                    AnalysisUiEffect.ShowToast(
+                        trRuntime(
+                            "已切换分析标的：${intent.candidate.name} (${intent.candidate.symbol})",
+                            "Switched context: ${intent.candidate.name} (${intent.candidate.symbol})"
+                        )
+                    )
                 )
             }
             is AnalysisUiIntent.UpdateInput -> {
@@ -114,7 +120,7 @@ class AnalysisViewModel(
                 sendEffect(
                     AnalysisUiEffect.NavigateToCreateTask(
                         stockSymbol = intent.stockSymbol,
-                        prompt = "基于事实【${intent.fact}】创建持续监控"
+                        prompt = trRuntime("基于事实【${intent.fact}】创建持续监控", "Create alert from fact: ${intent.fact}")
                     )
                 )
             }
@@ -152,12 +158,19 @@ class AnalysisViewModel(
                 val saved = updated.profiles.firstOrNull { it.id == intent.profile.id }
                     ?: updated.profiles.lastOrNull()
                 val label = saved?.let { "${it.name}（${it.displayModelTag}）" } ?: intent.profile.name
-                sendEffect(AnalysisUiEffect.ShowToast("模型方案已保存：$label"))
+                sendEffect(AnalysisUiEffect.ShowToast(trRuntime("模型方案已保存：$label", "Profile saved: $label")))
             }
             is AnalysisUiIntent.SetActiveLlmProfile -> {
                 val updated = aiConfigStore.setActiveProfile(intent.profileId)
                 syncProfilesToServerBestEffort(updated)
-                sendEffect(AnalysisUiEffect.ShowToast("已切换全局默认模型：${updated.activeProfileName}（${updated.displayModeLabel}）"))
+                sendEffect(
+                    AnalysisUiEffect.ShowToast(
+                        trRuntime(
+                            "已切换全局默认模型：${updated.activeProfileName}（${updated.displayModeLabel}）",
+                            "Default model switched: ${updated.activeProfileName} (${updated.normalizedModel})"
+                        )
+                    )
+                )
             }
             is AnalysisUiIntent.DeleteLlmProfile -> {
                 val affectedNames = currentState.boundPortfolioNamesByProfileId[intent.profileId].orEmpty()
@@ -166,17 +179,23 @@ class AnalysisViewModel(
                 refreshBoundPortfoliosBestEffort()
                 val msg = when {
                     affectedNames.isNotEmpty() ->
-                        "已删除方案，${affectedNames.joinToString("、")} 已自动回退至全局默认模型"
+                        trRuntime(
+                            "已删除方案，${affectedNames.joinToString("、")} 已自动回退至全局默认模型",
+                            "Profile deleted; ${affectedNames.joinToString(", ")} fell back to global default"
+                        )
                     serverFallbackIds.isNotEmpty() ->
-                        "已删除方案，${serverFallbackIds.size} 个模拟账户已自动回退至全局默认模型"
-                    else -> "已删除模型方案"
+                        trRuntime(
+                            "已删除方案，${serverFallbackIds.size} 个模拟账户已自动回退至全局默认模型",
+                            "Profile deleted; ${serverFallbackIds.size} portfolio(s) fell back to global default"
+                        )
+                    else -> trRuntime("已删除模型方案", "Profile deleted")
                 }
                 sendEffect(AnalysisUiEffect.ShowToast(msg))
             }
             is AnalysisUiIntent.UpdateAgentServerUrl -> {
                 val updated = aiConfigStore.updateAgentServerUrl(intent.agentServerBaseUrl)
                 syncProfilesToServerBestEffort(updated)
-                sendEffect(AnalysisUiEffect.ShowToast("Agent 后端地址已保存并同步方案"))
+                sendEffect(AnalysisUiEffect.ShowToast(trRuntime("Agent 后端地址已保存并同步方案", "Agent server URL saved and synced")))
             }
             is AnalysisUiIntent.TestLlmProfile -> {
                 testProfileConnection(intent.profile)
@@ -188,7 +207,10 @@ class AnalysisViewModel(
         setState {
             copy(
                 isTestingConnection = true,
-                connectionTestMessage = "正在测试 ${profile.dialect.shortLabel}（${profile.normalizedModel}）...",
+                connectionTestMessage = trRuntime(
+                    "正在测试 ${profile.dialect.shortLabel}（${profile.normalizedModel}）...",
+                    "Testing ${profile.dialect.shortLabel} (${profile.normalizedModel})…"
+                ),
                 connectionTestSuccess = null
             )
         }
@@ -219,7 +241,10 @@ class AnalysisViewModel(
                 setState {
                     copy(
                         isTestingConnection = false,
-                        connectionTestMessage = "测试失败：${err.message ?: "请检查网络或 API Key"}",
+                        connectionTestMessage = trRuntime(
+                            "测试失败：${err.message ?: "请检查网络或 API Key"}",
+                            "Test failed: ${err.message ?: "Check network or API Key"}"
+                        ),
                         connectionTestSuccess = false
                     )
                 }

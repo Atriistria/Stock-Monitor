@@ -43,6 +43,7 @@ import com.atride.asm.core.model.TrendSeries
 import com.atride.asm.ui.ComponentThemePreviews
 import com.atride.asm.ui.PreviewFixtures
 import com.atride.asm.ui.StockMonitorAdaptiveThemePreview
+import com.atride.asm.ui.i18n.tr
 import com.atride.asm.ui.theme.CodeTextStyle
 import com.atride.asm.ui.theme.FintechTheme
 import com.atride.asm.ui.theme.NumericStyle
@@ -68,7 +69,7 @@ fun IntradayChart(
     if (points.isEmpty()) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Text(
-                text = "暂无分时走势数据",
+                text = tr("暂无分时走势数据", "No intraday data available"),
                 style = CodeTextStyle,
                 color = colors.textMuted
             )
@@ -355,7 +356,7 @@ fun IntradayChart(
                 color = colors.textMuted
             )
             Text(
-                text = if (isFiveDay) "5日分时 · 拖动查价" else "左右拖动查价",
+                text = if (isFiveDay) tr("5日分时 · 拖动查价", "5D Intraday · Drag to inspect") else tr("左右拖动查价", "Drag to inspect"),
                 style = CodeTextStyle.copy(fontSize = 10.sp),
                 color = colors.textMuted
             )
@@ -400,12 +401,12 @@ private fun IntradayLegendStrip(
             color = colors.textMuted
         )
         Text(
-            text = "分时 ${String.format(Locale.US, "%.2f", point.price)}",
+            text = "${tr("分时", "Px")} ${String.format(Locale.US, "%.2f", point.price)}",
             style = NumericStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
             color = priceLineColor
         )
         Text(
-            text = "均价 ${String.format(Locale.US, "%.2f", point.avgPrice)}",
+            text = "${tr("均价", "Avg")} ${String.format(Locale.US, "%.2f", point.avgPrice)}",
             style = NumericStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
             color = avgLineColor
         )

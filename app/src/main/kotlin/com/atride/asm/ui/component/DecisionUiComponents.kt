@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -39,6 +40,10 @@ import com.atride.asm.data.ai.DeepSeekParsers
 import com.atride.asm.ui.ComponentThemePreviews
 import com.atride.asm.ui.PreviewFixtures
 import com.atride.asm.ui.StockMonitorAdaptiveThemePreview
+import com.atride.asm.ui.i18n.isChineseUi
+import com.atride.asm.ui.i18n.localizedLabel
+import com.atride.asm.ui.i18n.tr
+import com.atride.asm.ui.i18n.trRuntime
 import com.atride.asm.ui.theme.AiAccent
 import com.atride.asm.ui.theme.AiAccentContainer
 import com.atride.asm.ui.theme.BadgeTextStyle
@@ -88,7 +93,7 @@ fun DecisionActionPill(
             .padding(horizontal = 6.dp, vertical = 2.5.dp)
     ) {
         Text(
-            text = action.uiLabel,
+            text = action.localizedLabel(),
             color = style.contentColor,
             style = BadgeTextStyle.copy(fontSize = 10.sp)
         )
@@ -109,7 +114,7 @@ fun DataStatusPill(
             .padding(horizontal = 5.dp, vertical = 2.dp)
     ) {
         Text(
-            text = "数据${status.uiLabel}",
+            text = tr("数据${status.localizedLabel()}", "Data ${status.localizedLabel()}"),
             color = style.contentColor,
             style = BadgeTextStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.Medium)
         )
@@ -144,7 +149,7 @@ fun AgentExecutionTraceSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Agent 执行轨迹（Koog Runtime）",
+                text = tr("Agent 执行轨迹（Koog Runtime）", "Agent Execution Trace (Koog)"),
                 style = BadgeTextStyle.copy(fontSize = 11.sp),
                 color = AiAccent
             )
@@ -155,14 +160,14 @@ fun AgentExecutionTraceSection(
                     .padding(horizontal = 5.dp, vertical = 2.dp)
             ) {
                 Text(
-                    text = run.status.uiLabel,
+                    text = run.status.localizedLabel(),
                     color = statusColor,
                     style = BadgeTextStyle.copy(fontSize = 10.sp)
                 )
             }
         }
 
-        val isChinese = MarketFormatters.isChineseLocale()
+        val isChinese = isChineseUi()
         val formattedCost = MarketFormatters.formatAiCost(run.costEstimateCny, run.costEstimateUsd, isChinese)
         Text(
             text = buildString {
@@ -184,7 +189,11 @@ fun AgentExecutionTraceSection(
 
         if (run.toolTraces.isEmpty()) {
             Text(
-                text = if (run.status.isTerminal) "本次任务未记录工具调用" else "等待 Agent 自主选择并调用只读数据工具...",
+                text = if (run.status.isTerminal) {
+                    tr("本次任务未记录工具调用", "No tool calls recorded in this run")
+                } else {
+                    tr("等待 Agent 自主选择并调用只读数据工具...", "Waiting for Agent to invoke read-only data tools…")
+                },
                 style = CodeTextStyle.copy(fontSize = 11.sp),
                 color = colors.textSecondary
             )
@@ -196,9 +205,9 @@ fun AgentExecutionTraceSection(
 
         if (!run.errorMessage.isNullOrBlank()) {
             Text(
-                text = "异常说明：${run.errorMessage}",
+                text = tr("异常说明：${run.errorMessage}", "Error: ${run.errorMessage}"),
                 style = CodeTextStyle.copy(fontSize = 11.sp),
-                color = colors.stockUp
+                color = colors.statusError
             )
         }
     }
@@ -238,13 +247,13 @@ private fun ToolTraceRow(trace: AgentToolTraceItem) {
             )
         }
         Text(
-            text = "参数：${trace.inputSummaryJson}",
+            text = tr("参数：${trace.inputSummaryJson}", "Input: ${trace.inputSummaryJson}"),
             style = CodeTextStyle.copy(fontSize = 10.sp),
             color = colors.textMuted
         )
         trace.outputSummaryJson?.takeIf { it.isNotBlank() }?.let { out ->
             Text(
-                text = "结果：$out",
+                text = tr("结果：$out", "Result: $out"),
                 style = CodeTextStyle.copy(fontSize = 10.sp),
                 color = colors.textSecondary
             )
@@ -275,6 +284,7 @@ fun DecisionFullAnalysisDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.bgSurface,
+        modifier = Modifier.widthIn(max = 560.dp),
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -308,19 +318,19 @@ fun DecisionFullAnalysisDialog(
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    InfoLine("决策日期", decision.decisionDate)
-                    InfoLine("分析范围", "${decision.analysisScope}（仅技术面）")
-                    InfoLine("数据截止", decision.dataAsOf)
-                    InfoLine("参考价(未复权)", if (decision.referencePrice > 0.0) formatNum2(decision.referencePrice) else "—")
-                    InfoLine("研究周期", "${decision.horizonMinDays}～${decision.horizonMaxDays} 交易日")
-                    InfoLine("置信等级", decision.confidenceLabel.uiLabel)
-                    InfoLine("数据充分度", "${decision.dataSufficiency.uiLabel}（${decision.dataStatus.uiLabel}）")
-                    InfoLine("校验状态", decision.validationStatus.uiLabel)
+                    InfoLine(tr("决策日期", "Decision Date"), decision.decisionDate)
+                    InfoLine(tr("分析范围", "Scope"), formatAnalysisScopeLabel(decision.analysisScope))
+                    InfoLine(tr("数据截止", "Data As Of"), decision.dataAsOf)
+                    InfoLine(tr("参考价(未复权)", "Ref Price (Unadj)"), if (decision.referencePrice > 0.0) formatNum2(decision.referencePrice) else "—")
+                    InfoLine(tr("研究周期", "Horizon"), tr("${decision.horizonMinDays}～${decision.horizonMaxDays} 交易日", "${decision.horizonMinDays}–${decision.horizonMaxDays} trading days"))
+                    InfoLine(tr("置信等级", "Confidence"), decision.confidenceLabel.localizedLabel())
+                    InfoLine(tr("数据充分度", "Data Sufficiency"), "${decision.dataSufficiency.localizedLabel()} (${decision.dataStatus.localizedLabel()})")
+                    InfoLine(tr("校验状态", "Validation"), decision.validationStatus.localizedLabel())
                     if (decision.unavailableSources.isNotEmpty()) {
-                        InfoLine("未接入数据源", decision.unavailableSources.joinToString(", "))
+                        InfoLine(tr("未接入数据源", "Unavailable Sources"), decision.unavailableSources.joinToString(", "))
                     }
                     if (decision.rerunReason != null) {
-                        InfoLine("重跑原因", decision.rerunReason)
+                        InfoLine(tr("重跑原因", "Rerun Reason"), decision.rerunReason)
                     }
                 }
 
@@ -329,7 +339,7 @@ fun DecisionFullAnalysisDialog(
                 }
 
                 snapshot?.indicators?.let { ind ->
-                    SectionHeader("本地确定性技术指标（${ind.indicatorVersion}）")
+                    SectionHeader(tr("本地确定性技术指标（${ind.indicatorVersion}）", "Deterministic Indicators (${ind.indicatorVersion})"))
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -342,61 +352,67 @@ fun DecisionFullAnalysisDialog(
                         InfoLine("MA5 / MA10", "${fmtNullable(ind.ma5)} / ${fmtNullable(ind.ma10)}")
                         InfoLine("MA20 / MA60", "${fmtNullable(ind.ma20)} / ${fmtNullable(ind.ma60)}")
                         InfoLine("RSI14", fmtNullable(ind.rsi14))
-                        InfoLine("MACD (DIF/DEA/柱)", "${fmtNullable(ind.macdDif)} / ${fmtNullable(ind.macdDea)} / ${fmtNullable(ind.macdHist)}")
-                        InfoLine("ATR14 (波动率)", "${fmtNullable(ind.atr14)} (${fmtNullablePct(ind.atr14Percent)})")
-                        InfoLine("近5/20/60日", "${fmtNullableSignedPct(ind.return5dPct)} / ${fmtNullableSignedPct(ind.return20dPct)} / ${fmtNullableSignedPct(ind.return60dPct)}")
-                        InfoLine("20/60日分位", "${fmtNullablePct(ind.positionIn20dRangePct)} / ${fmtNullablePct(ind.positionIn60dRangePct)}")
-                        InfoLine("量比20日均量", fmtNullable(ind.volumeVsAvg20))
-                        InfoLine("有效前复权K线", "${ind.barCount} 根")
+                        InfoLine(tr("MACD (DIF/DEA/柱)", "MACD (DIF/DEA/Hist)"), "${fmtNullable(ind.macdDif)} / ${fmtNullable(ind.macdDea)} / ${fmtNullable(ind.macdHist)}")
+                        InfoLine(tr("ATR14 (波动率)", "ATR14 (Volatility)"), "${fmtNullable(ind.atr14)} (${fmtNullablePct(ind.atr14Percent)})")
+                        InfoLine(tr("近5/20/60日", "5D / 20D / 60D"), "${fmtNullableSignedPct(ind.return5dPct)} / ${fmtNullableSignedPct(ind.return20dPct)} / ${fmtNullableSignedPct(ind.return60dPct)}")
+                        InfoLine(tr("20/60日分位", "20D / 60D Range"), "${fmtNullablePct(ind.positionIn20dRangePct)} / ${fmtNullablePct(ind.positionIn60dRangePct)}")
+                        InfoLine(tr("量比20日均量", "Vol vs 20D Avg"), fmtNullable(ind.volumeVsAvg20))
+                        InfoLine(tr("有效前复权K线", "Valid Bars"), tr("${ind.barCount} 根", "${ind.barCount} bars"))
                     }
                 }
 
                 snapshot?.benchmarkContext?.let { bench ->
-                    SectionHeader("市场环境基准（${bench.name}）")
+                    SectionHeader(tr("市场环境基准（${bench.name}）", "Market Benchmark (${bench.name})"))
                     Text(
-                        text = "日期 ${bench.tradeDate} · 收盘 ${formatNum2(bench.close)}（日 ${fmtNullableSignedPct(bench.changeRatePct)} · 5日 ${fmtNullableSignedPct(bench.return5dPct)} · 20日 ${fmtNullableSignedPct(bench.return20dPct)}）",
+                        text = tr(
+                            "日期 ${bench.tradeDate} · 收盘 ${formatNum2(bench.close)}（日 ${fmtNullableSignedPct(bench.changeRatePct)} · 5日 ${fmtNullableSignedPct(bench.return5dPct)} · 20日 ${fmtNullableSignedPct(bench.return20dPct)}）",
+                            "${bench.tradeDate} · Close ${formatNum2(bench.close)} (1D ${fmtNullableSignedPct(bench.changeRatePct)} · 5D ${fmtNullableSignedPct(bench.return5dPct)} · 20D ${fmtNullableSignedPct(bench.return20dPct)})"
+                        ),
                         style = CodeTextStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
                         color = colors.textSecondary
                     )
                 }
 
                 if (decision.supportingEvidence.isNotEmpty()) {
-                    SectionHeader("支持证据")
+                    SectionHeader(tr("支持证据", "Supporting Evidence"))
                     decision.supportingEvidence.forEach { EvidenceBulletRow(it, colors.textPrimary) }
                 }
 
                 if (decision.contradictingEvidence.isNotEmpty()) {
-                    SectionHeader("反向证据与分歧")
+                    SectionHeader(tr("反向证据与分歧", "Contradicting Evidence"))
                     decision.contradictingEvidence.forEach { EvidenceBulletRow(it, WarningAmber) }
                 }
 
                 if (decision.entryPlan.conditions.isNotEmpty() || decision.entryPlan.limitPrice != null) {
-                    SectionHeader("入场计划（${decision.entryPlan.type.uiLabel}）")
+                    SectionHeader(tr("入场计划（${decision.entryPlan.type.localizedLabel()}）", "Entry Plan (${decision.entryPlan.type.localizedLabel()})"))
                     decision.entryPlan.limitPrice?.let {
-                        BulletItem("• 条件观察参考价：${formatNum2(it)}", colors.textPrimary)
+                        BulletItem(tr("• 条件观察参考价：${formatNum2(it)}", "• Conditional ref price: ${formatNum2(it)}"), colors.textPrimary)
                     }
                     decision.entryPlan.conditions.forEach { BulletItem("• $it", colors.textSecondary) }
                 }
 
                 if (decision.invalidationConditions.isNotEmpty()) {
-                    SectionHeader("判断失效条件")
-                    decision.invalidationConditions.forEach { BulletItem("• $it", colors.stockUp) }
+                    SectionHeader(tr("判断失效条件", "Invalidation Conditions"))
+                    decision.invalidationConditions.forEach { BulletItem("• $it", colors.statusError) }
                 }
 
                 if (decision.riskFactors.isNotEmpty()) {
-                    SectionHeader("风险因素")
+                    SectionHeader(tr("风险因素", "Risk Factors"))
                     decision.riskFactors.forEach { BulletItem("• $it", colors.textSecondary) }
                 }
 
                 if (decision.missingData.isNotEmpty()) {
-                    SectionHeader("缺失数据与分析边界")
+                    SectionHeader(tr("缺失数据与分析边界", "Missing Data & Limitations"))
                     decision.missingData.forEach { BulletItem("• $it", colors.textMuted) }
                     decision.limitations.forEach { BulletItem("• $it", colors.textMuted) }
                 }
 
                 FintechHairline()
                 Text(
-                    text = "模型 ${decision.modelId} · 提示词 ${decision.promptVersion} · 规则 ${decision.tradingRuleVersion}\n生成 ${decision.generatedAt} · 来源 ${decision.triggerType.uiLabel}\n快照 ${decision.inputSnapshotId}",
+                    text = tr(
+                        "模型 ${decision.modelId} · 提示词 ${decision.promptVersion} · 规则 ${decision.tradingRuleVersion}\n生成 ${decision.generatedAt} · 来源 ${decision.triggerType.localizedLabel()}\n快照 ${decision.inputSnapshotId}",
+                        "Model ${decision.modelId} · Prompt ${decision.promptVersion} · Rules ${decision.tradingRuleVersion}\nGenerated ${decision.generatedAt} · Trigger ${decision.triggerType.localizedLabel()}\nSnapshot ${decision.inputSnapshotId}"
+                    ),
                     style = CodeTextStyle.copy(fontSize = 10.sp, lineHeight = 15.sp),
                     color = colors.textMuted
                 )
@@ -404,7 +420,7 @@ fun DecisionFullAnalysisDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("关闭", color = colors.textPrimary)
+                Text(tr("关闭", "Close"), color = colors.textPrimary)
             }
         }
     )
@@ -425,9 +441,10 @@ fun DecisionHistoryDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.bgSurface,
+        modifier = Modifier.widthIn(max = 560.dp),
         title = {
             Text(
-                text = "$stockName（$symbol）历史决策（${decisions.size}）",
+                text = tr("$stockName（$symbol）历史决策（${decisions.size}）", "$stockName ($symbol) History (${decisions.size})"),
                 style = StockNameStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
                 color = colors.textPrimary
             )
@@ -435,7 +452,7 @@ fun DecisionHistoryDialog(
         text = {
             if (decisions.isEmpty()) {
                 Text(
-                    text = "暂无历史决策记录。",
+                    text = tr("暂无历史决策记录。", "No historical decisions yet."),
                     style = CodeTextStyle,
                     color = colors.textMuted
                 )
@@ -472,7 +489,7 @@ fun DecisionHistoryDialog(
                                     )
                                     if (item.isLatestForDate) {
                                         Text(
-                                            text = "最新",
+                                            text = tr("最新", "Latest"),
                                             style = BadgeTextStyle.copy(fontSize = 10.sp),
                                             color = BrandPrimary
                                         )
@@ -487,13 +504,13 @@ fun DecisionHistoryDialog(
                                 color = colors.textSecondary
                             )
                             val statusNote = if (item.validationStatus != DecisionValidationStatus.VALID) {
-                                " · ${item.validationStatus.uiLabel}"
+                                " · ${item.validationStatus.localizedLabel()}"
                             } else {
                                 ""
                             }
-                            val rerunNote = item.rerunReason?.let { " · 重跑：$it" }.orEmpty()
+                            val rerunNote = item.rerunReason?.let { tr(" · 重跑：$it", " · Rerun: $it") }.orEmpty()
                             Text(
-                                text = "${item.triggerType.uiLabel}$statusNote$rerunNote · ${item.modelId}",
+                                text = "${item.triggerType.localizedLabel()}$statusNote$rerunNote · ${item.modelId}",
                                 style = CodeTextStyle.copy(fontSize = 10.sp),
                                 color = colors.textMuted
                             )
@@ -504,7 +521,7 @@ fun DecisionHistoryDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("关闭", color = colors.textPrimary)
+                Text(tr("关闭", "Close"), color = colors.textPrimary)
             }
         }
     )
@@ -546,6 +563,19 @@ private val TOOL_DISPLAY_LABELS = linkedMapOf(
     "get_announcements" to "公告"
 )
 
+private val TOOL_DISPLAY_LABELS_EN = linkedMapOf(
+    "get_market_snapshot" to "Quote",
+    "get_daily_bars" to "Daily",
+    "get_technical_indicators" to "Tech",
+    "get_benchmark_context" to "Index",
+    "get_decision_history" to "History",
+    "get_strategy_config" to "Strategy",
+    "get_paper_position" to "Pos",
+    "get_portfolio_summary" to "Account",
+    "get_performance_feedback" to "Review",
+    "get_announcements" to "Filing"
+)
+
 private val LEADING_TOOL_PREFIX_REGEX = Regex(
     """^[\[【(]?(get_[a-z_]+)[\]】)]?\s*[:：\-—]\s*""",
     RegexOption.IGNORE_CASE
@@ -571,21 +601,40 @@ private val FIELD_REPLACEMENTS: List<Pair<Regex, String>> = listOf(
     Regex("""\bMACD\s+hist\b""", RegexOption.IGNORE_CASE) to "MACD柱"
 )
 
+private val FIELD_REPLACEMENTS_EN: List<Pair<Regex, String>> = listOf(
+    Regex("""\bisSuspended\s*=\s*false\b""", RegexOption.IGNORE_CASE) to "Active",
+    Regex("""\bisSuspended\s*=\s*true\b""", RegexOption.IGNORE_CASE) to "Halted",
+    Regex("""\bisLimitUp\s*=\s*true\b""", RegexOption.IGNORE_CASE) to "Limit Up",
+    Regex("""\bisLimitDown\s*=\s*true\b""", RegexOption.IGNORE_CASE) to "Limit Down",
+    Regex("""\bisSt\s*=\s*false\b""", RegexOption.IGNORE_CASE) to "Non-ST",
+    Regex("""\bisSt\s*=\s*true\b""", RegexOption.IGNORE_CASE) to "ST Risk",
+    Regex("""\breturn5dPct\s*=\s*|\breturn5d\s*=\s*""", RegexOption.IGNORE_CASE) to "5D Chg ",
+    Regex("""\breturn20dPct\s*=\s*|\breturn20d\s*=\s*""", RegexOption.IGNORE_CASE) to "20D Chg ",
+    Regex("""\breturn60dPct\s*=\s*|\breturn60d\s*=\s*""", RegexOption.IGNORE_CASE) to "60D Chg ",
+    Regex("""\bpositionIn20dRangePct\s*=\s*""", RegexOption.IGNORE_CASE) to "20D Pos ",
+    Regex("""\bpositionIn60dRangePct\s*=\s*""", RegexOption.IGNORE_CASE) to "60D Pos ",
+    Regex("""\bvolumeVsAvg20\s*=\s*""", RegexOption.IGNORE_CASE) to "20D VolRatio ",
+    Regex("""\batr14Percent\s*=\s*""", RegexOption.IGNORE_CASE) to "ATR14 ",
+    Regex("""\bMACD\s+hist\b""", RegexOption.IGNORE_CASE) to "MACD Hist"
+)
+
 /**
  * 展示层可读化（不修改存储与审计原值）：
- * 1. 将开头偏技术的工具名（如 get_technical_indicators:）转为简短中文来源标签（如「技术」）；
- * 2. 将常见英文字段名（如 return5dPct= / isSuspended=false / positionIn60dRangePct=）转为中文；
+ * 1. 将开头偏技术的工具名（如 get_technical_indicators:）转为简短来源标签（中英自适应）；
+ * 2. 将常见英文字段名（如 return5dPct= / isSuspended=false / positionIn60dRangePct=）转为可读表达；
  * 3. 在紧密粘连的比较符（如 3994.11<MA20(4009.55)<MA60(4189.31)）前后补空格，消除整串被挤到下一行的留白。
  */
-internal fun formatEvidenceForDisplay(raw: String): FormattedEvidenceItem {
+internal fun formatEvidenceForDisplay(raw: String, isChinese: Boolean = true): FormattedEvidenceItem {
     val trimmed = raw.trim()
     var tag: String? = null
     var body = trimmed
+    val toolLabels = if (isChinese) TOOL_DISPLAY_LABELS else TOOL_DISPLAY_LABELS_EN
+    val fieldRules = if (isChinese) FIELD_REPLACEMENTS else FIELD_REPLACEMENTS_EN
 
     val prefixMatch = LEADING_TOOL_PREFIX_REGEX.find(body)
     if (prefixMatch != null) {
         val toolKey = prefixMatch.groupValues[1].lowercase(Locale.US)
-        val mapped = TOOL_DISPLAY_LABELS[toolKey]
+        val mapped = toolLabels[toolKey]
         if (mapped != null) {
             tag = mapped
             body = body.removeRange(prefixMatch.range).trimStart()
@@ -593,15 +642,17 @@ internal fun formatEvidenceForDisplay(raw: String): FormattedEvidenceItem {
     }
 
     body = INLINE_TOOL_REGEX.replace(body) { m ->
-        TOOL_DISPLAY_LABELS[m.groupValues[1].lowercase(Locale.US)] ?: m.value
+        toolLabels[m.groupValues[1].lowercase(Locale.US)] ?: m.value
     }
 
-    for ((regex, replacement) in FIELD_REPLACEMENTS) {
+    for ((regex, replacement) in fieldRules) {
         body = regex.replace(body, replacement)
     }
 
-    // 中文紧接“未停牌”等替换结果时补顿号或空格，避免粘连（如“交易状态正常未停牌” -> “交易状态正常，未停牌”）
-    body = body.replace(Regex("""([\u4e00-\u9fa5])(未停牌|停牌|非ST)"""), "$1，$2")
+    if (isChinese) {
+        // 中文紧接“未停牌”等替换结果时补顿号或空格，避免粘连（如“交易状态正常未停牌” -> “交易状态正常，未停牌”）
+        body = body.replace(Regex("""([\u4e00-\u9fa5])(未停牌|停牌|非ST)"""), "$1，$2")
+    }
     // 紧密比较符前后补空格，便于系统在符号处优雅断行
     body = TIGHT_OPERATOR_REGEX.replace(body, " $1 ")
     body = MULTI_SPACE_REGEX.replace(body, " ").trim()
@@ -610,17 +661,17 @@ internal fun formatEvidenceForDisplay(raw: String): FormattedEvidenceItem {
 }
 
 internal fun formatAnalysisScopeLabel(scope: String): String = when (scope.uppercase(Locale.US)) {
-    "TECHNICAL_ONLY" -> "纯技术面"
-    "TECH_AND_ANNOUNCEMENTS" -> "技术面+公告"
-    "FULL" -> "综合面"
+    "TECHNICAL_ONLY" -> trRuntime("纯技术面", "Technical Only")
+    "TECH_AND_ANNOUNCEMENTS" -> trRuntime("技术面+公告", "Technical + Filings")
+    "FULL" -> trRuntime("综合面", "Full Research")
     else -> scope
 }
 
 internal fun formatUnavailableSourceLabel(source: String): String = when (source.lowercase(Locale.US)) {
-    "fundamentals" -> "基本面"
-    "announcements" -> "公告"
-    "news" -> "资讯"
-    "capital_flow" -> "资金流"
+    "fundamentals" -> trRuntime("基本面", "Fundamentals")
+    "announcements" -> trRuntime("公告", "Filings")
+    "news" -> trRuntime("资讯", "News")
+    "capital_flow" -> trRuntime("资金流", "Capital Flow")
     else -> source
 }
 
@@ -631,7 +682,8 @@ fun EvidenceBulletRow(
     modifier: Modifier = Modifier
 ) {
     val colors = FintechTheme.colors
-    val formatted = remember(rawText) { formatEvidenceForDisplay(rawText) }
+    val isChinese = isChineseUi()
+    val formatted = remember(rawText, isChinese) { formatEvidenceForDisplay(rawText, isChinese) }
 
     if (formatted.sourceTag != null) {
         Row(
