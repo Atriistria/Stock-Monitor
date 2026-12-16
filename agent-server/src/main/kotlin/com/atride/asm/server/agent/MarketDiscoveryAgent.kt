@@ -19,6 +19,7 @@ import com.atride.asm.server.market.AnnouncementRadarService
 import com.atride.asm.server.market.MarketCandidateStock
 import com.atride.asm.server.market.MarketDataGateway
 import com.atride.asm.server.market.MarketScreenSort
+import com.atride.asm.server.market.MarketUniverseScreener
 import com.atride.asm.server.trading.AShareTradingRules
 import java.time.LocalDate
 import kotlinx.coroutines.withTimeout
@@ -52,10 +53,10 @@ data class DiscoveryAgentResult(
 
 /**
  * Koog 1.4.0 全市场自主选股 Agent（MarketDiscoveryAgent）：
- * - 拥有 5 个只读市场、账户与历史绩效反馈工具（零资金/下单写权限）；
+ * - 拥有 6 个只读市场、账户与历史绩效反馈工具（零资金/下单写权限）；
+ * - 支持全市场活跃池（1500~3500 只）宽幅三桶探索（涨100 + 跌100 + 池外分层随机60）与多维条件筛查；
  * - 动态加载所属实验账户的 PromptProfile（自主探索型 / 保守防守型 / 结构化均衡型）；
- * - 自动按模拟账户当前单笔买力过滤买得起 1 手的活跃 A 股，并允许 Agent 根据历史真实盈亏提出新的策略假设；
- * - 确定性防幻觉校验：仅接受本次筛查工具真实返回过的沪深 A 股代码。
+ * - 确定性防幻觉校验：仅接受本次选股工具真实返回过的沪深 A 股代码。
  */
 class MarketDiscoveryAgent(
     private val config: ServerConfig,
@@ -103,8 +104,23 @@ class MarketDiscoveryAgent(
         val traces = CopyOnWriteArrayList<DiscoveryTraceRecord>()
         val seq = AtomicInteger(0)
         val observedPool = ConcurrentHashMap<String, MarketCandidateStock>()
+        val portfolioSeed = ("${portfolio.id}|$tradeDate|${portfolio.promptProfileId.name}".hashCode().toLong() * 31L) +
+            tradeDate.hashCode().toLong()
+        var sessionUniverseCache: List<MarketCandidateStock>? = null
 
-        suspend fun traced(toolName: String, inputSummary: String, block: suspend () -> Pair<String, String>): String {
+        suspend fun loadActiveUniverse(): List<MarketCandidateStock> {
+            sessionUniverseCache?.let { return it }
+            val fetched = marketGateway.fetchActiveAShareUniverse(minTurnoverYi = 0.5)
+            sessionUniverseCache = fetched
+            return fetched
+        }
+
+        suspend fun traced(
+            toolName: String,
+            inputSummary: String,
+            timeoutMs: Long = config.toolTimeoutMs,
+            block: suspend () -> Pair<String, String>
+        ): String {
             val s = seq.incrementAndGet()
             val t0 = System.currentTimeMillis()
             if (s > MAX_DISCOVERY_TOOL_CALLS) {
@@ -115,7 +131,7 @@ class MarketDiscoveryAgent(
                 return msg
             }
             return try {
-                val (payload, summary) = withTimeout(config.toolTimeoutMs) { block() }
+                val (payload, summary) = withTimeout(timeoutMs) { block() }
                 val rec = DiscoveryTraceRecord(
                     sequence = s,
                     toolName = toolName,
@@ -235,48 +251,129 @@ class MarketDiscoveryAgent(
                 }
             })
 
-            // Tool 4: screen_a_share_market
+            // Tool 4: explore_broad_market (全市场活跃池宽幅三桶探索：涨100 + 跌100 + 池外分层随机60)
+            tool(object : SimpleTool<ExploreBroadMarketArgs>(
+                argsType = typeToken<ExploreBroadMarketArgs>(),
+                name = "explore_broad_market",
+                description = "一键获取全市场活跃可买沪深A股池（约1500~3500只，自动剔除ST/退市/次新/封涨跌停/已持仓/买不起1手）的宽幅三桶截面：涨幅靠前N只（默认100）+ 跌幅靠前M只（默认100）+ 池外按大中小盘分层随机探索K只（默认60），返回紧凑表格，显著拓宽选股视野并降低扎堆。"
+            ) {
+                override suspend fun execute(args: ExploreBroadMarketArgs): String {
+                    val gCount = args.gainersCount.coerceIn(0, 100)
+                    val lCount = args.losersCount.coerceIn(0, 100)
+                    val rCount = args.randomCount.coerceIn(0, 80)
+                    val minTurn = args.minTurnoverYi.coerceIn(0.2, 20.0)
+                    val inputSummary = """{"gainers":$gCount,"losers":$lCount,"random":$rCount,"minTurnoverYi":$minTurn}"""
+                    val universeTimeout = maxOf(config.toolTimeoutMs, UNIVERSE_TOOL_TIMEOUT_MS)
+
+                    return traced("explore_broad_market", inputSummary, timeoutMs = universeTimeout) {
+                        val raw = loadActiveUniverse()
+                        val investable = MarketUniverseScreener.filterInvestable(
+                            raw = raw,
+                            heldSymbols = heldSymbols,
+                            singleOrderBudget = singleOrderBudget,
+                            minCommissionCny = portfolio.feeConfig.minCommissionCny,
+                            excludeLimitDown = true
+                        )
+                        val buckets = MarketUniverseScreener.buildBroadBuckets(
+                            rawUniverseCount = raw.size,
+                            investable = investable,
+                            minTurnoverYi = minTurn,
+                            gainersCount = gCount,
+                            losersCount = lCount,
+                            randomCount = rCount,
+                            seed = portfolioSeed + seq.get() * 7919L
+                        )
+
+                        buckets.allCandidates.forEach { observedPool[it.symbol] = it }
+
+                        val resp = BroadMarketToolResponse(
+                            rawUniverseCount = buckets.rawUniverseCount,
+                            investableCount = buckets.investableCount,
+                            liquidPoolCount = buckets.liquidPoolCount,
+                            effectiveMinTurnoverYi = buckets.effectiveMinTurnoverYi,
+                            singleOrderBudgetCny = AShareTradingRules.round2(singleOrderBudget),
+                            columns = MarketUniverseScreener.COMPACT_COLUMNS,
+                            gainersCount = buckets.gainers.size,
+                            losersCount = buckets.losers.size,
+                            randomExploreCount = buckets.randomExplore.size,
+                            gainers = buckets.gainers.map(MarketUniverseScreener::toCompactRow),
+                            losers = buckets.losers.map(MarketUniverseScreener::toCompactRow),
+                            randomExplore = buckets.randomExplore.map(MarketUniverseScreener::toCompactRow)
+                        )
+                        val summary = "全池${buckets.rawUniverseCount}只(可买${buckets.investableCount}) → 涨${buckets.gainers.size}+跌${buckets.losers.size}+池外随机${buckets.randomExplore.size}=${buckets.allCandidates.size}只"
+                        json.encodeToString(resp) to summary
+                    }
+                }
+            })
+
+            // Tool 5: screen_a_share_market (全市场活跃池多维条件筛选 + 翻页 + 市值/PE/换手过滤)
             tool(object : SimpleTool<ScreenMarketArgs>(
                 argsType = typeToken<ScreenMarketArgs>(),
                 name = "screen_a_share_market",
-                description = "按排序方式全市场筛查沪深A股（自动剔除ST/退市/停牌/已持仓/买不起1手的股票）。可选 sortBy: TURNOVER(成交额)、MARKET_CAP(大市值稳健)、VOLUME_RATIO(放量量比)、CHANGE_PCT_DESC(温和强势)、CHANGE_PCT_ASC(回调低吸)、TURNOVER_RATE(活跃换手)。"
+                description = "对全市场活跃可买沪深A股池（1500~3500只，自动剔除ST/退市/次新/封涨跌停/已持仓/买不起1手）按条件筛选与翻页。可选 sortBy: TURNOVER(成交额)、MARKET_CAP(大市值)、VOLUME_RATIO(活跃放量)、CHANGE_PCT_DESC(涨幅)、CHANGE_PCT_ASC(回调跌幅)、TURNOVER_RATE(高换手)、PE_ASC(低估值PE)、RANDOM(分层随机)。支持市值区间、最高PE、最低换手率与翻页。"
             ) {
                 override suspend fun execute(args: ScreenMarketArgs): String {
                     val sort = MarketScreenSort.entries.firstOrNull {
                         it.name.equals(args.sortBy.trim(), ignoreCase = true)
                     } ?: MarketScreenSort.TURNOVER
-                    val lim = args.limit.coerceIn(5, 15)
+                    val lim = args.limit.coerceIn(5, 60)
+                    val safePage = args.page.coerceAtLeast(1)
                     val minTurnover = args.minTurnoverYi.coerceIn(0.2, 50.0)
-                    val maxChg = args.maxChangePct.coerceIn(1.0, 20.0)
-                    val minChg = args.minChangePct.coerceIn(-20.0, 10.0)
-                    val inputSummary = """{"sortBy":"${sort.name}","minTurnoverYi":$minTurnover,"chg":[$minChg,$maxChg],"limit":$lim}"""
+                    val maxChg = args.maxChangePct.coerceIn(-19.5, 20.0)
+                    val minChg = args.minChangePct.coerceIn(-20.0, maxChg)
+                    val inputSummary = buildString {
+                        append("""{"sortBy":"${sort.name}","minTurn":$minTurnover,"chg":[$minChg,$maxChg]""")
+                        if (args.minMarketCapYi > 0.0 || args.maxMarketCapYi > 0.0) {
+                            append(""","cap":[${args.minMarketCapYi},${args.maxMarketCapYi}]""")
+                        }
+                        if (args.maxPe > 0.0) append(""","maxPe":${args.maxPe}""")
+                        if (safePage > 1) append(""","page":$safePage""")
+                        append(""","limit":$lim}""")
+                    }
+                    val universeTimeout = maxOf(config.toolTimeoutMs, UNIVERSE_TOOL_TIMEOUT_MS)
 
-                    return traced("screen_a_share_market", inputSummary) {
-                        val raw = marketGateway.screenAShares(sortBy = sort, pageSize = 100)
-                        val filtered = raw.filter { cand ->
-                            val cleanName = cand.name.uppercase()
-                            val isRiskyName = cleanName.contains("ST") || cleanName.contains("退") || cleanName.startsWith("N") || cleanName.startsWith("C")
-                            val supported = AShareTradingRules.isSupportedAShare(cand.symbol)
-                            val notHeld = cand.symbol !in heldSymbols
-                            val board = AShareTradingRules.classifyBoard(cand.symbol)
-                            val minLotCost = cand.price * board.minBuyUnit * 1.015 + portfolio.feeConfig.minCommissionCny
-                            val affordable = singleOrderBudget <= 0.0 || minLotCost <= singleOrderBudget
-                            val withinUserMaxPrice = args.maxPrice <= 0.0 || cand.price <= args.maxPrice
-                            val liquidEnough = cand.turnoverYi >= minTurnover
-                            val chgOk = cand.changeRatePct in minChg..maxChg
-                            val notLimitUp = cand.changeRatePct < (board.priceLimitRatio * 100.0 - 0.5)
-                            supported && !isRiskyName && notHeld && affordable && withinUserMaxPrice && liquidEnough && chgOk && notLimitUp
-                        }.take(lim)
+                    return traced("screen_a_share_market", inputSummary, timeoutMs = universeTimeout) {
+                        val raw = loadActiveUniverse()
+                        val investable = MarketUniverseScreener.filterInvestable(
+                            raw = raw,
+                            heldSymbols = heldSymbols,
+                            singleOrderBudget = singleOrderBudget,
+                            minCommissionCny = portfolio.feeConfig.minCommissionCny,
+                            excludeLimitDown = true
+                        )
+                        val queryRes = MarketUniverseScreener.queryPool(
+                            investable = investable,
+                            params = MarketUniverseScreener.PoolQueryParams(
+                                sortBy = sort,
+                                maxPrice = args.maxPrice,
+                                minTurnoverYi = minTurnover,
+                                minChangePct = minChg,
+                                maxChangePct = maxChg,
+                                minMarketCapYi = args.minMarketCapYi,
+                                maxMarketCapYi = args.maxMarketCapYi,
+                                minTurnoverRatePct = args.minTurnoverRatePct,
+                                maxPe = args.maxPe,
+                                page = safePage,
+                                limit = lim
+                            ),
+                            seed = portfolioSeed + safePage * 1009L + seq.get() * 37L
+                        )
 
-                        filtered.forEach { observedPool[it.symbol] = it }
+                        queryRes.candidates.forEach { observedPool[it.symbol] = it }
 
                         val resp = ScreenMarketToolResponse(
                             sortBy = sort.name,
+                            universeSize = raw.size,
+                            investableSize = investable.size,
+                            totalMatched = queryRes.totalMatched,
+                            page = queryRes.page,
                             singleOrderBudgetCny = AShareTradingRules.round2(singleOrderBudget),
-                            returnedCount = filtered.size,
-                            candidates = filtered
+                            returnedCount = queryRes.candidates.size,
+                            columns = MarketUniverseScreener.COMPACT_COLUMNS,
+                            rows = queryRes.candidates.map(MarketUniverseScreener::toCompactRow)
                         )
-                        json.encodeToString(resp) to "筛出${filtered.size}只可负担活跃A股(${sort.label})"
+                        val summary = "全池${raw.size}只命中${queryRes.totalMatched}只 → 返回第${queryRes.page}页${queryRes.candidates.size}只(${sort.label})"
+                        json.encodeToString(resp) to summary
                     }
                 }
             })
@@ -319,8 +416,8 @@ class MarketDiscoveryAgent(
             .toolRegistry(registry)
             .systemPrompt(resolvedProfile.discoverySystemPrompt)
             // Koog singleRunStrategy 每轮工具调用消耗 2~3 个图节点步数（ExecuteTool + SendToolResult + Start/Finish），
-            // 需给足图节点步数预算（26 步），实际工具调用上限仍由 MAX_DISCOVERY_TOOL_CALLS 严格硬控制。
-            .maxIterations(26)
+            // 需给足图节点步数预算（30 步），实际工具调用上限仍由 MAX_DISCOVERY_TOOL_CALLS 严格硬控制。
+            .maxIterations(30)
             .build()
 
         val latestReview = portfolioReadPort?.getLatestSelfReview(portfolio.id)
@@ -341,8 +438,8 @@ class MarketDiscoveryAgent(
                 appendLine("（注：这是你此前为自己总结的纪律，原则上应遵守以保持操作连贯性；若今日市场事实充分表明某条规则不适用，允许自主偏离，但请在选股理由或策略假设中简要说明破例依据。）")
             }
             appendLine()
-            appendLine("请自由调用可用只读工具（账户买力、历史盈亏反馈、大盘环境、行业板块、全市场筛查），")
-            appendLine("由你自主决定本轮研究方法、是否选股以及挑选哪 0~$safeMaxCandidates 只标的进入深度研究；如有新观察，欢迎在 `strategyHypothesis` 中记录新的策略假设。最后只输出合法 JSON。")
+            appendLine("请自由调用可用只读工具（账户买力、历史盈亏反馈、大盘环境、行业板块、宽幅三桶全市场探索 `explore_broad_market`、多维全市场筛选 `screen_a_share_market`），")
+            appendLine("由你自主决定本轮研究方法、是否选股以及挑选哪 0~$safeMaxCandidates 只标的进入深度研究；严禁编造未在本轮工具结果中出现过的股票代码；如有新观察，欢迎在 `strategyHypothesis` 中记录新的策略假设。最后只输出合法 JSON。")
         }
 
         val discoveryTimeoutMs = if (effectiveThinking) {
@@ -545,19 +642,41 @@ class MarketDiscoveryAgent(
     )
 
     @Serializable
+    data class ExploreBroadMarketArgs(
+        @property:LLMDescription("涨幅靠前（非涨停）活跃股数量，范围 0~100，默认 100")
+        val gainersCount: Int = 100,
+        @property:LLMDescription("跌幅靠前（非跌停）活跃股数量，范围 0~100，默认 100")
+        val losersCount: Int = 100,
+        @property:LLMDescription("涨/跌榜之外按大中小盘分层随机探索的活跃股数量，范围 0~80，默认 60")
+        val randomCount: Int = 60,
+        @property:LLMDescription("最低当日成交额（亿元），默认 0.8 亿（早盘不足时自动放宽）")
+        val minTurnoverYi: Double = 0.8
+    )
+
+    @Serializable
     data class ScreenMarketArgs(
-        @property:LLMDescription("排序维度：MARKET_CAP(大市值稳健)、TURNOVER(高成交额流动性)、VOLUME_RATIO(放量量比)、CHANGE_PCT_DESC(温和上涨)、CHANGE_PCT_ASC(回调低吸)、TURNOVER_RATE(活跃换手)")
+        @property:LLMDescription("排序维度：MARKET_CAP(大市值)、TURNOVER(成交额)、VOLUME_RATIO(活跃放量)、CHANGE_PCT_DESC(涨幅)、CHANGE_PCT_ASC(回调跌幅)、TURNOVER_RATE(高换手)、PE_ASC(低PE估值)、RANDOM(分层随机)")
         val sortBy: String = "TURNOVER",
         @property:LLMDescription("最高股价过滤（0表示按账户买力自动控制）")
         val maxPrice: Double = 0.0,
-        @property:LLMDescription("最低成交额（亿元），建议至少 1.0~2.0 亿避免僵尸股")
-        val minTurnoverYi: Double = 1.5,
-        @property:LLMDescription("最低当日涨跌幅(%)，默认 -9.5")
-        val minChangePct: Double = -9.5,
-        @property:LLMDescription("最高当日涨跌幅(%)，默认 9.5（由你自主决定筛选范围）")
-        val maxChangePct: Double = 9.5,
-        @property:LLMDescription("返回候选股数量，范围 5~15，默认 12")
-        val limit: Int = 12
+        @property:LLMDescription("最低成交额（亿元），默认 1.0 亿避免僵尸股")
+        val minTurnoverYi: Double = 1.0,
+        @property:LLMDescription("最低当日涨跌幅(%)，默认 -19.5")
+        val minChangePct: Double = -19.5,
+        @property:LLMDescription("最高当日涨跌幅(%)，默认 19.5（由你自主决定筛选范围）")
+        val maxChangePct: Double = 19.5,
+        @property:LLMDescription("最低总市值（亿元，0表示不限；如 300 表示大盘，80 表示中大盘）")
+        val minMarketCapYi: Double = 0.0,
+        @property:LLMDescription("最高总市值（亿元，0表示不限；如 150 表示中小盘）")
+        val maxMarketCapYi: Double = 0.0,
+        @property:LLMDescription("最低换手率(%)，0表示不限")
+        val minTurnoverRatePct: Double = 0.0,
+        @property:LLMDescription("最高动态市盈率 PE（0表示不限，设置后自动剔除亏损负PE股）")
+        val maxPe: Double = 0.0,
+        @property:LLMDescription("翻页页码（从 1 开始），用于探索头部之外的标的")
+        val page: Int = 1,
+        @property:LLMDescription("返回候选股数量，范围 5~60，默认 30")
+        val limit: Int = 30
     )
 
     @Serializable
@@ -597,15 +716,37 @@ class MarketDiscoveryAgent(
     )
 
     @Serializable
+    private data class BroadMarketToolResponse(
+        val rawUniverseCount: Int,
+        val investableCount: Int,
+        val liquidPoolCount: Int,
+        val effectiveMinTurnoverYi: Double,
+        val singleOrderBudgetCny: Double,
+        val columns: String,
+        val gainersCount: Int,
+        val losersCount: Int,
+        val randomExploreCount: Int,
+        val gainers: List<String>,
+        val losers: List<String>,
+        val randomExplore: List<String>
+    )
+
+    @Serializable
     private data class ScreenMarketToolResponse(
         val sortBy: String,
+        val universeSize: Int,
+        val investableSize: Int,
+        val totalMatched: Int,
+        val page: Int,
         val singleOrderBudgetCny: Double,
         val returnedCount: Int,
-        val candidates: List<MarketCandidateStock>
+        val columns: String,
+        val rows: List<String>
     )
 
     companion object {
-        private const val MAX_DISCOVERY_TOOL_CALLS = 8
+        private const val MAX_DISCOVERY_TOOL_CALLS = 10
+        private const val UNIVERSE_TOOL_TIMEOUT_MS = 35_000L
 
         const val DISCOVERY_SYSTEM_PROMPT = """
 你是“AI 股票研究与模拟投资系统”的全市场自主选股 Agent（MarketDiscoveryAgent）。

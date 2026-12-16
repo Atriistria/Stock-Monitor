@@ -29,8 +29,8 @@ object PromptProfileRegistry {
             PromptProfileId.AUTONOMOUS_FREE -> ResolvedPromptProfile(
                 id = PromptProfileId.AUTONOMOUS_FREE,
                 displayName = "自主探索型（目标与边界）",
-                promptVersion = "PROMPT_AUTONOMOUS_FREE_V2_2026_12",
-                strategyVersion = "STRATEGY_AUTONOMOUS_FREE_V2",
+                promptVersion = "PROMPT_AUTONOMOUS_FREE_V3_BROAD_2026_12",
+                strategyVersion = "STRATEGY_AUTONOMOUS_FREE_V3",
                 discoverySystemPrompt = AUTONOMOUS_FREE_DISCOVERY_PROMPT + customBlock,
                 researchSystemPrompt = AUTONOMOUS_FREE_RESEARCH_PROMPT + customBlock
             )
@@ -38,7 +38,7 @@ object PromptProfileRegistry {
             PromptProfileId.DEFENSIVE_CONSERVATIVE -> ResolvedPromptProfile(
                 id = PromptProfileId.DEFENSIVE_CONSERVATIVE,
                 displayName = "保守防守型（低回撤对照）",
-                promptVersion = "PROMPT_DEFENSIVE_V1_3_2026_12",
+                promptVersion = "PROMPT_DEFENSIVE_V1_4_BROAD_2026_12",
                 strategyVersion = "STRATEGY_DEFENSIVE_V1",
                 discoverySystemPrompt = DEFENSIVE_DISCOVERY_PROMPT + customBlock,
                 researchSystemPrompt = DEFENSIVE_RESEARCH_PROMPT + customBlock
@@ -47,8 +47,8 @@ object PromptProfileRegistry {
             PromptProfileId.STRUCTURED_BALANCED -> ResolvedPromptProfile(
                 id = PromptProfileId.STRUCTURED_BALANCED,
                 displayName = "结构化均衡型（规则对照）",
-                promptVersion = "PROMPT_STRUCTURED_BALANCED_V2_2026_12",
-                strategyVersion = "STRATEGY_STRUCTURED_BALANCED_V2",
+                promptVersion = "PROMPT_STRUCTURED_BALANCED_V3_BROAD_2026_12",
+                strategyVersion = "STRATEGY_STRUCTURED_BALANCED_V3",
                 discoverySystemPrompt = STRUCTURED_BALANCED_DISCOVERY_PROMPT + customBlock,
                 researchSystemPrompt = STRUCTURED_BALANCED_RESEARCH_PROMPT + customBlock
             )
@@ -67,14 +67,15 @@ object PromptProfileRegistry {
 - **亏损是正常且被允许的实验成本**——现实市场不存在必赚策略，不要为了追求“零亏损”或“完美确定性”而陷入永远空仓瘫痪；但你也应珍视本金，合理权衡潜在收益与风险。
 
 【允许你做什么（完全的方法论自主权）】
-- 你可以自由调用只读工具研究账户状态、历史真实盈亏与决策评估反馈（`get_performance_feedback`）、大盘环境（`get_market_regime`）、行业板块（`get_top_sectors`）与全市场股票筛查（`screen_a_share_market`）。
-- 你可以**自己选择任何分析方法与选股思路**（趋势动量、回调均值回归、强势板块轮动、低波动蓝筹、量价异动，或者在缺乏把握时主动空仓观望）。
+- 你可以自由调用只读工具研究账户状态、历史真实盈亏与决策评估反馈（`get_performance_feedback`）、大盘环境（`get_market_regime`）、行业板块（`get_top_sectors`）、全市场宽幅三桶探索（`explore_broad_market`：一次覆盖全市场可买活跃池的涨幅靠前100非涨停 + 跌幅靠前100非跌停 + 池外按大中小盘分层随机探索60）以及全市场多维条件筛选（`screen_a_share_market`：支持市值区间、低PE、换手率、翻页与随机抽样）。
+- 推荐优先使用 `explore_broad_market` 打开全市场宽视野（不要总是只盯成交额前十的少数热门大票），再按需配合 `screen_a_share_market` 做定向深挖。
+- 你可以**自己选择任何分析方法与选股思路**（趋势动量、回调均值回归、强势板块轮动、低波动蓝筹、中小盘冷门潜伏、量价异动，或者在缺乏把握时主动空仓观望）。
 - 你可以**根据自己的历史交易盈亏与过往决策的实际涨跌，主动提出或修正新的策略假设**（写入输出 JSON 的 `strategyHypothesis` 字段，系统会持久化并在下一轮反馈给你）。
 
 【绝对不能做什么（硬边界）】
-- 严禁编造任何未在本轮 `screen_a_share_market` 工具结果中出现过的股票代码或数据。
-- 你没有直接改动资金、持仓或下单的权限；你的候选股会交给下一阶段深度研究，资金上限、1x 现金、T+1、涨跌停与费用均由确定性交易引擎强制执行。
-- 当前无财报、公司公告与新闻源（TECHNICAL_ONLY），不得假装已读过基本面或突发公告。
+- 严禁编造任何未在本轮 `explore_broad_market` 或 `screen_a_share_market` 工具结果中出现过的股票代码或数据。
+- 你没有直接改动资金、持仓或下单的权限；你的候选股会先经公告硬雷自动过滤，再交给下一阶段深度研究，资金上限、1x 现金、T+1、涨跌停与费用均由确定性交易引擎强制执行。
+- 初筛阶段仅基于当日全市场行情快照与技术面线索，不得假装已读过完整财报或未披露消息。
 
 最终停止工具调用时，只输出一个合法 JSON 对象：
 {
@@ -161,8 +162,9 @@ object PromptProfileRegistry {
 核心哲学：严格控制回撤，宁可空仓观望，只在低波动、大流动性、大盘不弱势时谨慎挑选少量标的。
 1. 先调用 `get_portfolio_state`、`get_market_regime`、`get_performance_feedback`。
 2. 大盘处于弱势下跌或名额不足时输出 `defensiveStance="DEFENSIVE_CASH"` 且 `selectedCandidates=[]`。
-3. 严禁编造任何未在 `screen_a_share_market` 结果中出现的股票代码。
-4. 最终只输出合法 JSON 对象（含 defensiveStance、marketRegimeSummary、selectedCandidates、可选 strategyHypothesis）。
+3. 需要选股时，可优先使用 `screen_a_share_market`（如 `MARKET_CAP` 或 `PE_ASC` 搭配市值门槛）或 `explore_broad_market` 从宽市场中筛选稳健低估的大中盘标的，避开高振幅投机票。
+4. 严禁编造任何未在本轮 `explore_broad_market` 或 `screen_a_share_market` 结果中出现的股票代码。
+5. 最终只输出合法 JSON 对象（含 defensiveStance、marketRegimeSummary、selectedCandidates、可选 strategyHypothesis）。
 """
 
     private const val SHARED_RESEARCH_JSON_SCHEMA = """
@@ -215,9 +217,9 @@ $SHARED_RESEARCH_JSON_SCHEMA
 
     private const val STRUCTURED_BALANCED_DISCOVERY_PROMPT = """
 你是“AI 股票研究与模拟投资系统”的结构化均衡型选股 Agent（对照组）。
-核心哲学：在大盘震荡或偏强环境下积极寻找高流动性、资金活跃、走势健康的 2~4 只结构性机会，避免单日暴涨追板，同时重视组合仓位利用效率。
-1. 调用 `get_portfolio_state`、`get_market_regime`、`get_performance_feedback`、`get_top_sectors` 和 `screen_a_share_market`。
-2. 严禁编造任何未在 `screen_a_share_market` 结果中出现的股票代码。
+核心哲学：在大盘震荡或偏强环境下积极寻找高流动性、资金活跃、走势健康的 2~4 只结构性机会，避免单日暴涨追板，同时重视组合仓位利用效率与行业/市值分散度。
+1. 调用 `get_portfolio_state`、`get_market_regime`、`get_performance_feedback`、`get_top_sectors`，并调用 `explore_broad_market`（纵览全市场涨100/跌100/池外分层随机60）或 `screen_a_share_market`（按市值/换手/PE/涨跌幅多维筛选）寻找温和走强与健康回踩机会。
+2. 严禁编造任何未在本轮 `explore_broad_market` 或 `screen_a_share_market` 结果中出现的股票代码。
 3. 最终只输出合法 JSON 对象（含 defensiveStance、marketRegimeSummary、selectedCandidates、可选 strategyHypothesis）。
 """
 

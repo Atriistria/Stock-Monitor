@@ -11,7 +11,12 @@ import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -23,6 +28,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
+import org.slf4j.LoggerFactory
 import java.nio.charset.Charset
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -85,10 +91,12 @@ data class SectorSnapshot(
 enum class MarketScreenSort(val fid: String, val po: Int, val label: String) {
     TURNOVER("f6", 1, "成交额由高到低"),
     MARKET_CAP("f20", 1, "总市值由高到低"),
-    VOLUME_RATIO("f10", 1, "量比由高到低"),
+    VOLUME_RATIO("f10", 1, "量比/活跃度由高到低"),
     CHANGE_PCT_DESC("f3", 1, "涨幅由高到低"),
     CHANGE_PCT_ASC("f3", 0, "回调跌幅由深到浅"),
-    TURNOVER_RATE("f8", 1, "换手率由高到低")
+    TURNOVER_RATE("f8", 1, "换手率由高到低"),
+    PE_ASC("f9", 0, "低市盈率由低到高"),
+    RANDOM("f6", 1, "全市场分层随机")
 }
 
 interface MarketDataGateway {
@@ -102,12 +110,20 @@ interface MarketDataGateway {
     suspend fun getBenchmarkBars(secId: String = "1.000300", limit: Int = 120): List<DailyBar>
 
     /**
-     * 全市场沪深 A 股筛选。
+     * 全市场沪深 A 股筛选（单页快捷接口）。
      */
     suspend fun screenAShares(
         sortBy: MarketScreenSort = MarketScreenSort.TURNOVER,
         pageSize: Int = 80
     ): List<MarketCandidateStock> = emptyList()
+
+    /**
+     * 获取全市场活跃沪深 A 股快照池（带服务端 10 分钟共享缓存，供多策略 Arena 无重复抓取复用）。
+     */
+    suspend fun fetchActiveAShareUniverse(
+        minTurnoverYi: Double = 0.5,
+        forceRefresh: Boolean = false
+    ): List<MarketCandidateStock> = screenAShares(MarketScreenSort.TURNOVER, pageSize = 100)
 
     /**
      * 行业板块活跃度与涨跌排行。
@@ -161,6 +177,18 @@ class RunScopedMarketCache(
         }
         return fetched.takeLast(limit)
     }
+
+    override suspend fun screenAShares(
+        sortBy: MarketScreenSort,
+        pageSize: Int
+    ): List<MarketCandidateStock> = delegate.screenAShares(sortBy, pageSize)
+
+    override suspend fun fetchActiveAShareUniverse(
+        minTurnoverYi: Double,
+        forceRefresh: Boolean
+    ): List<MarketCandidateStock> = delegate.fetchActiveAShareUniverse(minTurnoverYi, forceRefresh)
+
+    override suspend fun getTopSectors(limit: Int): List<SectorSnapshot> = delegate.getTopSectors(limit)
 }
 
 /**
@@ -171,6 +199,17 @@ class RunScopedMarketCache(
 class EastmoneyMarketGateway(
     private val httpClient: HttpClient = createDefaultHttpClient()
 ) : MarketDataGateway {
+
+    private val logger = LoggerFactory.getLogger(EastmoneyMarketGateway::class.java)
+    private val universeMutex = Mutex()
+
+    private data class CachedUniverse(
+        val fetchedAtMs: Long,
+        val stocks: List<MarketCandidateStock>
+    )
+
+    @Volatile
+    private var cachedUniverse: CachedUniverse? = null
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -307,31 +346,175 @@ class EastmoneyMarketGateway(
         // 1. 优先新浪财经全市场 A 股排行接口（UTF-8 JSON，稳定快速）
         val sinaResult = runCatching {
             val (sinaSort, asc) = when (sortBy) {
-                MarketScreenSort.TURNOVER -> "amount" to 0
+                MarketScreenSort.TURNOVER, MarketScreenSort.RANDOM -> "amount" to 0
                 MarketScreenSort.MARKET_CAP -> "mktcap" to 0
-                MarketScreenSort.VOLUME_RATIO -> "volume" to 0
+                MarketScreenSort.VOLUME_RATIO -> "turnoverratio" to 0
                 MarketScreenSort.CHANGE_PCT_DESC -> "changepercent" to 0
                 MarketScreenSort.CHANGE_PCT_ASC -> "changepercent" to 1
                 MarketScreenSort.TURNOVER_RATE -> "turnoverratio" to 0
+                MarketScreenSort.PE_ASC -> "per" to 1
             }
-            val raw = getWithRetry(URL_SINA_RANK) {
-                header(HttpHeaders.Referrer, "https://vip.stock.finance.sina.com.cn/")
-                parameter("page", 1)
-                parameter("num", safeSize)
-                parameter("sort", sinaSort)
-                parameter("asc", asc)
-                parameter("node", "hs_a")
-            }
-            parseSinaMarketRankPayload(raw)
+            fetchSinaRankPage(page = 1, sort = sinaSort, asc = asc, num = safeSize)
         }.getOrNull()
         if (!sinaResult.isNullOrEmpty()) return sinaResult
 
         // 2. 备用源：东方财富 clist/get
+        return fetchEastmoneyRankPage(page = 1, sortBy = sortBy, pageSize = safeSize)
+    }
+
+    /**
+     * 拉取全市场活跃沪深 A 股快照池（约 1500~3500 只，覆盖成交额 >= minTurnoverYi 亿的全部主/创/科活跃股 + 当日涨跌前排）：
+     * - 使用单飞 Mutex + 10 分钟内存缓存：多策略 Arena 同时启动时只拉 1 次全市场，零重复流量；
+     * - 以 4 路并发分页温和扫取新浪行情（每批 4 页间隔 50ms），通常 3~5 秒完成；失败自动回退东财。
+     */
+    override suspend fun fetchActiveAShareUniverse(
+        minTurnoverYi: Double,
+        forceRefresh: Boolean
+    ): List<MarketCandidateStock> {
+        val nowMs = System.currentTimeMillis()
+        if (!forceRefresh) {
+            cachedUniverse?.takeIf {
+                it.stocks.isNotEmpty() && (nowMs - it.fetchedAtMs) < UNIVERSE_CACHE_TTL_MS
+            }?.let { return it.stocks }
+        }
+
+        return universeMutex.withLock {
+            val lockedNow = System.currentTimeMillis()
+            if (!forceRefresh) {
+                cachedUniverse?.takeIf {
+                    it.stocks.isNotEmpty() && (lockedNow - it.fetchedAtMs) < UNIVERSE_CACHE_TTL_MS
+                }?.let { return@withLock it.stocks }
+            }
+
+            val t0 = System.currentTimeMillis()
+            val safeMinTurnover = minTurnoverYi.coerceIn(0.1, 5.0)
+            val merged = LinkedHashMap<String, MarketCandidateStock>(4096)
+
+            // 1. 新浪分页扫全市场活跃成交额榜（至少扫前 15 页=1500只兼容早盘低成交期，最多 35 页=3500只覆盖至 ~0.5 亿）
+            var page = 1
+            var consecutiveFailures = 0
+            while (page <= MAX_UNIVERSE_SINA_PAGES) {
+                val batchEnd = (page + UNIVERSE_BATCH_CONCURRENCY - 1).coerceAtMost(MAX_UNIVERSE_SINA_PAGES)
+                val pages = (page..batchEnd).toList()
+                val batchResults = coroutineScope {
+                    pages.map { p ->
+                        async {
+                            runCatching {
+                                fetchSinaRankPage(page = p, sort = "amount", asc = 0, num = 100)
+                            }.getOrNull()
+                        }
+                    }.awaitAll()
+                }
+
+                var anySucceeded = false
+                var reachedMarketEnd = false
+                var lowestTurnover = Double.MAX_VALUE
+
+                for (rows in batchResults) {
+                    if (rows == null) continue
+                    anySucceeded = true
+                    if (rows.size < 90) {
+                        reachedMarketEnd = true
+                    }
+                    for (stock in rows) {
+                        merged.putIfAbsent(stock.symbol, stock)
+                        if (stock.turnoverYi < lowestTurnover) {
+                            lowestTurnover = stock.turnoverYi
+                        }
+                    }
+                }
+
+                if (!anySucceeded) {
+                    consecutiveFailures++
+                    if (consecutiveFailures >= 2) break
+                } else {
+                    consecutiveFailures = 0
+                }
+
+                if (reachedMarketEnd) break
+                if (batchEnd >= MIN_UNIVERSE_SINA_PAGES && lowestTurnover < safeMinTurnover) break
+
+                page = batchEnd + 1
+                if (page <= MAX_UNIVERSE_SINA_PAGES) {
+                    delay(50L)
+                }
+            }
+
+            // 2. 额外并入当日涨幅前 100 与跌幅前 100（确保盘中突发异动中小盘也在全池内）
+            if (merged.isNotEmpty()) {
+                val extra = coroutineScope {
+                    listOf(
+                        async { runCatching { fetchSinaRankPage(1, "changepercent", 0, 100) }.getOrDefault(emptyList()) },
+                        async { runCatching { fetchSinaRankPage(1, "changepercent", 1, 100) }.getOrDefault(emptyList()) }
+                    ).awaitAll()
+                }
+                for (rows in extra) {
+                    for (stock in rows) {
+                        merged.putIfAbsent(stock.symbol, stock)
+                    }
+                }
+            }
+
+            // 3. 若新浪异常导致全池不足 100 只，回退东方财富分页抓取
+            if (merged.size < 100) {
+                for (p in 1..5) {
+                    val emRows = runCatching {
+                        fetchEastmoneyRankPage(page = p, sortBy = MarketScreenSort.TURNOVER, pageSize = 100)
+                    }.getOrDefault(emptyList())
+                    if (emRows.isEmpty()) break
+                    emRows.forEach { merged.putIfAbsent(it.symbol, it) }
+                }
+                listOf(MarketScreenSort.CHANGE_PCT_DESC, MarketScreenSort.CHANGE_PCT_ASC).forEach { s ->
+                    runCatching { fetchEastmoneyRankPage(page = 1, sortBy = s, pageSize = 100) }
+                        .getOrDefault(emptyList())
+                        .forEach { merged.putIfAbsent(it.symbol, it) }
+                }
+            }
+
+            val result = merged.values.toList()
+            val elapsedMs = (System.currentTimeMillis() - t0).coerceAtLeast(0L)
+            if (result.isNotEmpty()) {
+                cachedUniverse = CachedUniverse(fetchedAtMs = System.currentTimeMillis(), stocks = result)
+                val minAmt = result.minOfOrNull { it.turnoverYi } ?: 0.0
+                logger.info("全市场活跃 A 股池刷新完成：共 {} 只（耗时 {}ms，最低成交额 {} 亿）", result.size, elapsedMs, minAmt)
+            } else {
+                // 若本次全源失败但有旧缓存，宁可降级返回旧缓存也不抛空
+                cachedUniverse?.stocks?.takeIf { it.isNotEmpty() }?.let { stale ->
+                    logger.warn("全市场快照刷新失败，降级复用上次缓存（{} 只）", stale.size)
+                    return@withLock stale
+                }
+            }
+            result
+        }
+    }
+
+    private suspend fun fetchSinaRankPage(
+        page: Int,
+        sort: String,
+        asc: Int,
+        num: Int
+    ): List<MarketCandidateStock> {
+        val raw = getWithRetry(URL_SINA_RANK, maxAttempts = 2) {
+            header(HttpHeaders.Referrer, "https://vip.stock.finance.sina.com.cn/")
+            parameter("page", page)
+            parameter("num", num)
+            parameter("sort", sort)
+            parameter("asc", asc)
+            parameter("node", "hs_a")
+        }
+        return parseSinaMarketRankPayload(raw)
+    }
+
+    private suspend fun fetchEastmoneyRankPage(
+        page: Int,
+        sortBy: MarketScreenSort,
+        pageSize: Int
+    ): List<MarketCandidateStock> {
         val raw = getWithRetry(URL_MARKET_CLIST, maxAttempts = 1) {
             header(HttpHeaders.Referrer, "https://quote.eastmoney.com/")
             header(HttpHeaders.Connection, "close")
-            parameter("pn", 1)
-            parameter("pz", safeSize)
+            parameter("pn", page)
+            parameter("pz", pageSize)
             parameter("po", sortBy.po)
             parameter("np", 1)
             parameter("fltt", 2)
@@ -609,6 +792,10 @@ class EastmoneyMarketGateway(
 
     companion object {
         private val GB18030: Charset = Charset.forName("GB18030")
+        private const val UNIVERSE_CACHE_TTL_MS = 10 * 60 * 1000L
+        private const val MIN_UNIVERSE_SINA_PAGES = 15
+        private const val MAX_UNIVERSE_SINA_PAGES = 35
+        private const val UNIVERSE_BATCH_CONCURRENCY = 4
         private const val URL_STOCK_GET = "https://push2.eastmoney.com/api/qt/stock/get"
         private const val URL_KLINE = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
         private const val URL_MARKET_CLIST = "https://push2.eastmoney.com/api/qt/clist/get"
