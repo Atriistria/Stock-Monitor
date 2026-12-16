@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -137,6 +138,8 @@ fun ProfileContent(
     val colors = FintechTheme.colors
     val prefsController = LocalAppPreferencesController.current
     val hideBalance = prefsController.prefs.hideBalance
+    val primaryScrollState = rememberScrollState()
+    val secondaryScrollState = rememberScrollState()
 
     val settingsSummary = buildSettingsSummary(
         themeMode = prefsController.prefs.themeMode,
@@ -160,66 +163,75 @@ fun ProfileContent(
         FintechHairline()
 
         if (windowInfo.canShowTwoPanes) {
-            Row(modifier = Modifier.fillMaxSize()) {
-                Column(
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Row(
                     modifier = Modifier
-                        .weight(0.46f)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState())
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .widthIn(max = 1120.dp)
+                        .fillMaxSize()
                 ) {
-                    PortfolioVaultCard(
-                        selectedTab = state.selectedLedgerTab,
-                        summary = state.paperSummary,
-                        isServerOnline = state.isServerOnline,
-                        isCheckingServer = state.isCheckingServer,
-                        hideBalance = hideBalance,
-                        onSelectTab = { onIntent(ProfileUiIntent.SelectLedgerTab(it)) },
-                        onRefresh = { onIntent(ProfileUiIntent.Refresh) },
-                        onOpenSimulation = onNavigateToSimulation,
-                        onOpenServerConfig = { onIntent(ProfileUiIntent.OpenServerDialog) }
-                    )
-                    WorkspaceKpiStrip(
-                        watchlistCount = state.watchlistCount,
-                        runningTaskCount = state.runningTaskCount,
-                        totalTaskCount = state.totalTaskCount,
-                        aiConfig = state.aiConfig,
-                        onWatchlistClick = onNavigateToWatchlist,
-                        onTasksClick = onNavigateToTasks,
-                        onModelsClick = { onIntent(ProfileUiIntent.OpenModelsDialog) }
-                    )
-                }
+                    Column(
+                        modifier = Modifier
+                            .weight(0.46f)
+                            .fillMaxHeight()
+                            .verticalScroll(primaryScrollState)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        PortfolioVaultCard(
+                            selectedTab = state.selectedLedgerTab,
+                            summary = state.paperSummary,
+                            isServerOnline = state.isServerOnline,
+                            isCheckingServer = state.isCheckingServer,
+                            hideBalance = hideBalance,
+                            onSelectTab = { onIntent(ProfileUiIntent.SelectLedgerTab(it)) },
+                            onRefresh = { onIntent(ProfileUiIntent.Refresh) },
+                            onOpenSimulation = onNavigateToSimulation,
+                            onOpenServerConfig = { onIntent(ProfileUiIntent.OpenServerDialog) }
+                        )
+                        WorkspaceKpiStrip(
+                            watchlistCount = state.watchlistCount,
+                            runningTaskCount = state.runningTaskCount,
+                            totalTaskCount = state.totalTaskCount,
+                            aiConfig = state.aiConfig,
+                            onWatchlistClick = onNavigateToWatchlist,
+                            onTasksClick = onNavigateToTasks,
+                            onModelsClick = { onIntent(ProfileUiIntent.OpenModelsDialog) }
+                        )
+                    }
 
-                VerticalDivider(
-                    thickness = 0.5.dp,
-                    color = colors.hairline,
-                    modifier = Modifier.fillMaxHeight()
-                )
-
-                Column(
-                    modifier = Modifier
-                        .weight(0.54f)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState())
-                        .padding(bottom = 24.dp)
-                ) {
-                    ProfileActionSections(
-                        state = state,
-                        settingsSummary = settingsSummary,
-                        onNavigateToTasks = onNavigateToTasks,
-                        onOpenModels = { onIntent(ProfileUiIntent.OpenModelsDialog) },
-                        onOpenServer = { onIntent(ProfileUiIntent.OpenServerDialog) },
-                        onNavigateToSettings = onNavigateToSettings
+                    VerticalDivider(
+                        thickness = 0.5.dp,
+                        color = colors.hairline,
+                        modifier = Modifier.fillMaxHeight()
                     )
-                    ProfileFooter()
+
+                    Column(
+                        modifier = Modifier
+                            .weight(0.54f)
+                            .fillMaxHeight()
+                            .verticalScroll(secondaryScrollState)
+                            .padding(bottom = 24.dp)
+                    ) {
+                        ProfileActionSections(
+                            state = state,
+                            settingsSummary = settingsSummary,
+                            onNavigateToTasks = onNavigateToTasks,
+                            onOpenModels = { onIntent(ProfileUiIntent.OpenModelsDialog) },
+                            onOpenServer = { onIntent(ProfileUiIntent.OpenServerDialog) },
+                            onNavigateToSettings = onNavigateToSettings
+                        )
+                        ProfileFooter()
+                    }
                 }
             }
         } else {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(primaryScrollState)
                     .padding(bottom = 24.dp)
             ) {
                 Column(

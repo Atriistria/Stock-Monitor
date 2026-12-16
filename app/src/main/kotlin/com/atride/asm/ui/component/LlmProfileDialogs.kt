@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -166,9 +167,9 @@ fun EditLlmProfileDialog(
 ) {
     val colors = FintechTheme.colors
     val coroutineScope = rememberCoroutineScope()
-    var dialect by remember(initialProfile.id) { mutableStateOf(initialProfile.dialect) }
-    var name by remember(initialProfile.id) { mutableStateOf(initialProfile.name) }
-    var apiKey by remember(initialProfile.id) {
+    var dialect by rememberSaveable(initialProfile.id) { mutableStateOf(initialProfile.dialect) }
+    var name by rememberSaveable(initialProfile.id) { mutableStateOf(initialProfile.name) }
+    var apiKey by rememberSaveable(initialProfile.id) {
         val reused = if (isNew && initialProfile.apiKey.isBlank()) {
             existingProfiles.firstOrNull { it.dialect == initialProfile.dialect && it.apiKey.isNotBlank() }?.apiKey.orEmpty()
         } else {
@@ -176,15 +177,15 @@ fun EditLlmProfileDialog(
         }
         mutableStateOf(reused)
     }
-    var reusedKeyHint by remember(initialProfile.id) {
+    var reusedKeyHint by rememberSaveable(initialProfile.id) {
         mutableStateOf(isNew && initialProfile.apiKey.isBlank() && apiKey.isNotBlank())
     }
-    var baseUrl by remember(initialProfile.id) { mutableStateOf(initialProfile.baseUrl) }
-    var modelName by remember(initialProfile.id) { mutableStateOf(initialProfile.model) }
-    var enableThinking by remember(initialProfile.id) { mutableStateOf(initialProfile.enableThinking) }
-    var reasoningEffort by remember(initialProfile.id) { mutableStateOf(initialProfile.normalizedReasoningEffort) }
-    var makeDefault by remember(initialProfile.id) { mutableStateOf(initialProfile.isDefault) }
-    var showKey by remember { mutableStateOf(false) }
+    var baseUrl by rememberSaveable(initialProfile.id) { mutableStateOf(initialProfile.baseUrl) }
+    var modelName by rememberSaveable(initialProfile.id) { mutableStateOf(initialProfile.model) }
+    var enableThinking by rememberSaveable(initialProfile.id) { mutableStateOf(initialProfile.enableThinking) }
+    var reasoningEffort by rememberSaveable(initialProfile.id) { mutableStateOf(initialProfile.normalizedReasoningEffort) }
+    var makeDefault by rememberSaveable(initialProfile.id) { mutableStateOf(initialProfile.isDefault) }
+    var showKey by rememberSaveable(initialProfile.id) { mutableStateOf(false) }
     var vendorMenuExpanded by remember { mutableStateOf(false) }
     var fetchedModels by remember(initialProfile.id) { mutableStateOf<List<String>>(emptyList()) }
     var isFetchingModels by remember { mutableStateOf(false) }
@@ -596,7 +597,7 @@ private fun RemoteModelPickerDialog(
     onDismiss: () -> Unit
 ) {
     val colors = FintechTheme.colors
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     val filtered = remember(models, query) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) models else models.filter { it.lowercase().contains(q) }
@@ -697,10 +698,10 @@ fun LlmProfilesManagerDialog(
     showAgentServerField: Boolean = true
 ) {
     val colors = FintechTheme.colors
-    var agentServerUrl by remember(config.agentServerBaseUrl) { mutableStateOf(config.normalizedAgentServerUrl) }
-    var editingProfile by remember { mutableStateOf<LlmProviderProfile?>(null) }
-    var isCreatingNew by remember { mutableStateOf(false) }
-    var pendingDeleteProfile by remember { mutableStateOf<LlmProviderProfile?>(null) }
+    var agentServerUrl by rememberSaveable(config.agentServerBaseUrl) { mutableStateOf(config.normalizedAgentServerUrl) }
+    var editingProfileId by rememberSaveable { mutableStateOf<String?>(null) }
+    var isCreatingNew by rememberSaveable { mutableStateOf(false) }
+    var pendingDeleteProfileId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val profiles = config.profiles.ifEmpty {
         listOf(
@@ -716,6 +717,28 @@ fun LlmProfilesManagerDialog(
                 isDefault = true
             )
         )
+    }
+    val editingProfile = remember(editingProfileId, isCreatingNew, profiles) {
+        val targetId = editingProfileId ?: return@remember null
+        if (isCreatingNew) {
+            val defaultPreset = LlmProviderPresets.presetFor(LlmProviderDialect.DASHSCOPE_QWEN)
+            LlmProviderProfile(
+                id = targetId,
+                name = defaultPreset.defaultProfileName,
+                dialect = defaultPreset.dialect,
+                baseUrl = defaultPreset.defaultBaseUrl,
+                apiKey = "",
+                model = defaultPreset.defaultModel,
+                enableThinking = defaultPreset.defaultEnableThinking,
+                reasoningEffort = defaultPreset.defaultReasoningEffort,
+                isDefault = false
+            )
+        } else {
+            profiles.firstOrNull { it.id == targetId }
+        }
+    }
+    val pendingDeleteProfile = remember(pendingDeleteProfileId, profiles) {
+        pendingDeleteProfileId?.let { id -> profiles.firstOrNull { it.id == id } }
     }
 
     AlertDialog(
@@ -834,7 +857,7 @@ fun LlmProfilesManagerDialog(
                                     .clickable {
                                         onClearTestMessage()
                                         isCreatingNew = false
-                                        editingProfile = profile
+                                        editingProfileId = profile.id
                                     }
                                     .padding(horizontal = 8.dp, vertical = 2.dp)
                             )
@@ -844,7 +867,7 @@ fun LlmProfilesManagerDialog(
                                     style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
                                     color = colors.statusError,
                                     modifier = Modifier
-                                        .clickable { pendingDeleteProfile = profile }
+                                        .clickable { pendingDeleteProfileId = profile.id }
                                         .padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
@@ -862,19 +885,8 @@ fun LlmProfilesManagerDialog(
                         .border(0.5.dp, BrandPrimary, RoundedCornerShape(8.dp))
                         .clickable {
                             onClearTestMessage()
-                            val defaultPreset = LlmProviderPresets.presetFor(LlmProviderDialect.DASHSCOPE_QWEN)
                             isCreatingNew = true
-                            editingProfile = LlmProviderProfile(
-                                id = "prof_${UUID.randomUUID().toString().take(8)}",
-                                name = defaultPreset.defaultProfileName,
-                                dialect = defaultPreset.dialect,
-                                baseUrl = defaultPreset.defaultBaseUrl,
-                                apiKey = "",
-                                model = defaultPreset.defaultModel,
-                                enableThinking = defaultPreset.defaultEnableThinking,
-                                reasoningEffort = defaultPreset.defaultReasoningEffort,
-                                isDefault = false
-                            )
+                            editingProfileId = "prof_${UUID.randomUUID().toString().take(8)}"
                         }
                 ) {
                     Text(
@@ -937,11 +949,11 @@ fun LlmProfilesManagerDialog(
             testMessage = testMessage,
             testSuccess = testSuccess,
             onFetchModels = onFetchModels,
-            onDismiss = { editingProfile = null },
+            onDismiss = { editingProfileId = null },
             onTest = onTestProfile,
             onSave = { saved, makeDefault ->
                 onUpsertProfile(saved, makeDefault)
-                editingProfile = null
+                editingProfileId = null
             }
         )
     }
@@ -949,7 +961,7 @@ fun LlmProfilesManagerDialog(
     pendingDeleteProfile?.let { del ->
         val affected = boundPortfolioNamesByProfileId[del.id].orEmpty()
         AlertDialog(
-            onDismissRequest = { pendingDeleteProfile = null },
+            onDismissRequest = { pendingDeleteProfileId = null },
             containerColor = colors.bgSurface,
             modifier = Modifier.widthIn(max = 520.dp),
             title = {
@@ -976,14 +988,14 @@ fun LlmProfilesManagerDialog(
                     shape = RoundedCornerShape(6.dp),
                     onClick = {
                         onDeleteProfile(del.id)
-                        pendingDeleteProfile = null
+                        pendingDeleteProfileId = null
                     }
                 ) {
                     Text(stringResource(R.string.common_confirm))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDeleteProfile = null }) {
+                TextButton(onClick = { pendingDeleteProfileId = null }) {
                     Text(stringResource(R.string.common_cancel), color = colors.textSecondary)
                 }
             }
@@ -1005,7 +1017,7 @@ fun AgentServerConfigDialog(
     onSave: (String) -> Unit
 ) {
     val colors = FintechTheme.colors
-    var urlInput by remember(currentUrl) { mutableStateOf(currentUrl) }
+    var urlInput by rememberSaveable(currentUrl) { mutableStateOf(currentUrl) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1020,7 +1032,9 @@ fun AgentServerConfigDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedTextField(

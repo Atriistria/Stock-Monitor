@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.atride.asm.core.adaptive.rememberAppWindowInfo
 import com.atride.asm.core.model.StockSearchCandidate
 import com.atride.asm.ui.ComponentThemePreviews
 import com.atride.asm.ui.PreviewFixtures
@@ -56,6 +57,7 @@ fun StockSearchDialog(
     onDismiss: () -> Unit
 ) {
     val colors = FintechTheme.colors
+    val windowInfo = rememberAppWindowInfo()
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.bgSurface,
@@ -113,7 +115,7 @@ fun StockSearchDialog(
                     else -> LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 280.dp)
+                            .heightIn(max = if (windowInfo.isCompactHeight) 160.dp else 280.dp)
                     ) {
                         itemsIndexed(results, key = { _, it -> it.secId }) { idx, candidate ->
                             val alreadyAdded = candidate.symbol in existingSymbols

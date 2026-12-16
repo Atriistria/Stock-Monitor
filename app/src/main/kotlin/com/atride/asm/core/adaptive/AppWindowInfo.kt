@@ -20,6 +20,10 @@ data class AppWindowInfo(val sizeClass: WindowSizeClass) {
     val isCompactWidth: Boolean
         get() = !sizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND)
 
+    /** 矮窗口（手机横屏 / 上下分屏 < 480dp）：需要收紧纵向高度与图表区避免裁切 */
+    val isCompactHeight: Boolean
+        get() = !sizeClass.isHeightAtLeastBreakpoint(WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND)
+
     /** 宽到可以同时放下列表和详情两栏（平板、折叠屏展开、分屏） */
     val canShowTwoPanes: Boolean
         get() = !isCompactWidth

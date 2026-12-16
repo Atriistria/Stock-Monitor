@@ -43,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -569,12 +570,18 @@ private fun StockDetailBody(
             tagOf = { "detail_period_${it.name.lowercase()}" }
         )
 
-        // 4. 全幅边到边实时图表画布（K 线模式给足 372.dp 专业高度承载主图+副图指标+缩放栏）
+        // 4. 全幅边到边实时图表画布（矮窗口/横屏自适应缩减高度防止裁切，正常屏给足 372.dp 专业高度）
         val isKlinePeriod = state.selectedPeriod != ChartPeriod.TIMELINE && state.selectedPeriod != ChartPeriod.FIVE_DAY
+        val chartHeight = when {
+            isKlinePeriod && windowInfo.isCompactHeight -> 248.dp
+            isKlinePeriod -> 372.dp
+            windowInfo.isCompactHeight -> 204.dp
+            else -> 296.dp
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (isKlinePeriod) 372.dp else 296.dp)
+                .height(chartHeight)
                 .background(colors.bgCanvas)
                 .padding(top = 6.dp),
             contentAlignment = Alignment.Center
@@ -716,6 +723,9 @@ private fun StockDetailBody(
         Spacer(modifier = Modifier.height(20.dp))
     }
 
+    val mainScrollState = rememberScrollState()
+    val rightScrollState = rememberScrollState()
+
     if (windowInfo.canShowTwoPanes) {
         Row(
             modifier = modifier
@@ -726,7 +736,7 @@ private fun StockDetailBody(
                 modifier = Modifier
                     .weight(0.54f)
                     .fillMaxHeight()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(mainScrollState)
             ) {
                 chartAndQuoteSection()
             }
@@ -739,7 +749,7 @@ private fun StockDetailBody(
                 modifier = Modifier
                     .weight(0.46f)
                     .fillMaxHeight()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(rightScrollState)
             ) {
                 researchAndFilingsSection()
             }
@@ -749,7 +759,7 @@ private fun StockDetailBody(
             modifier = modifier
                 .fillMaxWidth()
                 .testTag("detail_scroll_container")
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(mainScrollState)
         ) {
             chartAndQuoteSection()
             Box(
@@ -1542,7 +1552,7 @@ private fun AnnouncementRadarTerminalSection(
                         )
                     }
                 } else {
-                    var selectedFilter by remember(digest.symbol) { mutableStateOf(AnnouncementFilterChip.ALL) }
+                    var selectedFilter by rememberSaveable(digest.symbol) { mutableStateOf(AnnouncementFilterChip.ALL) }
                     val riskCount = remember(digest.items) {
                         digest.items.count {
                             it.riskLevel == AnnouncementRiskLevel.FATAL || it.riskLevel == AnnouncementRiskLevel.WARNING
@@ -1792,7 +1802,7 @@ private fun ManualRerunReasonDialog(
 ) {
     val colors = FintechTheme.colors
     val defaultReason = tr("手动重新评估收盘信号", "Manual re-evaluation")
-    var reason by remember { mutableStateOf(defaultReason) }
+    var reason by rememberSaveable { mutableStateOf(defaultReason) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1805,7 +1815,10 @@ private fun ManualRerunReasonDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
                 Text(
                     text = tr(
                         "手动重跑会生成一条新版本记录，不会覆盖历史决策，并将记录此次重跑原因。",

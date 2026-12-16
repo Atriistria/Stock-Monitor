@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -151,6 +152,8 @@ fun MonitorContent(
     onIntent: (MonitorUiIntent) -> Unit
 ) {
     val colors = FintechTheme.colors
+    val eventsListState = rememberLazyListState()
+    val rankingListState = rememberLazyListState()
     val fallbackStatus = remember(state.selectedMarket) {
         com.atride.asm.core.calendar.AShareTradingCalendar.marketSessionStatus(state.selectedMarket)
     }
@@ -178,6 +181,7 @@ fun MonitorContent(
                 modifier = Modifier.fillMaxSize()
             ) {
                 LazyColumn(
+                    state = if (state.activeFeedTab == MonitorFeedTab.EVENTS) eventsListState else rankingListState,
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("monitor_feed_list"),
@@ -268,6 +272,7 @@ fun MonitorContent(
             // 宽屏双栏精密布局（无 Card 阴影，0.5.dp 纵向极细分割线分隔左右盘面）
             Row(modifier = Modifier.fillMaxSize()) {
                 LazyColumn(
+                    state = eventsListState,
                     modifier = Modifier
                         .weight(0.46f)
                         .fillMaxHeight(),
@@ -339,7 +344,11 @@ fun MonitorContent(
                                 onRetry = { onIntent(MonitorUiIntent.SelectRankType(state.selectedRankType)) }
                             )
                         }
-                        else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        else -> LazyColumn(
+                            state = rankingListState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 16.dp)
+                        ) {
                             itemsIndexed(
                                 items = state.rankingStocks,
                                 key = { _, stock -> stock.secId.ifBlank { stock.symbol } }

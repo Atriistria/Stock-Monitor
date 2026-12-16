@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -362,7 +363,7 @@ private fun NativePdfReaderPane(
     val density = LocalDensity.current
     var handle by remember(filePath) { mutableStateOf<SafePdfHandle?>(null) }
     var openError by remember(filePath) { mutableStateOf<String?>(null) }
-    var zoomScale by remember(filePath) { mutableFloatStateOf(1.0f) }
+    var zoomScale by rememberSaveable(filePath) { mutableFloatStateOf(1.0f) }
 
     LaunchedEffect(filePath) {
         val opened = withContext(Dispatchers.IO) {

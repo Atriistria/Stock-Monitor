@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -215,14 +216,15 @@ fun KlineChart(
     }
 
     val indicators = remember(candles) { computeKlineIndicators(candles) }
-    var activeIndicator by remember { mutableStateOf(KlineSubIndicator.VOL) }
+    var activeIndicator by rememberSaveable { mutableStateOf(KlineSubIndicator.VOL) }
 
     val minVisibleF = minOf(14, candles.size).toFloat().coerceAtLeast(1f)
     val maxVisibleF = minOf(180, candles.size).toFloat().coerceAtLeast(minVisibleF)
     val defaultVisibleF = minOf(52, candles.size).toFloat().coerceIn(minVisibleF, maxVisibleF)
+    val seriesKey = "${candles.size}_${candles.first().date}_${candles.last().date}"
 
-    var visibleCountF by remember(candles) { mutableFloatStateOf(defaultVisibleF) }
-    var rightEdgeF by remember(candles) { mutableFloatStateOf(candles.size.toFloat()) }
+    var visibleCountF by rememberSaveable(seriesKey) { mutableFloatStateOf(defaultVisibleF) }
+    var rightEdgeF by rememberSaveable(seriesKey) { mutableFloatStateOf(candles.size.toFloat()) }
     var selectedGlobalIndex by remember(candles) { mutableStateOf<Int?>(null) }
 
     val visCount = visibleCountF.roundToInt().coerceIn(minVisibleF.toInt(), maxVisibleF.toInt())

@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,12 +97,12 @@ fun CreatePortfolioDialog(
 ) {
     val colors = FintechTheme.colors
     val isChinese = isChineseUi()
-    var selectedProfile by remember { mutableStateOf(PromptProfileId.AUTONOMOUS_FREE) }
-    var selectedLlmProfileId by remember { mutableStateOf<String?>(null) }
+    var selectedProfile by rememberSaveable { mutableStateOf(PromptProfileId.AUTONOMOUS_FREE) }
+    var selectedLlmProfileId by rememberSaveable { mutableStateOf<String?>(null) }
     val initialAutoName = tr("对照实验 - ${PromptProfileId.AUTONOMOUS_FREE.localizedLabel()}", "Arena - ${PromptProfileId.AUTONOMOUS_FREE.localizedLabel()}")
-    var name by remember { mutableStateOf(initialAutoName) }
-    var cashText by remember { mutableStateOf("50000") }
-    var customDirective by remember { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf(initialAutoName) }
+    var cashText by rememberSaveable { mutableStateOf("50000") }
+    var customDirective by rememberSaveable { mutableStateOf("") }
     var quickAddDraft by remember { mutableStateOf<LlmProviderProfile?>(null) }
 
     fun autoPortfolioName(prompt: PromptProfileId, llmId: String?): String {
@@ -265,11 +266,11 @@ fun PortfolioSettingsDialog(
     onOpenReset: () -> Unit
 ) {
     val colors = FintechTheme.colors
-    var name by remember(portfolio.id) { mutableStateOf(portfolio.name) }
-    var mode by remember(portfolio.id) { mutableStateOf(portfolio.mode) }
-    var promptProfileId by remember(portfolio.id) { mutableStateOf(portfolio.promptProfileId) }
-    var customDirective by remember(portfolio.id) { mutableStateOf(portfolio.customStrategyDirective) }
-    var selectedLlmProfileId by remember(portfolio.id) { mutableStateOf(portfolio.llmProfileId) }
+    var name by rememberSaveable(portfolio.id) { mutableStateOf(portfolio.name) }
+    var mode by rememberSaveable(portfolio.id) { mutableStateOf(portfolio.mode) }
+    var promptProfileId by rememberSaveable(portfolio.id) { mutableStateOf(portfolio.promptProfileId) }
+    var customDirective by rememberSaveable(portfolio.id) { mutableStateOf(portfolio.customStrategyDirective) }
+    var selectedLlmProfileId by rememberSaveable(portfolio.id) { mutableStateOf(portfolio.llmProfileId) }
     var quickAddDraft by remember { mutableStateOf<LlmProviderProfile?>(null) }
 
     LaunchedEffect(lastCreatedProfileId, availableLlmProfiles) {
@@ -278,31 +279,31 @@ fun PortfolioSettingsDialog(
         }
     }
 
-    var maxSinglePct by remember(portfolio.id) {
+    var maxSinglePct by rememberSaveable(portfolio.id) {
         mutableStateOf(String.format(Locale.US, "%.0f", portfolio.riskConfig.maxSingleStockRatio * 100))
     }
-    var maxTotalPct by remember(portfolio.id) {
+    var maxTotalPct by rememberSaveable(portfolio.id) {
         mutableStateOf(String.format(Locale.US, "%.0f", portfolio.riskConfig.maxTotalPositionRatio * 100))
     }
-    var minCashPct by remember(portfolio.id) {
+    var minCashPct by rememberSaveable(portfolio.id) {
         mutableStateOf(String.format(Locale.US, "%.0f", portfolio.riskConfig.minCashReserveRatio * 100))
     }
-    var maxHoldings by remember(portfolio.id) {
+    var maxHoldings by rememberSaveable(portfolio.id) {
         mutableStateOf(portfolio.riskConfig.maxHoldingCount.toString())
     }
-    var slippageBps by remember(portfolio.id) {
+    var slippageBps by rememberSaveable(portfolio.id) {
         mutableStateOf(String.format(Locale.US, "%.1f", portfolio.feeConfig.slippageRate * 10000.0))
     }
-    var commissionWan by remember(portfolio.id) {
+    var commissionWan by rememberSaveable(portfolio.id) {
         mutableStateOf(String.format(Locale.US, "%.2f", portfolio.feeConfig.commissionRate * 10000.0))
     }
-    var minComm by remember(portfolio.id) {
+    var minComm by rememberSaveable(portfolio.id) {
         mutableStateOf(String.format(Locale.US, "%.2f", portfolio.feeConfig.minCommissionCny))
     }
-    var stampPct by remember(portfolio.id) {
+    var stampPct by rememberSaveable(portfolio.id) {
         mutableStateOf(String.format(Locale.US, "%.3f", portfolio.feeConfig.stampDutyRate * 100.0))
     }
-    var participationPct by remember(portfolio.id) {
+    var participationPct by rememberSaveable(portfolio.id) {
         mutableStateOf(String.format(Locale.US, "%.1f", portfolio.feeConfig.maxVolumeParticipationRate * 100.0))
     }
 
@@ -520,9 +521,9 @@ fun ResetPortfolioDialog(
     onConfirmReset: (Double, String) -> Unit
 ) {
     val colors = FintechTheme.colors
-    var initialCashText by remember { mutableStateOf("50000") }
-    var newName by remember { mutableStateOf(currentPortfolio.name) }
-    var confirmed by remember { mutableStateOf(false) }
+    var initialCashText by rememberSaveable(currentPortfolio.id) { mutableStateOf("50000") }
+    var newName by rememberSaveable(currentPortfolio.id) { mutableStateOf(currentPortfolio.name) }
+    var confirmed by rememberSaveable(currentPortfolio.id) { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -536,7 +537,10 @@ fun ResetPortfolioDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

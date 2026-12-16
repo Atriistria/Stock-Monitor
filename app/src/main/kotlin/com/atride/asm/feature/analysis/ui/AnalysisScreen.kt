@@ -184,7 +184,7 @@ fun AnalysisContent(
     val colors = FintechTheme.colors
     val context = LocalContext.current
     val listState = rememberLazyListState()
-    var isClearConfirmOpen by remember { mutableStateOf(false) }
+    var isClearConfirmOpen by rememberSaveable { mutableStateOf(false) }
 
     val copyMessageToClipboard: (AnalysisMessage) -> Unit = { msg ->
         val fullText = buildString {

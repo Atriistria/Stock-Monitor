@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -152,6 +153,7 @@ fun TasksContent(
     onIntent: (TasksUiIntent) -> Unit
 ) {
     val colors = FintechTheme.colors
+    val tasksListState = rememberLazyListState()
     val filteredTasks = remember(state.tasks, state.filterStatus) {
         state.tasks.filter {
             state.filterStatus == null || it.status == state.filterStatus
@@ -274,6 +276,7 @@ fun TasksContent(
             }
         } else if (windowInfo.isCompactWidth) {
             LazyColumn(
+                state = tasksListState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
@@ -292,6 +295,7 @@ fun TasksContent(
         } else {
             Row(modifier = Modifier.fillMaxSize()) {
                 LazyColumn(
+                    state = tasksListState,
                     modifier = Modifier
                         .weight(0.55f)
                         .fillMaxHeight(),
@@ -539,7 +543,10 @@ fun CreateTaskDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
                 if (draftSymbol.isNotBlank()) {
                     Text(
                         text = tr("监控标的：$draftSymbol", "Symbol: $draftSymbol"),

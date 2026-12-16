@@ -21,9 +21,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -250,6 +253,12 @@ fun SimulationContent(
                     }
                 }
 
+                val overviewListState = rememberLazyListState()
+                val positionsListState = rememberLazyListState()
+                val ordersListState = rememberLazyListState()
+                val fillsListState = rememberLazyListState()
+                val reviewListState = rememberLazyListState()
+
                 if (windowInfo.canShowTwoPanes) {
                     val rightTabs = remember {
                         listOf(
@@ -275,6 +284,7 @@ fun SimulationContent(
                                     activeCycle = state.activeAutonomousCycle,
                                     selectedRange = state.selectedRange,
                                     isActionRunning = state.isActionRunning,
+                                    listState = overviewListState,
                                     onRangeSelected = { onIntent(SimulationUiIntent.SelectEquityRange(it)) },
                                     onSwitchMode = { onIntent(SimulationUiIntent.SwitchPortfolioMode(it)) },
                                     onSettleOrders = { onIntent(SimulationUiIntent.SettlePendingOrders) },
@@ -304,6 +314,7 @@ fun SimulationContent(
                                     SimulationSubTab.POSITIONS -> PositionsTabContent(
                                         positions = dashboard.positions,
                                         portfolioHealth = dashboard.portfolioHealth,
+                                        listState = positionsListState,
                                         onStockClick = { onIntent(SimulationUiIntent.OpenStockDetail(it)) }
                                     )
                                     SimulationSubTab.ORDERS_FILLS -> OrdersAndFillsTabContent(
@@ -314,6 +325,8 @@ fun SimulationContent(
                                         orderStatusFilter = state.orderStatusFilter,
                                         fillSideFilter = state.fillSideFilter,
                                         fillPnlFilter = state.fillPnlFilter,
+                                        ordersListState = ordersListState,
+                                        fillsListState = fillsListState,
                                         onSelectSection = { onIntent(SimulationUiIntent.SelectOrdersSection(it)) },
                                         onSelectOrderSide = { onIntent(SimulationUiIntent.SelectOrderSideFilter(it)) },
                                         onSelectOrderStatus = { onIntent(SimulationUiIntent.SelectOrderStatusFilter(it)) },
@@ -329,6 +342,7 @@ fun SimulationContent(
                                         selectedPortfolioId = effectiveSelectedPortfolioId,
                                         evaluations = dashboard.recentEvaluations,
                                         isActionRunning = state.isActionRunning,
+                                        listState = reviewListState,
                                         onSelectPortfolio = { onIntent(SimulationUiIntent.SelectPortfolio(it)) },
                                         onCreateNewPortfolio = { onIntent(SimulationUiIntent.OpenCreatePortfolioDialog) },
                                         onTriggerManualReview = { onIntent(SimulationUiIntent.TriggerManualSelfReview) },
@@ -358,6 +372,7 @@ fun SimulationContent(
                                 activeCycle = state.activeAutonomousCycle,
                                 selectedRange = state.selectedRange,
                                 isActionRunning = state.isActionRunning,
+                                listState = overviewListState,
                                 onRangeSelected = { onIntent(SimulationUiIntent.SelectEquityRange(it)) },
                                 onSwitchMode = { onIntent(SimulationUiIntent.SwitchPortfolioMode(it)) },
                                 onSettleOrders = { onIntent(SimulationUiIntent.SettlePendingOrders) },
@@ -371,6 +386,7 @@ fun SimulationContent(
                             SimulationSubTab.POSITIONS -> PositionsTabContent(
                                 positions = dashboard.positions,
                                 portfolioHealth = dashboard.portfolioHealth,
+                                listState = positionsListState,
                                 onStockClick = { onIntent(SimulationUiIntent.OpenStockDetail(it)) }
                             )
 
@@ -382,6 +398,8 @@ fun SimulationContent(
                                 orderStatusFilter = state.orderStatusFilter,
                                 fillSideFilter = state.fillSideFilter,
                                 fillPnlFilter = state.fillPnlFilter,
+                                ordersListState = ordersListState,
+                                fillsListState = fillsListState,
                                 onSelectSection = { onIntent(SimulationUiIntent.SelectOrdersSection(it)) },
                                 onSelectOrderSide = { onIntent(SimulationUiIntent.SelectOrderSideFilter(it)) },
                                 onSelectOrderStatus = { onIntent(SimulationUiIntent.SelectOrderStatusFilter(it)) },
@@ -398,6 +416,7 @@ fun SimulationContent(
                                 selectedPortfolioId = effectiveSelectedPortfolioId,
                                 evaluations = dashboard.recentEvaluations,
                                 isActionRunning = state.isActionRunning,
+                                listState = reviewListState,
                                 onSelectPortfolio = { onIntent(SimulationUiIntent.SelectPortfolio(it)) },
                                 onCreateNewPortfolio = { onIntent(SimulationUiIntent.OpenCreatePortfolioDialog) },
                                 onTriggerManualReview = { onIntent(SimulationUiIntent.TriggerManualSelfReview) },
@@ -671,6 +690,7 @@ private fun OverviewTabContent(
     activeCycle: AutonomousCycleItem?,
     selectedRange: EquityRange,
     isActionRunning: Boolean,
+    listState: LazyListState = rememberLazyListState(),
     onRangeSelected: (EquityRange) -> Unit,
     onSwitchMode: (PortfolioMode) -> Unit,
     onSettleOrders: () -> Unit,
@@ -690,6 +710,7 @@ private fun OverviewTabContent(
     }
 
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(bottom = 20.dp),
         modifier = Modifier.fillMaxSize()
     ) {
@@ -1379,6 +1400,7 @@ private fun SchedulerAndRuleSection(
 private fun PositionsTabContent(
     positions: List<PaperPosition>,
     portfolioHealth: PortfolioHealthReport?,
+    listState: LazyListState = rememberLazyListState(),
     onStockClick: (String) -> Unit
 ) {
     if (positions.isEmpty()) {
@@ -1406,6 +1428,7 @@ private fun PositionsTabContent(
     }
 
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(bottom = 16.dp),
         modifier = Modifier.fillMaxSize()
     ) {
@@ -1910,6 +1933,8 @@ private fun OrdersAndFillsTabContent(
     orderStatusFilter: OrderStatusFilter,
     fillSideFilter: TradeSideFilter,
     fillPnlFilter: FillPnlFilter,
+    ordersListState: LazyListState = rememberLazyListState(),
+    fillsListState: LazyListState = rememberLazyListState(),
     onSelectSection: (OrdersSectionMode) -> Unit,
     onSelectOrderSide: (TradeSideFilter) -> Unit,
     onSelectOrderStatus: (OrderStatusFilter) -> Unit,
@@ -2137,6 +2162,7 @@ private fun OrdersAndFillsTabContent(
                 )
             } else {
                 LazyColumn(
+                    state = ordersListState,
                     contentPadding = PaddingValues(bottom = 16.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
@@ -2217,6 +2243,7 @@ private fun OrdersAndFillsTabContent(
                 )
             } else {
                 LazyColumn(
+                    state = fillsListState,
                     contentPadding = PaddingValues(bottom = 16.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
@@ -2476,6 +2503,7 @@ private fun ReviewTabContent(
     selectedPortfolioId: String,
     evaluations: List<DecisionEvaluationItem>,
     isActionRunning: Boolean,
+    listState: LazyListState = rememberLazyListState(),
     onSelectPortfolio: (String) -> Unit,
     onCreateNewPortfolio: () -> Unit,
     onTriggerManualReview: () -> Unit,
@@ -2493,6 +2521,7 @@ private fun ReviewTabContent(
             }
     }
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
@@ -2757,7 +2786,7 @@ private fun SelfReviewEntryBlock(
     onStockClick: (String) -> Unit
 ) {
     val colors = FintechTheme.colors
-    var expanded by remember(item.id) { mutableStateOf(expandedByDefault) }
+    var expanded by rememberSaveable(item.id) { mutableStateOf(expandedByDefault) }
     val scoreColor = when {
         item.selfScore >= 75 -> colors.statusOk
         item.selfScore >= 55 -> WarningAmber

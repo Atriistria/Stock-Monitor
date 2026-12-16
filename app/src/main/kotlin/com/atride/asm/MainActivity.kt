@@ -17,16 +17,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -35,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -190,6 +198,17 @@ fun StockMonitorApp() {
         currentDestination?.hierarchy?.any { it.hasRoute(destination.route::class) } == true
     }
 
+    // Tier 3 关键保证：用 movableContentOf 保持同一棵 AppNavHost 实例，
+    // 折叠屏展开/合起、横竖屏跨越 600dp 断点时绝不销毁重建子页面与列表滚动状态。
+    val navHostContent = remember(navController) {
+        movableContentOf {
+            AppNavHost(
+                navController = navController,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+
     CompositionLocalProvider(LocalAppWindowInfo provides windowInfo) {
         if (windowInfo.isCompactWidth) {
             Scaffold(
@@ -205,14 +224,17 @@ fun StockMonitorApp() {
                 },
                 modifier = Modifier
                     .fillMaxSize()
+                    .background(FintechTheme.colors.bgCanvas)
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                     .semantics { testTagsAsResourceId = true }
             ) { innerPadding ->
-                AppNavHost(
-                    navController = navController,
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
-                )
+                ) {
+                    navHostContent()
+                }
             }
         } else {
             // 平板 / 折叠屏展开 / 横屏宽窗口：自动切换为极简 72.dp 左侧金融导航轨道
@@ -225,6 +247,7 @@ fun StockMonitorApp() {
                 if (!isSecondaryRoute) {
                     FintechNavigationRail(
                         selectedDestination = selectedDestination,
+                        isCompactHeight = windowInfo.isCompactHeight,
                         onSelectDestination = onSelectDestination
                     )
                     VerticalDivider(
@@ -233,12 +256,21 @@ fun StockMonitorApp() {
                         modifier = Modifier.fillMaxHeight()
                     )
                 }
-                AppNavHost(
-                    navController = navController,
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                )
+                        .windowInsetsPadding(
+                            WindowInsets.displayCutout.only(
+                                if (isSecondaryRoute) WindowInsetsSides.Horizontal else WindowInsetsSides.End
+                            )
+                        )
+                        .windowInsetsPadding(
+                            WindowInsets.navigationBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.End)
+                        )
+                ) {
+                    navHostContent()
+                }
             }
         }
     }
@@ -325,19 +357,24 @@ internal fun FintechBottomBarContent(
 @Composable
 internal fun FintechNavigationRail(
     selectedDestination: TopLevelDestination?,
+    isCompactHeight: Boolean = false,
     onSelectDestination: (TopLevelDestination) -> Unit
 ) {
     val colors = FintechTheme.colors
+    val itemHeight = if (isCompactHeight) 44.dp else 54.dp
+    val itemSpacing = if (isCompactHeight) 2.dp else 8.dp
     Column(
         modifier = Modifier
+            .background(colors.bgCanvas)
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Start))
+            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Start + WindowInsetsSides.Bottom))
             .width(72.dp)
             .fillMaxHeight()
-            .background(colors.bgCanvas)
             .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(vertical = 14.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(vertical = if (isCompactHeight) 6.dp else 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(itemSpacing)
     ) {
         TopLevelDestination.entries.forEach { destination ->
             val selected = destination == selectedDestination
@@ -349,7 +386,7 @@ internal fun FintechNavigationRail(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
+                    .height(itemHeight)
                     .testTag("nav_tab_${destination.name.lowercase()}")
                     .clickable(
                         interactionSource = interactionSource,
@@ -361,7 +398,7 @@ internal fun FintechNavigationRail(
                 Box(
                     modifier = Modifier
                         .width(2.5.dp)
-                        .height(22.dp)
+                        .height(if (isCompactHeight) 18.dp else 22.dp)
                         .clip(RoundedCornerShape(topEnd = 2.dp, bottomEnd = 2.dp))
                         .background(if (selected) BrandPrimary else Color.Transparent)
                 )
@@ -376,9 +413,9 @@ internal fun FintechNavigationRail(
                         imageVector = destination.icon,
                         contentDescription = label,
                         tint = tint,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(if (isCompactHeight) 19.dp else 22.dp)
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(if (isCompactHeight) 2.dp else 4.dp))
                     Text(
                         text = label,
                         style = BottomNavLabelStyle,

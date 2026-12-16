@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -39,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -157,7 +159,11 @@ fun WatchlistContent(
     onIntent: (WatchlistUiIntent) -> Unit
 ) {
     val colors = FintechTheme.colors
-    var actionTargetStock by remember { mutableStateOf<Stock?>(null) }
+    val watchlistListState = rememberLazyListState()
+    var actionTargetSymbol by rememberSaveable { mutableStateOf<String?>(null) }
+    val actionTargetStock = remember(actionTargetSymbol, state.stocks) {
+        actionTargetSymbol?.let { sym -> state.stocks.firstOrNull { it.symbol == sym } }
+    }
 
     val colSymbol = stringResource(R.string.table_col_name_code)
     val colPrice = stringResource(R.string.table_col_price)
@@ -259,6 +265,7 @@ fun WatchlistContent(
                     }
                     else -> {
                         LazyColumn(
+                            state = watchlistListState,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("watchlist_list"),
@@ -272,7 +279,7 @@ fun WatchlistContent(
                                     isPinned = stock.symbol in state.pinnedSymbols,
                                     isSelected = false,
                                     onClick = { onIntent(WatchlistUiIntent.StockClicked(stock.symbol)) },
-                                    onLongClick = { actionTargetStock = stock }
+                                    onLongClick = { actionTargetSymbol = stock.symbol }
                                 )
                                 if (idx < state.stocks.lastIndex) {
                                     FintechHairline(modifier = Modifier.padding(horizontal = 16.dp))
@@ -303,6 +310,7 @@ fun WatchlistContent(
                         changeActive = state.sortMode == WatchlistSortMode.CHANGE_DESC || state.sortMode == WatchlistSortMode.CHANGE_ASC
                     )
                     LazyColumn(
+                        state = watchlistListState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 16.dp)
                     ) {
@@ -314,7 +322,7 @@ fun WatchlistContent(
                                 isPinned = stock.symbol in state.pinnedSymbols,
                                 isSelected = state.selectedStock?.symbol == stock.symbol,
                                 onClick = { onIntent(WatchlistUiIntent.SelectStock(stock)) },
-                                onLongClick = { actionTargetStock = stock }
+                                onLongClick = { actionTargetSymbol = stock.symbol }
                             )
                             if (idx < state.stocks.lastIndex) {
                                 FintechHairline(modifier = Modifier.padding(horizontal = 16.dp))
@@ -353,22 +361,22 @@ fun WatchlistContent(
             stock = target,
             isPinned = isPinned,
             onTogglePin = {
-                actionTargetStock = null
+                actionTargetSymbol = null
                 onIntent(WatchlistUiIntent.TogglePin(target.symbol))
             },
             onAskAi = {
-                actionTargetStock = null
+                actionTargetSymbol = null
                 onIntent(WatchlistUiIntent.AskAi(target.symbol))
             },
             onCreateTask = {
-                actionTargetStock = null
+                actionTargetSymbol = null
                 onIntent(WatchlistUiIntent.CreateTask(target.symbol))
             },
             onRemove = {
-                actionTargetStock = null
+                actionTargetSymbol = null
                 onIntent(WatchlistUiIntent.RemoveStock(target.symbol))
             },
-            onDismiss = { actionTargetStock = null }
+            onDismiss = { actionTargetSymbol = null }
         )
     }
 }
