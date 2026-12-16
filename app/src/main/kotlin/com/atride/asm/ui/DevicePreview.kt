@@ -10,6 +10,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Devices
 import androidx.compose.ui.tooling.preview.Preview
+import com.atride.asm.core.prefs.AppPreferencesController
+import com.atride.asm.core.prefs.AppUiPrefsSnapshot
+import com.atride.asm.core.prefs.LocalAppPreferencesController
+import com.atride.asm.core.prefs.ThemeMode
 import com.atride.asm.ui.theme.FintechTheme
 import com.atride.asm.ui.theme.LocalThemeModeController
 import com.atride.asm.ui.theme.StockMonitorTheme
@@ -63,7 +67,11 @@ fun StockMonitorPreview(
     content: @Composable () -> Unit
 ) {
     CompositionLocalProvider(
-        LocalThemeModeController provides ThemeModeController(isDark = darkTheme, onToggle = {})
+        LocalThemeModeController provides ThemeModeController(isDark = darkTheme, onToggle = {}),
+        LocalAppPreferencesController provides AppPreferencesController(
+            prefs = AppUiPrefsSnapshot(themeMode = if (darkTheme) ThemeMode.DARK else ThemeMode.LIGHT),
+            effectiveDarkTheme = darkTheme
+        )
     ) {
         StockMonitorTheme(darkTheme = darkTheme) {
             Box(

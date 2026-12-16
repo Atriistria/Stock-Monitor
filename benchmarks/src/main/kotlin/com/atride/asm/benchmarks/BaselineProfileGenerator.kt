@@ -58,8 +58,8 @@ class BaselineProfileGenerator {
             tapTag(BenchmarkTags.SIM_SUBTAB_REVIEW, timeoutMs = 2_000L)
             tapTag(BenchmarkTags.SIM_SUBTAB_OVERVIEW, timeoutMs = 2_000L)
 
-            tapTag(BenchmarkTags.NAV_TASKS)
             tapTag(BenchmarkTags.NAV_ANALYSIS)
+            tapTag(BenchmarkTags.NAV_PROFILE)
             tapTag(BenchmarkTags.NAV_MONITOR)
         }
     }

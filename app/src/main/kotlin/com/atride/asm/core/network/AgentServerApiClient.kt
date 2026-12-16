@@ -1,5 +1,6 @@
 package com.atride.asm.core.network
 
+import com.atride.asm.core.format.MarketFormatters
 import com.atride.asm.core.model.AgentRunStatus
 import com.atride.asm.core.model.AgentRunSummary
 import com.atride.asm.core.model.AgentToolTraceItem
@@ -78,6 +79,7 @@ data class ServerRunDto(
     val toolCallCount: Int = 0,
     val totalTokens: Int = 0,
     val costEstimateCny: Double = 0.0,
+    val costEstimateUsd: Double = 0.0,
     val resultDecisionId: String? = null,
     val errorCode: String? = null,
     val errorMessage: String? = null
@@ -334,6 +336,7 @@ class AgentServerApiClient(
                 requestTimeoutMillis = 8_000
             }
             headers.remove(HttpHeaders.Referrer)
+            header(HttpHeaders.AcceptLanguage, if (MarketFormatters.isChineseLocale()) "zh-CN" else "en-US")
             if (cfg.apiKey.isNotBlank()) {
                 header("X-DeepSeek-Api-Key", cfg.apiKey.trim())
                 header("X-DeepSeek-Base-Url", cfg.normalizedBaseUrl)
@@ -373,6 +376,7 @@ class AgentServerApiClient(
                 requestTimeoutMillis = 15_000
             }
             headers.remove(HttpHeaders.Referrer)
+            header(HttpHeaders.AcceptLanguage, if (MarketFormatters.isChineseLocale()) "zh-CN" else "en-US")
             if (cfg.apiKey.isNotBlank()) {
                 header("X-DeepSeek-Api-Key", cfg.apiKey.trim())
             }
@@ -540,6 +544,7 @@ class AgentServerApiClient(
                 requestTimeoutMillis = 12_000
             }
             headers.remove(HttpHeaders.Referrer)
+            header(HttpHeaders.AcceptLanguage, if (MarketFormatters.isChineseLocale()) "zh-CN" else "en-US")
             if (cfg.apiKey.isNotBlank()) {
                 header("X-DeepSeek-Api-Key", cfg.apiKey.trim())
                 header("X-DeepSeek-Base-Url", cfg.normalizedBaseUrl)
@@ -842,6 +847,7 @@ class AgentServerApiClient(
             toolCallCount = run.toolCallCount,
             totalTokens = run.totalTokens,
             costEstimateCny = run.costEstimateCny,
+            costEstimateUsd = run.costEstimateUsd,
             resultDecisionId = run.resultDecisionId,
             errorCode = run.errorCode,
             errorMessage = run.errorMessage,

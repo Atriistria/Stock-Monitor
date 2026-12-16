@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlin.time.Duration.Companion.milliseconds
 
 class WatchlistViewModel(
     private val watchlistRepository: WatchlistRepository,
@@ -234,7 +235,7 @@ class WatchlistViewModel(
             return
         }
         searchJob = viewModelScope.launch {
-            delay(320)
+            delay(320.milliseconds)
             setState { copy(isSearching = true, searchError = null) }
             when (val result = watchlistRepository.searchStocks(trimmed)) {
                 is ApiResult.Success -> setState {

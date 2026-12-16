@@ -1,14 +1,13 @@
 package com.atride.asm.core.navigation
 
+import androidx.annotation.StringRes
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.atride.asm.R
 import com.atride.asm.ui.theme.AppIcons
 import kotlinx.serialization.Serializable
 
 /**
  * 类型安全路由：每个目的地都是可序列化类型，参数随路由一起传递。
- *
- * 之前用字符串 route（"stock_detail/{symbol}"）并在跳转时丢弃参数，
- * 导致"从某只股票创建监控"的场景带不上股票代码。
  */
 @Serializable
 sealed interface AppRoute {
@@ -22,8 +21,20 @@ sealed interface AppRoute {
     @Serializable
     data object Simulation : AppRoute
 
+    @Serializable
+    data class Analysis(
+        val symbol: String? = null,
+        val prompt: String? = null
+    ) : AppRoute
+
+    @Serializable
+    data object Profile : AppRoute
+
+    @Serializable
+    data object Settings : AppRoute
+
     /**
-     * 监控任务页。可选参数用于从事件流 / AI 分析带入新建任务的上下文。
+     * 监控任务页（已收拢为二级入口，可从「我的」「设置」或个股/盯盘/AI 的“创建监控”跳转进入）。
      */
     @Serializable
     data class Tasks(
@@ -32,23 +43,17 @@ sealed interface AppRoute {
     ) : AppRoute
 
     @Serializable
-    data class Analysis(
-        val symbol: String? = null,
-        val prompt: String? = null
-    ) : AppRoute
-
-    @Serializable
     data class StockDetail(val symbol: String) : AppRoute
 }
 
 enum class TopLevelDestination(
-    val title: String,
+    @StringRes val titleRes: Int,
     val icon: ImageVector,
     val route: AppRoute
 ) {
-    MONITOR("盯盘", AppIcons.ShowChart, AppRoute.Monitor),
-    WATCHLIST("自选", AppIcons.Star, AppRoute.Watchlist),
-    SIMULATION("模拟", AppIcons.AccountBalanceWallet, AppRoute.Simulation),
-    TASKS("监控", AppIcons.NotificationsActive, AppRoute.Tasks()),
-    ANALYSIS("AI", AppIcons.AutoAwesome, AppRoute.Analysis())
+    MONITOR(R.string.nav_monitor, AppIcons.ShowChart, AppRoute.Monitor),
+    WATCHLIST(R.string.nav_watchlist, AppIcons.Star, AppRoute.Watchlist),
+    SIMULATION(R.string.nav_simulation, AppIcons.AccountBalanceWallet, AppRoute.Simulation),
+    ANALYSIS(R.string.nav_analysis, AppIcons.AutoAwesome, AppRoute.Analysis()),
+    PROFILE(R.string.nav_profile, AppIcons.Person, AppRoute.Profile)
 }

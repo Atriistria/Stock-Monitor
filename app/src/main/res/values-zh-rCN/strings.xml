@@ -1,0 +1,255 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">StockMonitor</string>
+
+    <!-- 顶层导航 -->
+    <string name="nav_monitor">盯盘</string>
+    <string name="nav_watchlist">自选</string>
+    <string name="nav_simulation">模拟</string>
+    <string name="nav_analysis">AI</string>
+    <string name="nav_profile">我的</string>
+
+    <!-- 通用操作与文案 -->
+    <string name="common_back">返回</string>
+    <string name="common_cancel">取消</string>
+    <string name="common_confirm">确认</string>
+    <string name="common_save">保存</string>
+    <string name="common_delete">删除</string>
+    <string name="common_edit">编辑</string>
+    <string name="common_add">新增</string>
+    <string name="common_close">关闭</string>
+    <string name="common_refresh">刷新</string>
+    <string name="common_search">搜索</string>
+    <string name="common_retry">重试</string>
+    <string name="common_loading">加载中…</string>
+    <string name="common_all">全部</string>
+    <string name="common_more">更多</string>
+    <string name="common_status_online">在线</string>
+    <string name="common_status_offline">未连接</string>
+    <string name="common_status_checking">检测中…</string>
+    <string name="common_test_connection">测试连接</string>
+    <string name="common_testing">测试中…</string>
+    <string name="common_active">运行中</string>
+    <string name="common_paused">已暂停</string>
+    <string name="common_reset">重置</string>
+    <string name="common_copy">复制</string>
+    <string name="common_view_all">查看全部</string>
+
+    <!-- 市场与表头 -->
+    <string name="market_a_share">A股</string>
+    <string name="market_hk_share">港股</string>
+    <string name="market_us_share">美股</string>
+    <string name="market_tag_sh">沪</string>
+    <string name="market_tag_sz">深</string>
+    <string name="market_tag_chinext">创</string>
+    <string name="market_tag_star">科</string>
+    <string name="market_tag_bj">北</string>
+    <string name="market_tag_hk">港</string>
+    <string name="market_tag_us">美</string>
+    <string name="market_open">交易中</string>
+    <string name="market_closed">已休市</string>
+    <string name="table_col_name_code">名称代码</string>
+    <string name="table_col_trend">分时</string>
+    <string name="table_col_price">最新价</string>
+    <string name="table_col_change">涨跌幅</string>
+    <string name="table_col_turnover">成交额</string>
+    <string name="table_col_volume_ratio">量比</string>
+    <string name="table_col_turnover_rate">换手率</string>
+
+    <!-- 盯盘页 -->
+    <string name="monitor_tab_events">AI 盯盘</string>
+    <string name="monitor_tab_ranking">全市场实时榜</string>
+    <string name="monitor_search_desc">搜索全市场股票</string>
+    <string name="monitor_empty_events">暂无新的异动或规则触发</string>
+    <string name="monitor_rank_gainers">涨幅榜</string>
+    <string name="monitor_rank_losers">跌幅榜</string>
+    <string name="monitor_rank_turnover">成交额</string>
+    <string name="monitor_rank_turnover_rate">换手率</string>
+    <string name="monitor_rank_volume_ratio">量比</string>
+    <string name="monitor_create_alert">建监控</string>
+    <string name="monitor_breadth_up">涨 %1$d</string>
+    <string name="monitor_breadth_flat">平 %1$d</string>
+    <string name="monitor_breadth_down">跌 %1$d</string>
+    <string name="monitor_total_turnover">两市成交 %1$s</string>
+
+    <!-- 自选页 -->
+    <string name="watchlist_title">自选股</string>
+    <string name="watchlist_filter_all">全部</string>
+    <string name="watchlist_filter_a_share">A股</string>
+    <string name="watchlist_filter_hk_us">港美股</string>
+    <string name="watchlist_filter_pinned">置顶</string>
+    <string name="watchlist_empty">暂无自选股，点击右上角 + 添加</string>
+    <string name="watchlist_batch_ai">批量研判</string>
+    <string name="watchlist_ask_ai">问 AI</string>
+    <string name="watchlist_add_alert">加监控</string>
+    <string name="watchlist_pin">置顶</string>
+    <string name="watchlist_unpin">取消置顶</string>
+    <string name="watchlist_remove">移除自选</string>
+
+    <!-- 个股详情页 -->
+    <string name="detail_high">最高</string>
+    <string name="detail_low">最低</string>
+    <string name="detail_open">今开</string>
+    <string name="detail_prev_close">昨收</string>
+    <string name="detail_volume">成交量</string>
+    <string name="detail_turnover">成交额</string>
+    <string name="detail_turnover_rate">换手</string>
+    <string name="detail_amplitude">振幅</string>
+    <string name="detail_pe">市盈率</string>
+    <string name="detail_pb">市净率</string>
+    <string name="detail_period_timeline">分时</string>
+    <string name="detail_period_five_day">五日</string>
+    <string name="detail_period_daily">日K</string>
+    <string name="detail_period_weekly">周K</string>
+    <string name="detail_period_monthly">月K</string>
+    <string name="detail_section_decision">AI 日线决策</string>
+    <string name="detail_section_announcements">公告排雷</string>
+    <string name="detail_section_indicators">技术指标</string>
+    <string name="detail_ask_ai">问 AI 异动</string>
+    <string name="detail_create_alert">创建监控</string>
+    <string name="detail_watch_add">加自选</string>
+    <string name="detail_watch_added">已自选</string>
+    <string name="detail_run_ai_now">立即 AI 研判</string>
+    <string name="detail_rerun_ai">重跑研判</string>
+    <string name="detail_view_full_report">完整研报</string>
+    <string name="detail_decision_history">历史记录</string>
+
+    <!-- 监控任务页 -->
+    <string name="tasks_title">监控任务</string>
+    <string name="tasks_subtitle">运行中 %1$d · 共 %2$d 条</string>
+    <string name="tasks_filter_all">全部</string>
+    <string name="tasks_filter_running">运行中</string>
+    <string name="tasks_filter_paused">已暂停</string>
+    <string name="tasks_filter_triggered">已触发</string>
+    <string name="tasks_new_task">新建监控</string>
+    <string name="tasks_empty">暂无监控任务，点击右上角 + 用自然语言创建触发规则</string>
+    <string name="tasks_create_dialog_title">自然语言创建监控规则</string>
+    <string name="tasks_prompt_hint">例如：茅台放量突破 1500 元且量比大于 2 时提醒我</string>
+    <string name="tasks_parse_rule">解析规则</string>
+
+    <!-- AI 投研页 -->
+    <string name="analysis_title">AI 投研</string>
+    <string name="analysis_pick_stock">选股</string>
+    <string name="analysis_clear_chat">清空</string>
+    <string name="analysis_models">模型</string>
+    <string name="analysis_empty_hint">已开启全新投研对话。可点击顶部「选股」锁定个股，或直接点击下方快捷问题，系统将自动注入实时量价、近 20 日 K 线与近 14 日公司公告。</string>
+    <string name="analysis_input_hint">输入你想分析的走势、异动或公告…</string>
+    <string name="analysis_local_engine">本地引擎</string>
+    <string name="analysis_confirm_clear_title">确认清空对话？</string>
+    <string name="analysis_confirm_clear_desc">当前会话中的所有消息记录将被清除。</string>
+    <string name="analysis_confirm_clear_btn">确认清空</string>
+
+    <!-- 模拟交易竞技场 -->
+    <string name="sim_title">模拟竞技场</string>
+    <string name="sim_subtab_overview">总览</string>
+    <string name="sim_subtab_positions">持仓</string>
+    <string name="sim_subtab_orders_fills">委托成交</string>
+    <string name="sim_subtab_review">复盘进化</string>
+    <string name="sim_new_portfolio">新建组合</string>
+    <string name="sim_run_arena">同场对照</string>
+    <string name="sim_total_equity">总资产</string>
+    <string name="sim_total_return">累计收益</string>
+    <string name="sim_available_cash">可用现金</string>
+    <string name="sim_market_value">持仓市值</string>
+    <string name="sim_unrealized_pnl">浮动盈亏</string>
+    <string name="sim_realized_pnl">已实现盈亏</string>
+    <string name="sim_arena_title">多模型 · 多策略竞技榜 (Arena)</string>
+    <string name="sim_follow_global_model">跟随全局默认</string>
+    <string name="sim_add_model_inline">+ 新增模型</string>
+
+    <!-- LLM 多模型配置弹窗 -->
+    <string name="llm_manager_title">AI 模型方案管理</string>
+    <string name="llm_add_profile">新增方案</string>
+    <string name="llm_edit_profile">编辑方案</string>
+    <string name="llm_fetch_models">按 Key 拉取模型</string>
+    <string name="llm_fetching_models">拉取中…</string>
+    <string name="llm_picker_title">选择远端可用模型</string>
+    <string name="llm_picker_search_hint">搜索模型 ID…</string>
+    <string name="llm_default_badge">默认</string>
+    <string name="llm_set_default">设为默认</string>
+    <string name="llm_provider_preset">厂商预设</string>
+    <string name="llm_profile_name">方案名称</string>
+    <string name="llm_model_id">模型 ID</string>
+    <string name="llm_api_key">API Key</string>
+    <string name="llm_base_url">接口地址 (Base URL)</string>
+    <string name="llm_thinking_mode">深度思考模式</string>
+
+    <!-- 我的（Profile）页面 -->
+    <string name="profile_title">我的</string>
+    <string name="profile_agent_online">Agent 在线</string>
+    <string name="profile_agent_offline">Agent 离线</string>
+    <string name="profile_ledger_paper">模拟汇总</string>
+    <string name="profile_ledger_live">实盘账本</string>
+    <string name="profile_ledger_live_soon">预留</string>
+    <string name="profile_total_assets">组合总资产</string>
+    <string name="profile_return_badge_label">收益率</string>
+    <string name="profile_position_value">持仓市值</string>
+    <string name="profile_available_cash">可用现金</string>
+    <string name="profile_exposure_ratio">综合仓位</string>
+    <string name="profile_positions_count">%1$d 只持仓</string>
+    <string name="profile_portfolios_summary">%1$d 个模拟组合 · %2$d 只持仓</string>
+    <string name="profile_open_paper">进入模拟盘</string>
+    <string name="profile_offline_ledger_hint">连接 Agent Server 后自动汇总模拟资产与仓位 · 实盘账本已预留</string>
+    <string name="profile_live_ledger_title">个人实盘资金与仓位账本</string>
+    <string name="profile_live_ledger_desc">预留用于记录个人实盘资金、持仓成本、仓位比例与收益曲线，后续版本将支持手动记账与组合分析。</string>
+    <string name="profile_live_ledger_tag">即将支持</string>
+    <string name="profile_toggle_privacy">切换资产金额显示与隐藏</string>
+    <string name="profile_kpi_watchlist">自选股</string>
+    <string name="profile_kpi_alerts">运行监控</string>
+    <string name="profile_kpi_models">AI 模型方案</string>
+    <string name="profile_kpi_stocks_unit">%1$d</string>
+    <string name="profile_kpi_alerts_unit">%1$d / %2$d</string>
+    <string name="profile_kpi_models_unit">%1$d</string>
+    <string name="profile_section_workspace">投研与交易工具</string>
+    <string name="profile_section_system">偏好与系统</string>
+    <string name="profile_row_alerts_title">监控任务管理</string>
+    <string name="profile_row_alerts_subtitle">自然语言量价突破与异动提醒规则</string>
+    <string name="profile_row_alerts_badge">%1$d 运行中</string>
+    <string name="profile_row_models_title">AI 模型方案库</string>
+    <string name="profile_row_models_subtitle">多厂商接口、深度思考与按 Key 拉取模型</string>
+    <string name="profile_row_models_unconfigured">未配置</string>
+    <string name="profile_row_server_title">Agent 服务端连接</string>
+    <string name="profile_row_server_subtitle">自主投研、定时巡检与模拟盘执行引擎</string>
+    <string name="profile_row_settings_title">应用设置</string>
+    <string name="profile_row_settings_subtitle">主题外观、多语言、涨跌配色与监控入口</string>
+    <string name="profile_footer_version">StockMonitor v%1$s · Obsidian Pro</string>
+    <string name="profile_footer_disclaimer">数据与 AI 研判仅供研究与模拟交易参考，不构成任何投资建议。</string>
+
+    <!-- 设置（Settings）页面 -->
+    <string name="settings_title">设置</string>
+    <string name="settings_section_display">外观与显示</string>
+    <string name="settings_section_ai">AI 与执行引擎</string>
+    <string name="settings_section_tools">盯盘与监控</string>
+    <string name="settings_section_about">关于</string>
+    <string name="settings_theme_title">主题外观</string>
+    <string name="settings_theme_desc">在黑曜石暗黑与清爽日间盘面之间切换</string>
+    <string name="settings_theme_system">跟随系统</string>
+    <string name="settings_theme_dark">暗黑</string>
+    <string name="settings_theme_light">浅色</string>
+    <string name="settings_language_title">显示语言</string>
+    <string name="settings_language_desc">同步控制界面文案与 AI 投研回复语言</string>
+    <string name="settings_language_system">跟随系统</string>
+    <string name="settings_language_zh">简体中文</string>
+    <string name="settings_language_en">English</string>
+    <string name="settings_color_mode_title">涨跌配色习惯</string>
+    <string name="settings_color_mode_desc">按个人交易习惯自定义涨跌语义颜色</string>
+    <string name="settings_color_red_up">红涨绿跌</string>
+    <string name="settings_color_green_up">绿涨红跌</string>
+    <string name="settings_privacy_title">隐藏资产金额</string>
+    <string name="settings_privacy_desc">在「我的」页面将资金与仓位数字脱敏显示</string>
+    <string name="settings_models_title">AI 模型方案管理</string>
+    <string name="settings_models_desc">管理多厂商 API Key、默认方案与模型列表</string>
+    <string name="settings_server_title">Agent Server 地址</string>
+    <string name="settings_server_desc">配置本机 Termux 或局域网服务端连接地址</string>
+    <string name="settings_server_dialog_title">Agent Server 连接配置</string>
+    <string name="settings_server_url_label">服务端地址 (Base URL)</string>
+    <string name="settings_server_url_hint">http://127.0.0.1:8080</string>
+    <string name="settings_server_test_ok">连接成功 · %1$s（%2$d 个工具）</string>
+    <string name="settings_server_test_fail">连接失败：%1$s</string>
+    <string name="settings_server_saved">服务端地址已保存</string>
+    <string name="settings_tasks_title">监控任务管理</string>
+    <string name="settings_tasks_desc">查看与编辑自然语言股票异动监控规则</string>
+    <string name="settings_about_version">版本号</string>
+    <string name="settings_about_engine">技术架构</string>
+    <string name="settings_about_engine_value">Compose · 多模型 Koog Agent</string>
+</resources>

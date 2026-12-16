@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -38,12 +39,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.atride.asm.R
 import com.atride.asm.data.ai.AiProviderConfig
 import com.atride.asm.data.ai.LlmProviderDialect
 import com.atride.asm.data.ai.LlmProviderPresets
@@ -57,7 +60,9 @@ import com.atride.asm.ui.theme.CodeTextStyle
 import com.atride.asm.ui.theme.FintechTheme
 import com.atride.asm.ui.theme.NumericStyle
 import com.atride.asm.ui.theme.StockNameStyle
+import com.atride.asm.ui.theme.WarningAmber
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 /**
  * 紧凑型 Fintech 下拉选择触发器，替代超长纵向卡片列表。
@@ -215,9 +220,10 @@ fun EditLlmProfileDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.bgSurface,
+        modifier = Modifier.widthIn(max = 560.dp),
         title = {
             Text(
-                text = if (isNew) "添加模型方案" else "编辑模型方案",
+                text = if (isNew) stringResource(R.string.llm_add_profile) else stringResource(R.string.llm_edit_profile),
                 style = StockNameStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
                 color = colors.textPrimary
             )
@@ -595,9 +601,10 @@ private fun RemoteModelPickerDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.bgSurface,
+        modifier = Modifier.widthIn(max = 560.dp),
         title = {
             Text(
-                text = "$vendorTitle 可用模型 (${filtered.size}/${models.size})",
+                text = "$vendorTitle · ${stringResource(R.string.llm_picker_title)} (${filtered.size}/${models.size})",
                 style = StockNameStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
                 color = colors.textPrimary
             )
@@ -610,8 +617,8 @@ private fun RemoteModelPickerDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text("搜索过滤模型 ID") },
-                    placeholder = { Text("例如 kimi / qwen / claude / pro") },
+                    label = { Text(stringResource(R.string.llm_picker_search_hint)) },
+                    placeholder = { Text("kimi / qwen / claude / pro") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -647,7 +654,7 @@ private fun RemoteModelPickerDialog(
                             )
                             if (active) {
                                 Text(
-                                    text = "当前",
+                                    text = stringResource(R.string.common_active),
                                     style = BadgeTextStyle.copy(fontSize = 9.sp),
                                     color = BrandPrimary
                                 )
@@ -659,7 +666,405 @@ private fun RemoteModelPickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("关闭", color = colors.textSecondary)
+                Text(stringResource(R.string.common_close), color = colors.textSecondary)
+            }
+        }
+    )
+}
+
+/**
+ * 共享多模型方案管理弹窗（AI 页 / 我的页 / 设置页复用同一套方案管理能力）。
+ */
+@Composable
+fun LlmProfilesManagerDialog(
+    config: AiProviderConfig,
+    boundPortfolioNamesByProfileId: Map<String, List<String>>,
+    isTesting: Boolean,
+    testMessage: String?,
+    testSuccess: Boolean?,
+    onDismiss: () -> Unit,
+    onSelectActive: (String) -> Unit,
+    onUpsertProfile: (LlmProviderProfile, Boolean) -> Unit,
+    onDeleteProfile: (String) -> Unit,
+    onTestProfile: (LlmProviderProfile) -> Unit,
+    onFetchModels: (suspend (apiKey: String, baseUrl: String, dialect: LlmProviderDialect) -> Result<List<String>>)? = null,
+    onClearTestMessage: () -> Unit,
+    onUpdateAgentServerUrl: (String) -> Unit,
+    showAgentServerField: Boolean = true
+) {
+    val colors = FintechTheme.colors
+    var agentServerUrl by remember(config.agentServerBaseUrl) { mutableStateOf(config.normalizedAgentServerUrl) }
+    var editingProfile by remember { mutableStateOf<LlmProviderProfile?>(null) }
+    var isCreatingNew by remember { mutableStateOf(false) }
+    var pendingDeleteProfile by remember { mutableStateOf<LlmProviderProfile?>(null) }
+
+    val profiles = config.profiles.ifEmpty {
+        listOf(
+            LlmProviderProfile(
+                id = config.activeProfileId,
+                name = config.activeProfileName,
+                dialect = config.effectiveDialect,
+                baseUrl = config.normalizedBaseUrl,
+                apiKey = config.apiKey,
+                model = config.normalizedModel,
+                enableThinking = config.enableThinking,
+                reasoningEffort = config.normalizedReasoningEffort,
+                isDefault = true
+            )
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.bgSurface,
+        modifier = Modifier.widthIn(max = 560.dp),
+        title = {
+            Text(
+                text = stringResource(R.string.llm_manager_title),
+                style = StockNameStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                profiles.forEach { profile ->
+                    val isDefault = profile.id == config.activeProfileId
+                    val boundNames = boundPortfolioNamesByProfileId[profile.id].orEmpty()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isDefault) colors.bgInteractive else colors.bgCanvas)
+                            .border(
+                                width = 0.5.dp,
+                                color = if (isDefault) BrandPrimary else colors.hairline,
+                                shape = RoundedCornerShape(8.dp)
+                            )
+                            .clickable { if (!isDefault) onSelectActive(profile.id) }
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = profile.name,
+                                    style = StockNameStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                                    color = if (isDefault) BrandPrimary else colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(AiAccentContainer)
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                ) {
+                                    Text(
+                                        text = profile.dialect.shortLabel,
+                                        style = BadgeTextStyle.copy(fontSize = 9.sp),
+                                        color = AiAccent,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (isDefault) stringResource(R.string.llm_default_badge) else stringResource(R.string.llm_set_default),
+                                style = BadgeTextStyle.copy(fontSize = 10.sp),
+                                color = if (isDefault) BrandPrimary else colors.textMuted,
+                                maxLines = 1
+                            )
+                        }
+
+                        Text(
+                            text = "${profile.displayModelTag} · ${if (profile.isConfigured) "Key ${profile.maskedApiKey}" else stringResource(R.string.profile_row_models_unconfigured)}",
+                            style = CodeTextStyle.copy(fontSize = 10.sp),
+                            color = if (profile.isConfigured) colors.textSecondary else WarningAmber,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        if (boundNames.isNotEmpty()) {
+                            Text(
+                                text = "Arena · ${boundNames.joinToString(", ")}",
+                                style = CodeTextStyle.copy(fontSize = 10.sp),
+                                color = AiAccent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.common_test_connection),
+                                style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                                color = if (!isTesting && profile.isConfigured) BrandPrimary else colors.textMuted,
+                                modifier = Modifier
+                                    .clickable(enabled = !isTesting && profile.isConfigured) {
+                                        onTestProfile(profile)
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.common_edit),
+                                style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                                color = colors.textPrimary,
+                                modifier = Modifier
+                                    .clickable {
+                                        onClearTestMessage()
+                                        isCreatingNew = false
+                                        editingProfile = profile
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                            if (profiles.size > 1) {
+                                Text(
+                                    text = stringResource(R.string.common_delete),
+                                    style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                                    color = colors.statusError,
+                                    modifier = Modifier
+                                        .clickable { pendingDeleteProfile = profile }
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.bgCanvas)
+                        .border(0.5.dp, BrandPrimary, RoundedCornerShape(8.dp))
+                        .clickable {
+                            onClearTestMessage()
+                            val defaultPreset = LlmProviderPresets.presetFor(LlmProviderDialect.DASHSCOPE_QWEN)
+                            isCreatingNew = true
+                            editingProfile = LlmProviderProfile(
+                                id = "prof_${UUID.randomUUID().toString().take(8)}",
+                                name = defaultPreset.defaultProfileName,
+                                dialect = defaultPreset.dialect,
+                                baseUrl = defaultPreset.defaultBaseUrl,
+                                apiKey = "",
+                                model = defaultPreset.defaultModel,
+                                enableThinking = defaultPreset.defaultEnableThinking,
+                                reasoningEffort = defaultPreset.defaultReasoningEffort,
+                                isDefault = false
+                            )
+                        }
+                ) {
+                    Text(
+                        text = "+ ${stringResource(R.string.llm_add_profile)}",
+                        style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                        color = BrandPrimary
+                    )
+                }
+
+                if (testMessage != null) {
+                    val textColor = when (testSuccess) {
+                        true -> colors.statusOk
+                        false -> colors.statusError
+                        null -> colors.textSecondary
+                    }
+                    Text(
+                        text = if (isTesting) "${stringResource(R.string.common_testing)} · $testMessage" else testMessage,
+                        style = CodeTextStyle.copy(fontSize = 11.sp),
+                        color = textColor
+                    )
+                }
+
+                if (showAgentServerField) {
+                    FintechHairline()
+                    OutlinedTextField(
+                        value = agentServerUrl,
+                        onValueChange = { agentServerUrl = it },
+                        label = { Text(stringResource(R.string.settings_server_url_label)) },
+                        placeholder = { Text(AiProviderConfig.DEFAULT_AGENT_SERVER_URL) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (showAgentServerField && agentServerUrl.trim().trimEnd('/') != config.normalizedAgentServerUrl) {
+                    Button(
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
+                        shape = RoundedCornerShape(6.dp),
+                        onClick = { onUpdateAgentServerUrl(agentServerUrl) }
+                    ) {
+                        Text(stringResource(R.string.common_save))
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.common_close), color = BrandPrimary)
+                }
+            }
+        }
+    )
+
+    editingProfile?.let { target ->
+        EditLlmProfileDialog(
+            initialProfile = target,
+            existingProfiles = profiles,
+            isNew = isCreatingNew,
+            isTesting = isTesting,
+            testMessage = testMessage,
+            testSuccess = testSuccess,
+            onFetchModels = onFetchModels,
+            onDismiss = { editingProfile = null },
+            onTest = onTestProfile,
+            onSave = { saved, makeDefault ->
+                onUpsertProfile(saved, makeDefault)
+                editingProfile = null
+            }
+        )
+    }
+
+    pendingDeleteProfile?.let { del ->
+        val affected = boundPortfolioNamesByProfileId[del.id].orEmpty()
+        AlertDialog(
+            onDismissRequest = { pendingDeleteProfile = null },
+            containerColor = colors.bgSurface,
+            modifier = Modifier.widthIn(max = 520.dp),
+            title = {
+                Text(
+                    text = "${stringResource(R.string.common_delete)} 「${del.name}」?",
+                    style = StockNameStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = if (affected.isNotEmpty()) {
+                        "Arena: ${affected.joinToString(", ")} → ${stringResource(R.string.sim_follow_global_model)}"
+                    } else {
+                        "${del.name} (${del.displayModelTag})"
+                    },
+                    style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 18.sp),
+                    color = colors.textSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.statusError),
+                    shape = RoundedCornerShape(6.dp),
+                    onClick = {
+                        onDeleteProfile(del.id)
+                        pendingDeleteProfile = null
+                    }
+                ) {
+                    Text(stringResource(R.string.common_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteProfile = null }) {
+                    Text(stringResource(R.string.common_cancel), color = colors.textSecondary)
+                }
+            }
+        )
+    }
+}
+
+/**
+ * Agent Server 连接配置与实时健康检测弹窗。
+ */
+@Composable
+fun AgentServerConfigDialog(
+    currentUrl: String,
+    isChecking: Boolean,
+    testMessage: String?,
+    testSuccess: Boolean?,
+    onDismiss: () -> Unit,
+    onTest: (String) -> Unit,
+    onSave: (String) -> Unit
+) {
+    val colors = FintechTheme.colors
+    var urlInput by remember(currentUrl) { mutableStateOf(currentUrl) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.bgSurface,
+        modifier = Modifier.widthIn(max = 520.dp),
+        title = {
+            Text(
+                text = stringResource(R.string.settings_server_dialog_title),
+                style = StockNameStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = urlInput,
+                    onValueChange = { urlInput = it },
+                    label = { Text(stringResource(R.string.settings_server_url_label)) },
+                    placeholder = { Text(stringResource(R.string.settings_server_url_hint)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (testMessage != null || isChecking) {
+                    val statusColor = when {
+                        isChecking -> colors.textSecondary
+                        testSuccess == true -> colors.statusOk
+                        testSuccess == false -> colors.statusError
+                        else -> colors.textSecondary
+                    }
+                    Text(
+                        text = if (isChecking) stringResource(R.string.common_testing) else testMessage.orEmpty(),
+                        style = CodeTextStyle.copy(fontSize = 11.sp),
+                        color = statusColor
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    enabled = !isChecking,
+                    onClick = { onTest(urlInput) }
+                ) {
+                    Text(
+                        text = if (isChecking) stringResource(R.string.common_testing) else stringResource(R.string.common_test_connection),
+                        color = BrandPrimary
+                    )
+                }
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
+                    shape = RoundedCornerShape(6.dp),
+                    onClick = { onSave(urlInput) }
+                ) {
+                    Text(stringResource(R.string.common_save))
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.common_cancel), color = colors.textSecondary)
             }
         }
     )

@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import com.atride.asm.R
 import com.atride.asm.core.adaptive.AppWindowInfo
 import com.atride.asm.core.adaptive.rememberAppWindowInfo
 import com.atride.asm.core.model.EventType
@@ -85,7 +87,6 @@ import com.atride.asm.ui.theme.BrandPrimary
 import com.atride.asm.ui.theme.BrandPrimaryContainer
 import com.atride.asm.ui.theme.CodeTextStyle
 import com.atride.asm.ui.theme.FintechTheme
-import com.atride.asm.ui.theme.LocalThemeModeController
 import com.atride.asm.ui.theme.NumericStyle
 import com.atride.asm.ui.theme.RowPriceStyle
 import com.atride.asm.ui.theme.StockNameStyle
@@ -187,10 +188,17 @@ fun MonitorContent(
                 }
 
                 item(key = "feed_tabs") {
+                    val eventsTabLabel = stringResource(R.string.monitor_tab_events)
+                    val rankingTabLabel = stringResource(R.string.monitor_tab_ranking)
                     FintechSegmentedTabs(
                         items = MonitorFeedTab.entries,
                         selected = state.activeFeedTab,
-                        labelOf = { it.label },
+                        labelOf = { tab ->
+                            when (tab) {
+                                MonitorFeedTab.EVENTS -> eventsTabLabel
+                                MonitorFeedTab.RANKING -> rankingTabLabel
+                            }
+                        },
                         onSelect = { onIntent(MonitorUiIntent.SelectFeedTab(it)) },
                         tagOf = { "monitor_feed_${it.name.lowercase()}" }
                     )
@@ -199,7 +207,7 @@ fun MonitorContent(
                 if (state.activeFeedTab == MonitorFeedTab.EVENTS) {
                     if (state.events.isEmpty()) {
                         item(key = "events_empty") {
-                            EmptyMonitorHint("暂无新的异动或规则触发")
+                            EmptyMonitorHint(stringResource(R.string.monitor_empty_events))
                         }
                     } else {
                         itemsIndexed(state.events, key = { _, it -> it.id }) { idx, event ->
@@ -370,7 +378,6 @@ private fun MonitorTerminalHeader(
     onRefresh: () -> Unit
 ) {
     val colors = FintechTheme.colors
-    val themeController = LocalThemeModeController.current
 
     Column(
         modifier = Modifier
@@ -405,8 +412,13 @@ private fun MonitorTerminalHeader(
                             ) { onMarketSelect(market) }
                     ) {
                         Spacer(modifier = Modifier.height(4.dp))
+                        val marketLabel = when (market) {
+                            MarketType.A_SHARE -> stringResource(R.string.market_a_share)
+                            MarketType.HK_SHARE -> stringResource(R.string.market_hk_share)
+                            MarketType.US_SHARE -> stringResource(R.string.market_us_share)
+                        }
                         Text(
-                            text = market.displayName,
+                            text = marketLabel,
                             style = NumericStyle.copy(
                                 fontSize = if (active) 18.sp else 15.sp,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
@@ -427,7 +439,7 @@ private fun MonitorTerminalHeader(
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val dotColor = when {
-                    isMarketOpen -> colors.stockDown
+                    isMarketOpen -> colors.statusOk
                     sessionLabel == "午休" || sessionLabel == "盘前" || sessionLabel == "盘后" -> WarningAmber
                     else -> colors.textMuted
                 }
@@ -447,32 +459,16 @@ private fun MonitorTerminalHeader(
                             .background(dotColor)
                     )
                     Text(
-                        text = sessionLabel.ifBlank { if (isMarketOpen) "交易中" else "已休市" },
+                        text = if (isMarketOpen) stringResource(R.string.market_open) else stringResource(R.string.market_closed),
                         style = BadgeTextStyle.copy(fontSize = 9.sp),
                         color = if (isMarketOpen) colors.textPrimary else colors.textSecondary,
                         maxLines = 1
                     )
                 }
-                Spacer(modifier = Modifier.width(6.dp))
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(colors.bgSurface)
-                        .border(0.5.dp, colors.hairline, RoundedCornerShape(5.dp))
-                        .clickable(onClick = themeController.onToggle)
-                        .padding(horizontal = 7.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = if (themeController.isDark) "日间" else "暗黑",
-                        style = BadgeTextStyle.copy(fontSize = 10.sp),
-                        color = colors.textSecondary
-                    )
-                }
                 IconButton(onClick = onSearchClick, modifier = Modifier.size(38.dp)) {
                     Icon(
                         imageVector = AppIcons.Search,
-                        contentDescription = "搜索全市场股票",
+                        contentDescription = stringResource(R.string.monitor_search_desc),
                         tint = colors.textPrimary,
                         modifier = Modifier.size(20.dp)
                     )
@@ -501,7 +497,7 @@ private fun IndexTickerBar(
     modifier: Modifier = Modifier
 ) {
     val colors = FintechTheme.colors
-    val isRedUp = overview.marketType.isRedUp()
+    val isRedUp = colors.isRedUp
     val indices = overview.indices.take(3)
     val totalStocks = (overview.upCount + overview.flatCount + overview.downCount).coerceAtLeast(1)
     val upRatio = (overview.upCount.toFloat() / totalStocks).coerceIn(0.02f, 0.96f)
@@ -582,17 +578,17 @@ private fun IndexTickerBar(
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "涨 ${overview.upCount}",
+                    text = stringResource(R.string.monitor_breadth_up, overview.upCount),
                     style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
                     color = if (isRedUp) colors.stockUp else colors.stockDown
                 )
                 Text(
-                    text = "平 ${overview.flatCount}",
+                    text = stringResource(R.string.monitor_breadth_flat, overview.flatCount),
                     style = CodeTextStyle.copy(fontSize = 11.sp),
                     color = colors.textMuted
                 )
                 Text(
-                    text = "跌 ${overview.downCount}",
+                    text = stringResource(R.string.monitor_breadth_down, overview.downCount),
                     style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
                     color = if (isRedUp) colors.stockDown else colors.stockUp
                 )
@@ -722,7 +718,7 @@ private fun MarketRankStockRow(
     onClick: () -> Unit
 ) {
     val colors = FintechTheme.colors
-    val isRedUp = stock.market.isRedUp()
+    val isRedUp = colors.isRedUp
 
     val focusMetric = when (rankType) {
         MarketRankType.TOP_GAINERS, MarketRankType.TOP_TURNOVER ->

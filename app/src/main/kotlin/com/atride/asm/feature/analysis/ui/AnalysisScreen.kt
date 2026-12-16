@@ -51,11 +51,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.atride.asm.R
 import com.atride.asm.core.adaptive.AppWindowInfo
 import com.atride.asm.core.adaptive.rememberAppWindowInfo
 import com.atride.asm.core.model.AnalysisMessage
@@ -73,8 +75,8 @@ import com.atride.asm.ui.PreviewFixtures
 import com.atride.asm.ui.StockMonitorAdaptiveThemePreview
 import com.atride.asm.ui.StockMonitorPreview
 import com.atride.asm.ui.ThemePreviews
-import com.atride.asm.ui.component.EditLlmProfileDialog
 import com.atride.asm.ui.component.FintechHairline
+import com.atride.asm.ui.component.LlmProfilesManagerDialog
 import com.atride.asm.ui.component.StockSearchDialog
 import com.atride.asm.ui.theme.AiAccent
 import com.atride.asm.ui.theme.AiAccentContainer
@@ -232,7 +234,7 @@ fun AnalysisContent(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "AI 投研追问",
+                            text = stringResource(R.string.analysis_title),
                             style = ScreenTitleStyle.copy(fontSize = 18.sp),
                             color = colors.textPrimary
                         )
@@ -278,7 +280,7 @@ fun AnalysisContent(
                                     modifier = Modifier.size(10.dp)
                                 )
                                 Text(
-                                    text = "选股",
+                                    text = stringResource(R.string.analysis_pick_stock),
                                     style = BadgeTextStyle.copy(fontSize = 10.sp),
                                     color = colors.textSecondary
                                 )
@@ -388,7 +390,7 @@ fun AnalysisContent(
                                     .padding(16.dp)
                             ) {
                                 Text(
-                                    text = "已开启全新投研对话。可点击顶部「选股」锁定个股，或直接点击下方快捷问题，系统将自动注入实时量价、近 20 日 K 线与近 14 日公司公告。",
+                                    text = stringResource(R.string.analysis_empty_hint),
                                     style = NumericStyle.copy(fontSize = 12.5.sp, lineHeight = 19.sp),
                                     color = colors.textSecondary
                                 )
@@ -531,14 +533,14 @@ fun AnalysisContent(
             containerColor = colors.bgSurface,
             title = {
                 Text(
-                    text = "清空全部对话记录？",
+                    text = stringResource(R.string.analysis_confirm_clear_title),
                     style = StockNameStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
                     color = colors.textPrimary
                 )
             },
             text = {
                 Text(
-                    text = "将清空本地 AI 投研对话历史，不会影响个股日线决策、自选股或模拟交易账本。",
+                    text = stringResource(R.string.analysis_confirm_clear_desc),
                     style = NumericStyle.copy(fontSize = 13.sp, lineHeight = 19.sp),
                     color = colors.textSecondary
                 )
@@ -550,12 +552,12 @@ fun AnalysisContent(
                         onIntent(AnalysisUiIntent.ClearConversation)
                     }
                 ) {
-                    Text("确认清空", color = colors.stockUp, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.analysis_confirm_clear_btn), color = colors.statusError, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { isClearConfirmOpen = false }) {
-                    Text("取消", color = colors.textSecondary)
+                    Text(stringResource(R.string.common_cancel), color = colors.textSecondary)
                 }
             }
         )
@@ -815,331 +817,6 @@ fun ChatInputField(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun LlmProfilesManagerDialog(
-    config: AiProviderConfig,
-    boundPortfolioNamesByProfileId: Map<String, List<String>>,
-    isTesting: Boolean,
-    testMessage: String?,
-    testSuccess: Boolean?,
-    onDismiss: () -> Unit,
-    onSelectActive: (String) -> Unit,
-    onUpsertProfile: (LlmProviderProfile, Boolean) -> Unit,
-    onDeleteProfile: (String) -> Unit,
-    onTestProfile: (LlmProviderProfile) -> Unit,
-    onFetchModels: (suspend (apiKey: String, baseUrl: String, dialect: LlmProviderDialect) -> Result<List<String>>)? = null,
-    onClearTestMessage: () -> Unit,
-    onUpdateAgentServerUrl: (String) -> Unit
-) {
-    val colors = FintechTheme.colors
-    var agentServerUrl by remember(config.agentServerBaseUrl) { mutableStateOf(config.normalizedAgentServerUrl) }
-    var editingProfile by remember { mutableStateOf<LlmProviderProfile?>(null) }
-    var isCreatingNew by remember { mutableStateOf(false) }
-    var pendingDeleteProfile by remember { mutableStateOf<LlmProviderProfile?>(null) }
-
-    val profiles = config.profiles.ifEmpty {
-        listOf(
-            LlmProviderProfile(
-                id = config.activeProfileId,
-                name = config.activeProfileName,
-                dialect = config.effectiveDialect,
-                baseUrl = config.normalizedBaseUrl,
-                apiKey = config.apiKey,
-                model = config.normalizedModel,
-                enableThinking = config.enableThinking,
-                reasoningEffort = config.normalizedReasoningEffort,
-                isDefault = true
-            )
-        )
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = colors.bgSurface,
-        title = {
-            Text(
-                text = "AI 多模型方案管理",
-                style = StockNameStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
-                color = colors.textPrimary
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "可保存多套厂商模型方案（DeepSeek / 通义千问 / 智谱 / Kimi / 豆包 / OpenAI / Gemini / OpenRouter / 自定义），一键切换全局默认，也可在模拟盘为各账户绑定不同模型同台 PK。",
-                    style = NumericStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
-                    color = colors.textSecondary
-                )
-
-                profiles.forEach { profile ->
-                    val isDefault = profile.id == config.activeProfileId
-                    val boundNames = boundPortfolioNamesByProfileId[profile.id].orEmpty()
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isDefault) colors.bgInteractive else colors.bgCanvas)
-                            .border(
-                                width = 0.5.dp,
-                                color = if (isDefault) BrandPrimary else colors.hairline,
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                            .clickable { if (!isDefault) onSelectActive(profile.id) }
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(
-                                    text = profile.name,
-                                    style = StockNameStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                                    color = if (isDefault) BrandPrimary else colors.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(AiAccentContainer)
-                                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                                ) {
-                                    Text(
-                                        text = profile.dialect.shortLabel,
-                                        style = BadgeTextStyle.copy(fontSize = 9.sp),
-                                        color = AiAccent
-                                    )
-                                }
-                            }
-                            if (isDefault) {
-                                Text(
-                                    text = "全局默认",
-                                    style = BadgeTextStyle.copy(fontSize = 10.sp),
-                                    color = BrandPrimary
-                                )
-                            } else {
-                                Text(
-                                    text = "设为默认",
-                                    style = BadgeTextStyle.copy(fontSize = 10.sp),
-                                    color = colors.textMuted
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = "${profile.displayModelTag} · ${if (profile.isConfigured) "Key ${profile.maskedApiKey}" else "未填 Key"}",
-                            style = CodeTextStyle.copy(fontSize = 10.sp),
-                            color = if (profile.isConfigured) colors.textSecondary else WarningAmber,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-
-                        if (boundNames.isNotEmpty()) {
-                            Text(
-                                text = "已绑定模拟账户：${boundNames.joinToString("、")}",
-                                style = CodeTextStyle.copy(fontSize = 10.sp),
-                                color = AiAccent,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "测试",
-                                style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                                color = if (!isTesting && profile.isConfigured) BrandPrimary else colors.textMuted,
-                                modifier = Modifier
-                                    .clickable(enabled = !isTesting && profile.isConfigured) {
-                                        onTestProfile(profile)
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                            Text(
-                                text = "编辑",
-                                style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                                color = colors.textPrimary,
-                                modifier = Modifier
-                                    .clickable {
-                                        onClearTestMessage()
-                                        isCreatingNew = false
-                                        editingProfile = profile
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                            if (profiles.size > 1) {
-                                Text(
-                                    text = "删除",
-                                    style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                                    color = colors.stockUp,
-                                    modifier = Modifier
-                                        .clickable { pendingDeleteProfile = profile }
-                                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(colors.bgCanvas)
-                        .border(0.5.dp, BrandPrimary, RoundedCornerShape(8.dp))
-                        .clickable {
-                            onClearTestMessage()
-                            val defaultPreset = LlmProviderPresets.presetFor(LlmProviderDialect.DASHSCOPE_QWEN)
-                            isCreatingNew = true
-                            editingProfile = LlmProviderProfile(
-                                id = "prof_${UUID.randomUUID().toString().take(8)}",
-                                name = defaultPreset.defaultProfileName,
-                                dialect = defaultPreset.dialect,
-                                baseUrl = defaultPreset.defaultBaseUrl,
-                                apiKey = "",
-                                model = defaultPreset.defaultModel,
-                                enableThinking = defaultPreset.defaultEnableThinking,
-                                reasoningEffort = defaultPreset.defaultReasoningEffort,
-                                isDefault = false
-                            )
-                        }
-                ) {
-                    Text(
-                        text = "+ 添加厂商 / 模型方案",
-                        style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                        color = BrandPrimary
-                    )
-                }
-
-                if (testMessage != null) {
-                    val textColor = when (testSuccess) {
-                        true -> colors.stockDown
-                        false -> colors.stockUp
-                        null -> colors.textSecondary
-                    }
-                    Text(
-                        text = if (isTesting) "测试中 · $testMessage" else testMessage,
-                        style = CodeTextStyle.copy(fontSize = 11.sp),
-                        color = textColor
-                    )
-                }
-
-                FintechHairline()
-
-                OutlinedTextField(
-                    value = agentServerUrl,
-                    onValueChange = { agentServerUrl = it },
-                    label = { Text("Agent 后端地址 (Koog Server)") },
-                    placeholder = { Text(AiProviderConfig.DEFAULT_AGENT_SERVER_URL) },
-                    supportingText = {
-                        Text(
-                            "本机 Termux 直接填 http://127.0.0.1:8080；保存方案时自动同步至后端 H2",
-                            style = CodeTextStyle.copy(fontSize = 10.sp)
-                        )
-                    },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (agentServerUrl.trim().trimEnd('/') != config.normalizedAgentServerUrl) {
-                    Button(
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
-                        shape = RoundedCornerShape(6.dp),
-                        onClick = { onUpdateAgentServerUrl(agentServerUrl) }
-                    ) {
-                        Text("保存后端地址")
-                    }
-                }
-                TextButton(onClick = onDismiss) {
-                    Text("完成", color = BrandPrimary)
-                }
-            }
-        }
-    )
-
-    editingProfile?.let { target ->
-        EditLlmProfileDialog(
-            initialProfile = target,
-            existingProfiles = profiles,
-            isNew = isCreatingNew,
-            isTesting = isTesting,
-            testMessage = testMessage,
-            testSuccess = testSuccess,
-            onFetchModels = onFetchModels,
-            onDismiss = { editingProfile = null },
-            onTest = onTestProfile,
-            onSave = { saved, makeDefault ->
-                onUpsertProfile(saved, makeDefault)
-                editingProfile = null
-            }
-        )
-    }
-
-    pendingDeleteProfile?.let { del ->
-        val affected = boundPortfolioNamesByProfileId[del.id].orEmpty()
-        AlertDialog(
-            onDismissRequest = { pendingDeleteProfile = null },
-            containerColor = colors.bgSurface,
-            title = {
-                Text(
-                    text = "删除模型方案「${del.name}」？",
-                    style = StockNameStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
-                    color = colors.textPrimary
-                )
-            },
-            text = {
-                Text(
-                    text = if (affected.isNotEmpty()) {
-                        "模拟账户「${affected.joinToString("、")}」当前绑定了该方案。删除后这些账户将自动回退为「跟随全局默认」，已有持仓、成交与历史收益记录完整保留。"
-                    } else {
-                        "删除后该方案将从本机与后端同步移除，不影响历史对话与模拟盘成交记录。"
-                    },
-                    style = NumericStyle.copy(fontSize = 12.sp, lineHeight = 18.sp),
-                    color = colors.textSecondary
-                )
-            },
-            confirmButton = {
-                Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.stockUp),
-                    shape = RoundedCornerShape(6.dp),
-                    onClick = {
-                        onDeleteProfile(del.id)
-                        pendingDeleteProfile = null
-                    }
-                ) {
-                    Text("确认删除")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteProfile = null }) {
-                    Text("取消", color = colors.textSecondary)
-                }
-            }
-        )
     }
 }
 

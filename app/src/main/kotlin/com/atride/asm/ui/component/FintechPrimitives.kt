@@ -44,12 +44,14 @@ import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.atride.asm.R
 import com.atride.asm.core.model.MarketType
 import com.atride.asm.ui.ComponentThemePreviews
 import com.atride.asm.ui.StockMonitorAdaptiveThemePreview
@@ -142,10 +144,10 @@ fun Modifier.fintechRowClickable(
  */
 @Composable
 fun FintechTableColumnHeader(
-    leftLabel: String = "名称代码",
+    leftLabel: String = stringResource(R.string.table_col_name_code),
     middleLabel: String? = null,
-    priceLabel: String = "最新价",
-    changeLabel: String = "涨跌幅",
+    priceLabel: String = stringResource(R.string.table_col_price),
+    changeLabel: String = stringResource(R.string.table_col_change),
     modifier: Modifier = Modifier,
     onLeftClick: (() -> Unit)? = null,
     onPriceClick: (() -> Unit)? = null,
@@ -225,14 +227,14 @@ fun MarketBoardTag(
 ) {
     val clean = symbol.trim()
     val (label, fg, bg) = when (market) {
-        MarketType.HK_SHARE -> Triple("港", MarketTagStar, MarketTagStarBg)
-        MarketType.US_SHARE -> Triple("美", MarketTagSh, MarketTagShBg)
+        MarketType.HK_SHARE -> Triple(stringResource(R.string.market_tag_hk), MarketTagStar, MarketTagStarBg)
+        MarketType.US_SHARE -> Triple(stringResource(R.string.market_tag_us), MarketTagSh, MarketTagShBg)
         MarketType.A_SHARE -> when {
-            clean.startsWith("688") || clean.startsWith("689") -> Triple("科", MarketTagStar, MarketTagStarBg)
-            clean.startsWith("300") || clean.startsWith("301") -> Triple("创", MarketTagChiNext, MarketTagChiNextBg)
-            clean.startsWith("6") -> Triple("沪", MarketTagSh, MarketTagShBg)
-            clean.startsWith("8") || clean.startsWith("4") || clean.startsWith("9") -> Triple("北", MarketTagStar, MarketTagStarBg)
-            else -> Triple("深", MarketTagSz, MarketTagSzBg)
+            clean.startsWith("688") || clean.startsWith("689") -> Triple(stringResource(R.string.market_tag_star), MarketTagStar, MarketTagStarBg)
+            clean.startsWith("300") || clean.startsWith("301") -> Triple(stringResource(R.string.market_tag_chinext), MarketTagChiNext, MarketTagChiNextBg)
+            clean.startsWith("6") -> Triple(stringResource(R.string.market_tag_sh), MarketTagSh, MarketTagShBg)
+            clean.startsWith("8") || clean.startsWith("4") || clean.startsWith("9") -> Triple(stringResource(R.string.market_tag_bj), MarketTagStar, MarketTagStarBg)
+            else -> Triple(stringResource(R.string.market_tag_sz), MarketTagSz, MarketTagSzBg)
         }
     }
 
@@ -258,7 +260,7 @@ fun MarketBoardTag(
 @Composable
 fun PercentChangePill(
     changeRatePct: Double,
-    isRedUp: Boolean = true,
+    isRedUp: Boolean = FintechTheme.colors.isRedUp,
     modifier: Modifier = Modifier,
     width: Dp = 74.dp,
     height: Dp = 30.dp
@@ -305,7 +307,7 @@ fun TickFlashPriceText(
     price: Double,
     formattedText: String,
     baseColor: Color = FintechTheme.colors.textPrimary,
-    isRedUp: Boolean = true,
+    isRedUp: Boolean = FintechTheme.colors.isRedUp,
     style: TextStyle = RowPriceStyle,
     textAlign: TextAlign? = null,
     modifier: Modifier = Modifier

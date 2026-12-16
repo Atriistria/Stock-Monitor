@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.atride.asm.core.format.MarketFormatters
 import com.atride.asm.core.model.AgentRunStatus
 import com.atride.asm.core.model.AgentRunSummary
 import com.atride.asm.core.model.AgentToolTraceItem
@@ -161,13 +162,20 @@ fun AgentExecutionTraceSection(
             }
         }
 
+        val isChinese = MarketFormatters.isChineseLocale()
+        val formattedCost = MarketFormatters.formatAiCost(run.costEstimateCny, run.costEstimateUsd, isChinese)
         Text(
             text = buildString {
                 append("Run ${run.id.takeLast(12)}")
                 if (run.iterationCount > 0 || run.toolCallCount > 0) {
-                    append(" · ${run.iterationCount} 轮推理 · ${run.toolCallCount} 次工具")
+                    if (isChinese) {
+                        append(" · ${run.iterationCount} 轮推理 · ${run.toolCallCount} 次工具")
+                    } else {
+                        append(" · ${run.iterationCount} steps · ${run.toolCallCount} tools")
+                    }
                 }
                 if (run.totalTokens > 0) append(" · ${run.totalTokens} tokens")
+                if (formattedCost != "--") append(" · $formattedCost")
                 if (run.durationMs > 0) append(" · ${String.format(Locale.US, "%.1fs", run.durationMs / 1000.0)}")
             },
             style = CodeTextStyle.copy(fontSize = 10.sp),

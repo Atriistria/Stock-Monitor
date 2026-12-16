@@ -37,6 +37,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,11 +50,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.atride.asm.R
+import com.atride.asm.core.adaptive.rememberAppWindowInfo
 import com.atride.asm.core.model.AgentRunSummary
 import com.atride.asm.core.model.AnnouncementRiskLevel
 import com.atride.asm.core.model.CandleBar
@@ -247,7 +251,7 @@ private fun DetailTerminalTopBar(
                 IconButton(onClick = onBack, modifier = Modifier.size(40.dp)) {
                     Icon(
                         imageVector = AppIcons.ArrowBack,
-                        contentDescription = "返回",
+                        contentDescription = stringResource(R.string.common_back),
                         tint = colors.textPrimary,
                         modifier = Modifier.size(21.dp)
                     )
@@ -346,7 +350,8 @@ private fun StockDetailBody(
     modifier: Modifier = Modifier
 ) {
     val colors = FintechTheme.colors
-    val isRedUp = stock.market.isRedUp()
+    val windowInfo = rememberAppWindowInfo()
+    val isRedUp = colors.isRedUp
 
     // 十字光标拖拽实时联动顶部 34.sp 价格 HUD（松手即刻回归实时行情）
     var scrubTrendPoint by remember(state.selectedPeriod) { mutableStateOf<TrendPoint?>(null) }
@@ -397,12 +402,7 @@ private fun StockDetailBody(
         else -> if (isUp) colors.stockDown else colors.stockUp
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("detail_scroll_container")
-            .verticalScroll(rememberScrollState())
-    ) {
+    val chartAndQuoteSection: @Composable () -> Unit = {
         // 1. Hero 报价区（Edge-to-Edge 无边框 34.sp tnum 价格 + 实时联动 HUD）
         Row(
             modifier = Modifier
@@ -539,10 +539,23 @@ private fun StockDetailBody(
         }
 
         // 3. 36.dp 无边框周期切换条（16.dp × 2.dp 圆角下划线，绝不用 FilterChip）
+        val pTimeline = stringResource(R.string.detail_period_timeline)
+        val pFiveDay = stringResource(R.string.detail_period_five_day)
+        val pDaily = stringResource(R.string.detail_period_daily)
+        val pWeekly = stringResource(R.string.detail_period_weekly)
+        val pMonthly = stringResource(R.string.detail_period_monthly)
         FintechSegmentedTabs(
             items = ChartPeriod.entries,
             selected = state.selectedPeriod,
-            labelOf = { it.label },
+            labelOf = { period ->
+                when (period) {
+                    ChartPeriod.TIMELINE -> pTimeline
+                    ChartPeriod.FIVE_DAY -> pFiveDay
+                    ChartPeriod.DAILY -> pDaily
+                    ChartPeriod.WEEKLY -> pWeekly
+                    ChartPeriod.MONTHLY -> pMonthly
+                }
+            },
             onSelect = { onIntent(StockDetailUiIntent.SelectPeriod(it)) },
             tagOf = { "detail_period_${it.name.lowercase()}" }
         )
@@ -632,29 +645,28 @@ private fun StockDetailBody(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "成交量 ${formatVolume(stock.volume)}",
+                text = "${stringResource(R.string.detail_volume)} ${formatVolume(stock.volume)}",
                 style = CodeTextStyle.copy(fontSize = 11.sp),
                 color = colors.textSecondary
             )
             Text(
-                text = "成交额 ${String.format(Locale.US, "%.2f亿", stock.turnover)}",
+                text = "${stringResource(R.string.detail_turnover)} ${String.format(Locale.US, "%.2f", stock.turnover)}",
                 style = CodeTextStyle.copy(fontSize = 11.sp),
                 color = colors.textSecondary
             )
             Text(
-                text = "市场 ${stock.market.displayName}",
+                text = when (stock.market) {
+                    com.atride.asm.core.model.MarketType.A_SHARE -> stringResource(R.string.market_a_share)
+                    com.atride.asm.core.model.MarketType.HK_SHARE -> stringResource(R.string.market_hk_share)
+                    com.atride.asm.core.model.MarketType.US_SHARE -> stringResource(R.string.market_us_share)
+                },
                 style = CodeTextStyle.copy(fontSize = 11.sp),
                 color = colors.textMuted
             )
         }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(6.dp)
-                .background(colors.bgSurface)
-        )
-        FintechHairline()
+    }
 
+    val researchAndFilingsSection: @Composable () -> Unit = {
         // 6. K 线下方极简双段切换条：AI 决策 / 公告排雷（含高危红点/财报黄点提醒）
         DetailBottomSectionTabs(
             selected = state.selectedBottomSection,
@@ -693,6 +705,53 @@ private fun StockDetailBody(
         }
 
         Spacer(modifier = Modifier.height(20.dp))
+    }
+
+    if (windowInfo.canShowTwoPanes) {
+        Row(
+            modifier = modifier
+                .fillMaxSize()
+                .testTag("detail_scroll_container")
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(0.54f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                chartAndQuoteSection()
+            }
+            VerticalDivider(
+                thickness = 0.5.dp,
+                color = colors.hairline,
+                modifier = Modifier.fillMaxHeight()
+            )
+            Column(
+                modifier = Modifier
+                    .weight(0.46f)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                researchAndFilingsSection()
+            }
+        }
+    } else {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .testTag("detail_scroll_container")
+                .verticalScroll(rememberScrollState())
+        ) {
+            chartAndQuoteSection()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .background(colors.bgSurface)
+            )
+            FintechHairline()
+            researchAndFilingsSection()
+        }
     }
 }
 
@@ -1143,9 +1202,11 @@ private fun DetailStickyActionBar(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "创建监控",
+                    text = stringResource(R.string.detail_create_alert),
                     style = NumericStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
-                    color = colors.textPrimary
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -1167,9 +1228,11 @@ private fun DetailStickyActionBar(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "问 AI 异动",
+                    text = stringResource(R.string.detail_ask_ai),
                     style = NumericStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-                    color = Color.White
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -1205,13 +1268,19 @@ private fun DetailBottomSectionTabs(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
+                        val sectionLabel = when (section) {
+                            DetailBottomSection.AI_DECISION -> stringResource(R.string.detail_section_decision)
+                            DetailBottomSection.ANNOUNCEMENTS -> stringResource(R.string.detail_section_announcements)
+                        }
                         Text(
-                            text = section.label,
+                            text = sectionLabel,
                             style = StockNameStyle.copy(
                                 fontSize = 13.sp,
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
                             ),
-                            color = if (isSelected) colors.textPrimary else colors.textSecondary
+                            color = if (isSelected) colors.textPrimary else colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         if (section == DetailBottomSection.ANNOUNCEMENTS && digest != null && digest.isSupportedMarket) {
                             when {
@@ -1738,7 +1807,7 @@ private fun Stock.priceColorVsPreClose(price: Double): Color {
     if (price.isNaN() || preClose.isNaN()) return colors.textPrimary
     val isUp = price >= preClose
     return when {
-        market.isRedUp() -> if (isUp) colors.stockUp else colors.stockDown
+        colors.isRedUp -> if (isUp) colors.stockUp else colors.stockDown
         else -> if (isUp) colors.stockDown else colors.stockUp
     }
 }

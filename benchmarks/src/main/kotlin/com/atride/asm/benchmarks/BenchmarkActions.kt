@@ -12,8 +12,8 @@ internal object BenchmarkTags {
     const val NAV_MONITOR = "nav_tab_monitor"
     const val NAV_WATCHLIST = "nav_tab_watchlist"
     const val NAV_SIMULATION = "nav_tab_simulation"
-    const val NAV_TASKS = "nav_tab_tasks"
     const val NAV_ANALYSIS = "nav_tab_analysis"
+    const val NAV_PROFILE = "nav_tab_profile"
 
     const val MONITOR_FEED_LIST = "monitor_feed_list"
     const val MONITOR_TAB_EVENTS = "monitor_feed_events"
@@ -84,8 +84,8 @@ internal fun MacrobenchmarkScope.cycleAllTopLevelTabs() {
     val tabs = listOf(
         BenchmarkTags.NAV_WATCHLIST,
         BenchmarkTags.NAV_SIMULATION,
-        BenchmarkTags.NAV_TASKS,
         BenchmarkTags.NAV_ANALYSIS,
+        BenchmarkTags.NAV_PROFILE,
         BenchmarkTags.NAV_MONITOR
     )
     tabs.forEach { tab ->

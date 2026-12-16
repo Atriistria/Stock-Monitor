@@ -16,14 +16,16 @@ import androidx.navigation.toRoute
 import com.atride.asm.feature.analysis.ui.AnalysisScreen
 import com.atride.asm.feature.detail.ui.StockDetailScreen
 import com.atride.asm.feature.monitor.ui.MonitorScreen
+import com.atride.asm.feature.profile.ui.ProfileScreen
+import com.atride.asm.feature.profile.ui.SettingsScreen
 import com.atride.asm.feature.simulation.ui.SimulationScreen
 import com.atride.asm.feature.tasks.ui.TasksScreen
 import com.atride.asm.feature.watchlist.ui.WatchlistScreen
 
 /**
- * 底部导航栏一级 Tab 切换：
+ * 顶层 5 个一级 Tab 切换：
  * - 始终以 startDestination（Monitor）为根，保持回退栈扁平；
- * - Monitor 常驻栈底，切回 Monitor 时显式关闭 restoreState，避免误恢复此前挂在其上的旧子栈。
+ * - 切换一级 Tab 时先清理可能挂在栈顶的二级页（StockDetail / Settings / Tasks），保证任何 Tab 点击都能立即响应。
  */
 fun NavHostController.navigateToTopLevel(destination: TopLevelDestination) {
     val startDestinationId = graph.findStartDestination().id
@@ -37,14 +39,12 @@ fun NavHostController.navigateToTopLevel(destination: TopLevelDestination) {
 }
 
 /**
- * 跨 Tab 携带上下文参数跳转到目标一级 Tab（如个股详情 -> 问 AI 异动 / 创建监控、盯盘或 AI 页 -> 创建监控）：
- * 1. 若栈顶存在二级详情页 StockDetail，先将其出栈，防止详情页滞留回退栈或被保存进来源 Tab 的 savedState；
- * 2. 清理目标 Tab 旧的 savedState（clearBackStack<T>()），确保新参数一定送达新实例，且后续切走再切回不会恢复旧实例；
- * 3. 通过 popUpTo(startDestination) 扁平切换到目标 Tab（栈结构保持 [Monitor, TargetTab]），
- *    保证底部 5 个 Tab（尤其是起始 Tab 盯盘）均可立即正常切换。
+ * 跨 Tab 携带上下文参数跳转到目标一级 Tab（如个股详情 -> 问 AI 异动）：
  */
 inline fun <reified T : AppRoute> NavHostController.navigateToTopLevelWithArgs(route: T) {
     popBackStack<AppRoute.StockDetail>(inclusive = true)
+    popBackStack<AppRoute.Settings>(inclusive = true)
+    popBackStack<AppRoute.Tasks>(inclusive = true)
     clearBackStack<T>()
 
     val startDestinationId = graph.findStartDestination().id
@@ -64,12 +64,23 @@ private fun NavHostController.navigateToStockDetail(symbol: String) {
     }
 }
 
+private fun NavHostController.navigateToTasks(symbol: String? = null, prompt: String? = null) {
+    navigate(AppRoute.Tasks(prompt = prompt, symbol = symbol)) {
+        launchSingleTop = true
+    }
+}
+
+private fun NavHostController.navigateToSettings() {
+    navigate(AppRoute.Settings) {
+        launchSingleTop = true
+    }
+}
+
 @Composable
 fun AppNavHost(
     navController: NavHostController,
     modifier: Modifier = Modifier
 ) {
-    // 顶层 5 个一级 Tab 取消默认 700ms 交叉淡入淡出动画，避免切换瞬间双屏同帧组合与绘制导致的掉帧卡顿
     NavHost(
         navController = navController,
         startDestination = AppRoute.Monitor,
@@ -85,7 +96,7 @@ fun AppNavHost(
                     navController.navigateToStockDetail(symbol)
                 },
                 onNavigateToCreateTask = { symbol ->
-                    navController.navigateToTopLevelWithArgs(AppRoute.Tasks(symbol = symbol))
+                    navController.navigateToTasks(symbol = symbol)
                 }
             )
         }
@@ -99,7 +110,7 @@ fun AppNavHost(
                     navController.navigateToTopLevelWithArgs(AppRoute.Analysis(symbol = symbol))
                 },
                 onNavigateToCreateTask = { symbol ->
-                    navController.navigateToTopLevelWithArgs(AppRoute.Tasks(symbol = symbol))
+                    navController.navigateToTasks(symbol = symbol)
                 }
             )
         }
@@ -112,24 +123,49 @@ fun AppNavHost(
             )
         }
 
-        composable<AppRoute.Tasks> { backStackEntry ->
-            val route = backStackEntry.toRoute<AppRoute.Tasks>()
-            TasksScreen(
-                initialPrompt = route.prompt.orEmpty(),
-                initialSymbol = route.symbol.orEmpty()
-            )
-        }
-
         composable<AppRoute.Analysis> { backStackEntry ->
             val route = backStackEntry.toRoute<AppRoute.Analysis>()
             AnalysisScreen(
                 initialSymbol = route.symbol.orEmpty(),
                 initialPrompt = route.prompt.orEmpty(),
                 onNavigateToCreateTask = { symbol, prompt ->
-                    navController.navigateToTopLevelWithArgs(
-                        AppRoute.Tasks(prompt = prompt, symbol = symbol)
-                    )
+                    navController.navigateToTasks(symbol = symbol, prompt = prompt)
                 }
+            )
+        }
+
+        composable<AppRoute.Profile> {
+            ProfileScreen(
+                onNavigateToSettings = { navController.navigateToSettings() },
+                onNavigateToTasks = { navController.navigateToTasks() },
+                onNavigateToSimulation = { navController.navigateToTopLevel(TopLevelDestination.SIMULATION) },
+                onNavigateToWatchlist = { navController.navigateToTopLevel(TopLevelDestination.WATCHLIST) }
+            )
+        }
+
+        composable<AppRoute.Settings>(
+            enterTransition = { fadeIn(animationSpec = tween(180)) },
+            exitTransition = { fadeOut(animationSpec = tween(150)) },
+            popEnterTransition = { fadeIn(animationSpec = tween(150)) },
+            popExitTransition = { fadeOut(animationSpec = tween(150)) }
+        ) {
+            SettingsScreen(
+                onBack = { navController.popBackStack<AppRoute.Settings>(inclusive = true) },
+                onNavigateToTasks = { navController.navigateToTasks() }
+            )
+        }
+
+        composable<AppRoute.Tasks>(
+            enterTransition = { fadeIn(animationSpec = tween(180)) },
+            exitTransition = { fadeOut(animationSpec = tween(150)) },
+            popEnterTransition = { fadeIn(animationSpec = tween(150)) },
+            popExitTransition = { fadeOut(animationSpec = tween(150)) }
+        ) { backStackEntry ->
+            val route = backStackEntry.toRoute<AppRoute.Tasks>()
+            TasksScreen(
+                initialPrompt = route.prompt.orEmpty(),
+                initialSymbol = route.symbol.orEmpty(),
+                onBack = { navController.popBackStack<AppRoute.Tasks>(inclusive = true) }
             )
         }
 
@@ -154,7 +190,7 @@ fun AppNavHost(
                     )
                 },
                 onCreateTask = { symbol ->
-                    navController.navigateToTopLevelWithArgs(AppRoute.Tasks(symbol = symbol))
+                    navController.navigateToTasks(symbol = symbol)
                 }
             )
         }

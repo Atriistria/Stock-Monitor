@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -46,11 +47,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.atride.asm.R
 import com.atride.asm.core.adaptive.AppWindowInfo
 import com.atride.asm.core.adaptive.rememberAppWindowInfo
 import com.atride.asm.core.model.MonitorRule
@@ -86,7 +89,8 @@ import org.koin.androidx.compose.koinViewModel
 fun TasksScreen(
     viewModel: TasksViewModel = koinViewModel(),
     initialPrompt: String = "",
-    initialSymbol: String = ""
+    initialSymbol: String = "",
+    onBack: (() -> Unit)? = null
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -118,6 +122,7 @@ fun TasksScreen(
     TasksContent(
         state = state,
         windowInfo = windowInfo,
+        onBack = onBack,
         onIntent = viewModel::sendIntent
     )
 
@@ -140,6 +145,7 @@ fun TasksContent(
     state: TasksUiState,
     windowInfo: AppWindowInfo,
     modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
     onIntent: (TasksUiIntent) -> Unit
 ) {
     val colors = FintechTheme.colors
@@ -153,6 +159,7 @@ fun TasksContent(
         modifier = modifier
             .fillMaxSize()
             .background(colors.bgCanvas)
+            .navigationBarsPadding()
     ) {
         // 扁平顶栏 + 极细下划线筛选条
         Column(
@@ -165,24 +172,37 @@ fun TasksContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
-                    .padding(horizontal = 16.dp),
+                    .padding(start = if (onBack != null) 6.dp else 16.dp, end = 16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
+                    if (onBack != null) {
+                        IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
+                            Icon(
+                                imageVector = AppIcons.ArrowBack,
+                                contentDescription = stringResource(R.string.common_back),
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                     Text(
-                        text = "盯盘任务",
+                        text = stringResource(R.string.tasks_title),
                         style = ScreenTitleStyle,
-                        color = colors.textPrimary
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${filteredTasks.size} 条",
+                        text = "(${filteredTasks.size})",
                         style = CodeTextStyle.copy(fontSize = 12.sp),
                         color = colors.textMuted,
-                        modifier = Modifier.padding(bottom = 2.dp)
+                        maxLines = 1
                     )
                 }
 
@@ -202,9 +222,10 @@ fun TasksContent(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = "新建监控",
+                        text = stringResource(R.string.tasks_new_task),
                         style = BadgeTextStyle.copy(fontSize = 11.sp),
-                        color = Color.White
+                        color = Color.White,
+                        maxLines = 1
                     )
                 }
             }
@@ -330,8 +351,15 @@ private fun TaskStatusFilterTabs(
                     ) { onSelect(status) }
             ) {
                 Spacer(modifier = Modifier.height(2.dp))
+                val label = when (status) {
+                    null -> stringResource(R.string.tasks_filter_all)
+                    TaskStatus.RUNNING -> stringResource(R.string.tasks_filter_running)
+                    TaskStatus.PAUSED -> stringResource(R.string.tasks_filter_paused)
+                    TaskStatus.TRIGGERED -> stringResource(R.string.tasks_filter_triggered)
+                    else -> status.displayName
+                }
                 Text(
-                    text = status?.displayName ?: "全部",
+                    text = label,
                     style = NumericStyle.copy(
                         fontSize = 13.sp,
                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal

@@ -1,3 +1,255 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">StockMonitor</string>
+
+    <!-- Top-Level Navigation -->
+    <string name="nav_monitor">Market</string>
+    <string name="nav_watchlist">Watchlist</string>
+    <string name="nav_simulation">Paper</string>
+    <string name="nav_analysis">AI</string>
+    <string name="nav_profile">Profile</string>
+
+    <!-- Common Actions & Labels -->
+    <string name="common_back">Back</string>
+    <string name="common_cancel">Cancel</string>
+    <string name="common_confirm">Confirm</string>
+    <string name="common_save">Save</string>
+    <string name="common_delete">Delete</string>
+    <string name="common_edit">Edit</string>
+    <string name="common_add">Add</string>
+    <string name="common_close">Close</string>
+    <string name="common_refresh">Refresh</string>
+    <string name="common_search">Search</string>
+    <string name="common_retry">Retry</string>
+    <string name="common_loading">Loading…</string>
+    <string name="common_all">All</string>
+    <string name="common_more">More</string>
+    <string name="common_status_online">Online</string>
+    <string name="common_status_offline">Offline</string>
+    <string name="common_status_checking">Checking…</string>
+    <string name="common_test_connection">Test Connection</string>
+    <string name="common_testing">Testing…</string>
+    <string name="common_active">Active</string>
+    <string name="common_paused">Paused</string>
+    <string name="common_reset">Reset</string>
+    <string name="common_copy">Copy</string>
+    <string name="common_view_all">View All</string>
+
+    <!-- Table & Market Labels -->
+    <string name="market_a_share">A-Share</string>
+    <string name="market_hk_share">HK</string>
+    <string name="market_us_share">US</string>
+    <string name="market_tag_sh">SH</string>
+    <string name="market_tag_sz">SZ</string>
+    <string name="market_tag_chinext">CY</string>
+    <string name="market_tag_star">KC</string>
+    <string name="market_tag_bj">BJ</string>
+    <string name="market_tag_hk">HK</string>
+    <string name="market_tag_us">US</string>
+    <string name="market_open">Trading</string>
+    <string name="market_closed">Closed</string>
+    <string name="table_col_name_code">Symbol</string>
+    <string name="table_col_trend">Trend</string>
+    <string name="table_col_price">Last</string>
+    <string name="table_col_change">Chg %</string>
+    <string name="table_col_turnover">Turnover</string>
+    <string name="table_col_volume_ratio">Vol Ratio</string>
+    <string name="table_col_turnover_rate">Turn %</string>
+
+    <!-- Monitor Screen -->
+    <string name="monitor_tab_events">Live Feed</string>
+    <string name="monitor_tab_ranking">Market Movers</string>
+    <string name="monitor_search_desc">Search stocks across markets</string>
+    <string name="monitor_empty_events">No new alerts or market anomalies</string>
+    <string name="monitor_rank_gainers">Gainers</string>
+    <string name="monitor_rank_losers">Losers</string>
+    <string name="monitor_rank_turnover">Turnover</string>
+    <string name="monitor_rank_turnover_rate">Turn %</string>
+    <string name="monitor_rank_volume_ratio">Vol Ratio</string>
+    <string name="monitor_create_alert">Alert</string>
+    <string name="monitor_breadth_up">Adv %1$d</string>
+    <string name="monitor_breadth_flat">Flat %1$d</string>
+    <string name="monitor_breadth_down">Dec %1$d</string>
+    <string name="monitor_total_turnover">Turnover %1$s</string>
+
+    <!-- Watchlist Screen -->
+    <string name="watchlist_title">Watchlist</string>
+    <string name="watchlist_filter_all">All</string>
+    <string name="watchlist_filter_a_share">A-Share</string>
+    <string name="watchlist_filter_hk_us">HK / US</string>
+    <string name="watchlist_filter_pinned">Pinned</string>
+    <string name="watchlist_empty">Your watchlist is empty. Tap + to add stocks.</string>
+    <string name="watchlist_batch_ai">Batch AI</string>
+    <string name="watchlist_ask_ai">Ask AI</string>
+    <string name="watchlist_add_alert">Alert</string>
+    <string name="watchlist_pin">Pin</string>
+    <string name="watchlist_unpin">Unpin</string>
+    <string name="watchlist_remove">Remove</string>
+
+    <!-- Stock Detail Screen -->
+    <string name="detail_high">High</string>
+    <string name="detail_low">Low</string>
+    <string name="detail_open">Open</string>
+    <string name="detail_prev_close">Prev</string>
+    <string name="detail_volume">Vol</string>
+    <string name="detail_turnover">Amt</string>
+    <string name="detail_turnover_rate">Turn</string>
+    <string name="detail_amplitude">Amp</string>
+    <string name="detail_pe">PE</string>
+    <string name="detail_pb">PB</string>
+    <string name="detail_period_timeline">1D</string>
+    <string name="detail_period_five_day">5D</string>
+    <string name="detail_period_daily">Daily</string>
+    <string name="detail_period_weekly">Weekly</string>
+    <string name="detail_period_monthly">Monthly</string>
+    <string name="detail_section_decision">AI Decision</string>
+    <string name="detail_section_announcements">Filings</string>
+    <string name="detail_section_indicators">Indicators</string>
+    <string name="detail_ask_ai">Ask AI</string>
+    <string name="detail_create_alert">Alert</string>
+    <string name="detail_watch_add">Watch</string>
+    <string name="detail_watch_added">Watching</string>
+    <string name="detail_run_ai_now">Run AI Research</string>
+    <string name="detail_rerun_ai">Re-run</string>
+    <string name="detail_view_full_report">Full Report</string>
+    <string name="detail_decision_history">History</string>
+
+    <!-- Tasks (Monitor Alerts) Screen -->
+    <string name="tasks_title">Monitor Alerts</string>
+    <string name="tasks_subtitle">%1$d active · %2$d total</string>
+    <string name="tasks_filter_all">All</string>
+    <string name="tasks_filter_running">Running</string>
+    <string name="tasks_filter_paused">Paused</string>
+    <string name="tasks_filter_triggered">Triggered</string>
+    <string name="tasks_new_task">New Alert</string>
+    <string name="tasks_empty">No alert rules yet. Tap + to describe a trigger in natural language.</string>
+    <string name="tasks_create_dialog_title">Create Natural-Language Alert</string>
+    <string name="tasks_prompt_hint">e.g. Alert me when 600519 breaks above 1500 with 2x volume</string>
+    <string name="tasks_parse_rule">Parse Rule</string>
+
+    <!-- Analysis (AI) Screen -->
+    <string name="analysis_title">AI Research</string>
+    <string name="analysis_pick_stock">Stock</string>
+    <string name="analysis_clear_chat">Clear</string>
+    <string name="analysis_models">Models</string>
+    <string name="analysis_empty_hint">New research session ready. Pick a stock above or tap a quick prompt below to inject real-time quotes, 20-day K-line, and 14-day filings automatically.</string>
+    <string name="analysis_input_hint">Ask about trends, filings, anomalies…</string>
+    <string name="analysis_local_engine">Local Engine</string>
+    <string name="analysis_confirm_clear_title">Clear conversation?</string>
+    <string name="analysis_confirm_clear_desc">All messages in this session will be removed.</string>
+    <string name="analysis_confirm_clear_btn">Clear</string>
+
+    <!-- Simulation (Paper Trading Arena) Screen -->
+    <string name="sim_title">Paper Arena</string>
+    <string name="sim_subtab_overview">Overview</string>
+    <string name="sim_subtab_positions">Holdings</string>
+    <string name="sim_subtab_orders_fills">Orders</string>
+    <string name="sim_subtab_review">Review</string>
+    <string name="sim_new_portfolio">New</string>
+    <string name="sim_run_arena">Run Arena</string>
+    <string name="sim_total_equity">Total Equity</string>
+    <string name="sim_total_return">Total Return</string>
+    <string name="sim_available_cash">Cash</string>
+    <string name="sim_market_value">Holdings</string>
+    <string name="sim_unrealized_pnl">Unrealized P&amp;L</string>
+    <string name="sim_realized_pnl">Realized P&amp;L</string>
+    <string name="sim_arena_title">Multi-Model · Multi-Strategy Arena</string>
+    <string name="sim_follow_global_model">Follow Global Default</string>
+    <string name="sim_add_model_inline">+ Add Model</string>
+
+    <!-- LLM Profile Dialogs -->
+    <string name="llm_manager_title">AI Model Profiles</string>
+    <string name="llm_add_profile">Add Profile</string>
+    <string name="llm_edit_profile">Edit Profile</string>
+    <string name="llm_fetch_models">Fetch Models</string>
+    <string name="llm_fetching_models">Fetching…</string>
+    <string name="llm_picker_title">Select Remote Model</string>
+    <string name="llm_picker_search_hint">Search model ID…</string>
+    <string name="llm_default_badge">Default</string>
+    <string name="llm_set_default">Set Default</string>
+    <string name="llm_provider_preset">Provider Preset</string>
+    <string name="llm_profile_name">Profile Name</string>
+    <string name="llm_model_id">Model ID</string>
+    <string name="llm_api_key">API Key</string>
+    <string name="llm_base_url">Base URL</string>
+    <string name="llm_thinking_mode">Reasoning / Thinking</string>
+
+    <!-- Profile (我的) Screen -->
+    <string name="profile_title">Profile</string>
+    <string name="profile_agent_online">Agent Online</string>
+    <string name="profile_agent_offline">Agent Offline</string>
+    <string name="profile_ledger_paper">Paper Summary</string>
+    <string name="profile_ledger_live">Live Ledger</string>
+    <string name="profile_ledger_live_soon">Soon</string>
+    <string name="profile_total_assets">Combined Equity</string>
+    <string name="profile_return_badge_label">Return</string>
+    <string name="profile_position_value">Holdings</string>
+    <string name="profile_available_cash">Cash</string>
+    <string name="profile_exposure_ratio">Exposure</string>
+    <string name="profile_positions_count">%1$d pos</string>
+    <string name="profile_portfolios_summary">%1$d portfolios · %2$d positions</string>
+    <string name="profile_open_paper">Open Arena</string>
+    <string name="profile_offline_ledger_hint">Connect Agent Server to aggregate paper equity &amp; exposure · Live broker ledger reserved</string>
+    <string name="profile_live_ledger_title">Personal Asset &amp; Position Ledger</string>
+    <string name="profile_live_ledger_desc">Reserved for tracking your own capital, cost basis, cash reserve, and manual/broker positions in a future update.</string>
+    <string name="profile_live_ledger_tag">Coming Soon</string>
+    <string name="profile_toggle_privacy">Toggle balance visibility</string>
+    <string name="profile_kpi_watchlist">Watchlist</string>
+    <string name="profile_kpi_alerts">Active Alerts</string>
+    <string name="profile_kpi_models">AI Models</string>
+    <string name="profile_kpi_stocks_unit">%1$d</string>
+    <string name="profile_kpi_alerts_unit">%1$d / %2$d</string>
+    <string name="profile_kpi_models_unit">%1$d</string>
+    <string name="profile_section_workspace">Trading &amp; Research</string>
+    <string name="profile_section_system">System &amp; Preferences</string>
+    <string name="profile_row_alerts_title">Monitor Alerts</string>
+    <string name="profile_row_alerts_subtitle">Natural-language price &amp; volume triggers</string>
+    <string name="profile_row_alerts_badge">%1$d running</string>
+    <string name="profile_row_models_title">AI Model Profiles</string>
+    <string name="profile_row_models_subtitle">Multi-provider endpoints &amp; reasoning presets</string>
+    <string name="profile_row_models_unconfigured">Not configured</string>
+    <string name="profile_row_server_title">Agent Server</string>
+    <string name="profile_row_server_subtitle">Autonomous research &amp; paper execution engine</string>
+    <string name="profile_row_settings_title">Settings</string>
+    <string name="profile_row_settings_subtitle">Theme, language, quote colors &amp; alerts</string>
+    <string name="profile_footer_version">StockMonitor v%1$s · Obsidian Pro</string>
+    <string name="profile_footer_disclaimer">For quantitative research &amp; paper trading only. Not financial advice.</string>
+
+    <!-- Settings (设置) Screen -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_section_display">Appearance &amp; Display</string>
+    <string name="settings_section_ai">AI &amp; Engine</string>
+    <string name="settings_section_tools">Monitoring</string>
+    <string name="settings_section_about">About</string>
+    <string name="settings_theme_title">Theme</string>
+    <string name="settings_theme_desc">Switch between Obsidian Dark and Crisp Light</string>
+    <string name="settings_theme_system">System</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_language_title">Language</string>
+    <string name="settings_language_desc">UI language and AI research output language</string>
+    <string name="settings_language_system">System</string>
+    <string name="settings_language_zh">简体中文</string>
+    <string name="settings_language_en">English</string>
+    <string name="settings_color_mode_title">Quote Color Convention</string>
+    <string name="settings_color_mode_desc">Choose color polarity for gains and losses</string>
+    <string name="settings_color_red_up">Red Up / Green Down</string>
+    <string name="settings_color_green_up">Green Up / Red Down</string>
+    <string name="settings_privacy_title">Hide Asset Balances</string>
+    <string name="settings_privacy_desc">Mask portfolio equity and cash figures on Profile</string>
+    <string name="settings_models_title">AI Model Profiles</string>
+    <string name="settings_models_desc">Manage providers, API keys, and live model lists</string>
+    <string name="settings_server_title">Agent Server Endpoint</string>
+    <string name="settings_server_desc">Configure local Termux or remote server URL</string>
+    <string name="settings_server_dialog_title">Agent Server Configuration</string>
+    <string name="settings_server_url_label">Server Base URL</string>
+    <string name="settings_server_url_hint">http://127.0.0.1:8080</string>
+    <string name="settings_server_test_ok">Connected · %1$s (%2$d tools)</string>
+    <string name="settings_server_test_fail">Connection failed: %1$s</string>
+    <string name="settings_server_saved">Server endpoint saved</string>
+    <string name="settings_tasks_title">Monitor Alerts</string>
+    <string name="settings_tasks_desc">Manage natural-language stock alert rules</string>
+    <string name="settings_about_version">Version</string>
+    <string name="settings_about_engine">Architecture</string>
+    <string name="settings_about_engine_value">Compose · Multi-Model Koog Agent</string>
 </resources>

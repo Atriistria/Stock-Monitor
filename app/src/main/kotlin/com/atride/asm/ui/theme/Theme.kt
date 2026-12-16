@@ -19,6 +19,7 @@ import com.atride.asm.ui.component.FintechPressIndication
 @Immutable
 data class FintechColors(
     val isDark: Boolean,
+    val isRedUp: Boolean = true,
     val bgCanvas: Color,
     val bgSurface: Color,
     val bgInteractive: Color,
@@ -33,8 +34,36 @@ data class FintechColors(
     val stockDownPillBg: Color = StockDownPillBg,
     val stockFlat: Color = StockFlat,
     val stockFlatPillBg: Color = StockFlatPillBg,
-    val avgPriceLine: Color = AvgPriceLine
-)
+    val avgPriceLine: Color = AvgPriceLine,
+    val statusOk: Color = StockDown,
+    val statusError: Color = StockUp
+) {
+    /** 根据全局涨跌配色偏好返回正值（涨）颜色 */
+    val quoteGainColor: Color
+        get() = if (isRedUp) stockUp else stockDown
+
+    val quoteGainPillBg: Color
+        get() = if (isRedUp) stockUpPillBg else stockDownPillBg
+
+    /** 根据全局涨跌配色偏好返回负值（跌）颜色 */
+    val quoteLossColor: Color
+        get() = if (isRedUp) stockDown else stockUp
+
+    val quoteLossPillBg: Color
+        get() = if (isRedUp) stockDownPillBg else stockUpPillBg
+
+    fun quoteColor(delta: Double, threshold: Double = 0.005): Color = when {
+        delta > threshold -> quoteGainColor
+        delta < -threshold -> quoteLossColor
+        else -> stockFlat
+    }
+
+    fun quotePillBg(delta: Double, threshold: Double = 0.005): Color = when {
+        delta > threshold -> quoteGainPillBg
+        delta < -threshold -> quoteLossPillBg
+        else -> stockFlatPillBg
+    }
+}
 
 private val ObsidianDarkFintechColors = FintechColors(
     isDark = true,
@@ -141,9 +170,13 @@ private val CrispLightColorScheme = lightColorScheme(
 @Composable
 fun StockMonitorTheme(
     darkTheme: Boolean = true,
+    isRedUp: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val fintechColors = if (darkTheme) ObsidianDarkFintechColors else CrispLightFintechColors
+    val baseColors = if (darkTheme) ObsidianDarkFintechColors else CrispLightFintechColors
+    val fintechColors = remember(darkTheme, isRedUp) {
+        if (baseColors.isRedUp == isRedUp) baseColors else baseColors.copy(isRedUp = isRedUp)
+    }
     val colorScheme = if (darkTheme) ObsidianDarkColorScheme else CrispLightColorScheme
     val subtleIndication = remember(darkTheme) {
         FintechPressIndication(fintechColors.rowHighlight)

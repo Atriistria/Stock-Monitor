@@ -1,5 +1,6 @@
 package com.atride.asm.data.ai
 
+import com.atride.asm.core.format.MarketFormatters
 import com.atride.asm.core.model.AnnouncementRiskLevel
 import com.atride.asm.core.model.CandleBar
 import com.atride.asm.core.model.MarketOverview
@@ -90,7 +91,7 @@ class DeepSeekAiAnalysisService(
 
             val completion = callChatCompletion(
                 config = config,
-                systemPrompt = ANALYSIS_SYSTEM_PROMPT,
+                systemPrompt = buildAnalysisSystemPrompt(),
                 userPrompt = userPrompt,
                 temperature = 0.25,
                 maxTokens = 1024,
@@ -548,6 +549,14 @@ class DeepSeekAiAnalysisService(
     private companion object {
         val A_SHARE_CODE_REGEX = Regex("(?<![0-9])([036]\\d{5})(?![0-9])")
         val HK_CODE_REGEX = Regex("(?<![0-9])(0\\d{4})(?![0-9])")
+
+        fun buildAnalysisSystemPrompt(): String {
+            return if (MarketFormatters.isChineseLocale()) {
+                ANALYSIS_SYSTEM_PROMPT
+            } else {
+                ANALYSIS_SYSTEM_PROMPT + "\n\nIMPORTANT LANGUAGE RULE: The user's active app language is English. Write all text values in `content`, `structuredFacts`, and `uncertaintyNote` in concise, institutional-grade English (you may keep original Chinese ticker/company names where helpful)."
+            }
+        }
 
         const val ANALYSIS_SYSTEM_PROMPT = """
 你是“AI 股票盯盘助手”的盘面归因与风险分析引擎。

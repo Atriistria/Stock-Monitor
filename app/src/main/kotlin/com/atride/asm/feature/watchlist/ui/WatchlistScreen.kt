@@ -46,12 +46,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.atride.asm.R
 import com.atride.asm.core.adaptive.AppWindowInfo
 import com.atride.asm.core.adaptive.rememberAppWindowInfo
 import com.atride.asm.core.model.AnnouncementRiskLevel
@@ -153,16 +155,19 @@ fun WatchlistContent(
     val colors = FintechTheme.colors
     var actionTargetStock by remember { mutableStateOf<Stock?>(null) }
 
-    val leftHeaderLabel = if (state.sortMode == WatchlistSortMode.RISK_FIRST) "风险优先 ↓" else "名称代码"
+    val colSymbol = stringResource(R.string.table_col_name_code)
+    val colPrice = stringResource(R.string.table_col_price)
+    val colChange = stringResource(R.string.table_col_change)
+    val leftHeaderLabel = if (state.sortMode == WatchlistSortMode.RISK_FIRST) "$colSymbol ↓" else colSymbol
     val priceHeaderLabel = when (state.sortMode) {
-        WatchlistSortMode.PRICE_DESC -> "最新价 ↓"
-        WatchlistSortMode.PRICE_ASC -> "最新价 ↑"
-        else -> "最新价"
+        WatchlistSortMode.PRICE_DESC -> "$colPrice ↓"
+        WatchlistSortMode.PRICE_ASC -> "$colPrice ↑"
+        else -> colPrice
     }
     val changeHeaderLabel = when (state.sortMode) {
-        WatchlistSortMode.CHANGE_DESC -> "涨跌幅 ↓"
-        WatchlistSortMode.CHANGE_ASC -> "涨跌幅 ↑"
-        else -> "涨跌幅"
+        WatchlistSortMode.CHANGE_DESC -> "$colChange ↓"
+        WatchlistSortMode.CHANGE_ASC -> "$colChange ↑"
+        else -> colChange
     }
 
     Column(
@@ -218,7 +223,7 @@ fun WatchlistContent(
         if (windowInfo.isCompactWidth) {
             FintechTableColumnHeader(
                 leftLabel = leftHeaderLabel,
-                middleLabel = "日内走势",
+                middleLabel = stringResource(R.string.table_col_trend),
                 priceLabel = priceHeaderLabel,
                 changeLabel = changeHeaderLabel,
                 onLeftClick = { onIntent(WatchlistUiIntent.ToggleRiskSort) },
@@ -395,12 +400,12 @@ private fun WatchlistTerminalHeader(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "自选",
+                    text = stringResource(R.string.watchlist_title),
                     style = ScreenTitleStyle,
                     color = colors.textPrimary
                 )
                 Text(
-                    text = "$stockCount 只",
+                    text = "($stockCount)",
                     style = CodeTextStyle.copy(fontSize = 12.sp),
                     color = colors.textMuted,
                     modifier = Modifier.padding(bottom = 2.dp)
@@ -581,7 +586,7 @@ fun GoldenWatchlistRow(
     onLongClick: (() -> Unit)? = null
 ) {
     val colors = FintechTheme.colors
-    val isRedUp = stock.market.isRedUp()
+    val isRedUp = colors.isRedUp
     val isFlat = abs(stock.changeRate) < 0.005
     val isUp = stock.changeRate > 0.0
     val trendColor = when {
@@ -807,7 +812,7 @@ private fun StockQuickDetailPane(
     onOpenFullDetail: () -> Unit
 ) {
     val colors = FintechTheme.colors
-    val isRedUp = stock.market.isRedUp()
+    val isRedUp = colors.isRedUp
     val isUp = stock.changeRate >= 0
     val trendColor = if (isRedUp) {
         if (isUp) colors.stockUp else colors.stockDown

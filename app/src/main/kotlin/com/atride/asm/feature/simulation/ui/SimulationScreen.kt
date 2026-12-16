@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,10 +50,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.atride.asm.R
+import com.atride.asm.core.adaptive.AppWindowInfo
+import com.atride.asm.core.adaptive.rememberAppWindowInfo
 import com.atride.asm.core.model.ArenaPortfolioComparisonItem
 import com.atride.asm.core.model.AutonomousCycleItem
 import com.atride.asm.core.model.AutonomousCycleStatus
@@ -148,6 +154,7 @@ fun SimulationScreen(
 fun SimulationContent(
     state: SimulationUiState,
     onIntent: (SimulationUiIntent) -> Unit,
+    windowInfo: AppWindowInfo = rememberAppWindowInfo(),
     onFetchModels: (suspend (apiKey: String, baseUrl: String, dialect: com.atride.asm.data.ai.LlmProviderDialect) -> Result<List<String>>)? = null
 ) {
     val dashboard = state.dashboard
@@ -222,78 +229,175 @@ fun SimulationContent(
                         it.status == PaperOrderStatus.PENDING || it.status == PaperOrderStatus.PARTIALLY_FILLED
                     }
                 }
-                FintechSegmentedTabs(
-                    items = SimulationSubTab.entries,
-                    selected = state.selectedSubTab,
-                    labelOf = { tab ->
-                        when (tab) {
-                            SimulationSubTab.POSITIONS ->
-                                if (dashboard.positions.isNotEmpty()) "${tab.title} ${dashboard.positions.size}" else tab.title
-                            SimulationSubTab.ORDERS_FILLS ->
-                                if (pendingCount > 0) "${tab.title} $pendingCount" else tab.title
-                            else -> tab.title
+                val overviewLabel = stringResource(R.string.sim_subtab_overview)
+                val positionsLabel = stringResource(R.string.sim_subtab_positions)
+                val ordersLabel = stringResource(R.string.sim_subtab_orders_fills)
+                val reviewLabel = stringResource(R.string.sim_subtab_review)
+                val tabLabelOf: (SimulationSubTab) -> String = { tab ->
+                    when (tab) {
+                        SimulationSubTab.OVERVIEW -> overviewLabel
+                        SimulationSubTab.POSITIONS ->
+                            if (dashboard.positions.isNotEmpty()) "$positionsLabel ${dashboard.positions.size}" else positionsLabel
+                        SimulationSubTab.ORDERS_FILLS ->
+                            if (pendingCount > 0) "$ordersLabel $pendingCount" else ordersLabel
+                        SimulationSubTab.REVIEW -> reviewLabel
+                    }
+                }
+
+                if (windowInfo.canShowTwoPanes) {
+                    val rightTabs = remember {
+                        listOf(
+                            SimulationSubTab.POSITIONS,
+                            SimulationSubTab.ORDERS_FILLS,
+                            SimulationSubTab.REVIEW
+                        )
+                    }
+                    val activeRightTab = if (state.selectedSubTab == SimulationSubTab.OVERVIEW) {
+                        SimulationSubTab.POSITIONS
+                    } else {
+                        state.selectedSubTab
+                    }
+                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        Box(modifier = Modifier.weight(0.45f).fillMaxHeight()) {
+                            PullToRefreshBox(
+                                isRefreshing = state.isLoading,
+                                onRefresh = { onIntent(SimulationUiIntent.Refresh) },
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                OverviewTabContent(
+                                    dashboard = dashboard,
+                                    activeCycle = state.activeAutonomousCycle,
+                                    selectedRange = state.selectedRange,
+                                    isActionRunning = state.isActionRunning,
+                                    onRangeSelected = { onIntent(SimulationUiIntent.SelectEquityRange(it)) },
+                                    onSwitchMode = { onIntent(SimulationUiIntent.SwitchPortfolioMode(it)) },
+                                    onSettleOrders = { onIntent(SimulationUiIntent.SettlePendingOrders) },
+                                    onRefreshValuation = { onIntent(SimulationUiIntent.RefreshValuationAndEval) },
+                                    onRunAutonomousDiscovery = { onIntent(SimulationUiIntent.RunAutonomousDiscovery(4)) },
+                                    onRunArenaAll = { onIntent(SimulationUiIntent.RunArenaAllPortfolios(4)) },
+                                    onRunBatch = { onIntent(SimulationUiIntent.RunWatchlistBatch) },
+                                    onStockClick = { onIntent(SimulationUiIntent.OpenStockDetail(it)) }
+                                )
+                            }
                         }
-                    },
-                    onSelect = { onIntent(SimulationUiIntent.SelectSubTab(it)) },
-                    tagOf = { "sim_subtab_${it.name.lowercase()}" }
-                )
-
-                PullToRefreshBox(
-                    isRefreshing = state.isLoading,
-                    onRefresh = { onIntent(SimulationUiIntent.Refresh) },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    when (state.selectedSubTab) {
-                        SimulationSubTab.OVERVIEW -> OverviewTabContent(
-                            dashboard = dashboard,
-                            activeCycle = state.activeAutonomousCycle,
-                            selectedRange = state.selectedRange,
-                            isActionRunning = state.isActionRunning,
-                            onRangeSelected = { onIntent(SimulationUiIntent.SelectEquityRange(it)) },
-                            onSwitchMode = { onIntent(SimulationUiIntent.SwitchPortfolioMode(it)) },
-                            onSettleOrders = { onIntent(SimulationUiIntent.SettlePendingOrders) },
-                            onRefreshValuation = { onIntent(SimulationUiIntent.RefreshValuationAndEval) },
-                            onRunAutonomousDiscovery = { onIntent(SimulationUiIntent.RunAutonomousDiscovery(4)) },
-                            onRunArenaAll = { onIntent(SimulationUiIntent.RunArenaAllPortfolios(4)) },
-                            onRunBatch = { onIntent(SimulationUiIntent.RunWatchlistBatch) },
-                            onStockClick = { onIntent(SimulationUiIntent.OpenStockDetail(it)) }
+                        VerticalDivider(
+                            thickness = 0.5.dp,
+                            color = colors.hairline,
+                            modifier = Modifier.fillMaxHeight()
                         )
+                        Column(modifier = Modifier.weight(0.55f).fillMaxHeight()) {
+                            FintechSegmentedTabs(
+                                items = rightTabs,
+                                selected = activeRightTab,
+                                labelOf = tabLabelOf,
+                                onSelect = { onIntent(SimulationUiIntent.SelectSubTab(it)) },
+                                tagOf = { "sim_subtab_${it.name.lowercase()}" }
+                            )
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                when (activeRightTab) {
+                                    SimulationSubTab.POSITIONS -> PositionsTabContent(
+                                        positions = dashboard.positions,
+                                        portfolioHealth = dashboard.portfolioHealth,
+                                        onStockClick = { onIntent(SimulationUiIntent.OpenStockDetail(it)) }
+                                    )
+                                    SimulationSubTab.ORDERS_FILLS -> OrdersAndFillsTabContent(
+                                        orders = dashboard.orders,
+                                        fills = dashboard.fills,
+                                        sectionMode = state.ordersSectionMode,
+                                        orderSideFilter = state.orderSideFilter,
+                                        orderStatusFilter = state.orderStatusFilter,
+                                        fillSideFilter = state.fillSideFilter,
+                                        fillPnlFilter = state.fillPnlFilter,
+                                        onSelectSection = { onIntent(SimulationUiIntent.SelectOrdersSection(it)) },
+                                        onSelectOrderSide = { onIntent(SimulationUiIntent.SelectOrderSideFilter(it)) },
+                                        onSelectOrderStatus = { onIntent(SimulationUiIntent.SelectOrderStatusFilter(it)) },
+                                        onSelectFillSide = { onIntent(SimulationUiIntent.SelectFillSideFilter(it)) },
+                                        onSelectFillPnl = { onIntent(SimulationUiIntent.SelectFillPnlFilter(it)) },
+                                        onOrderClick = { onIntent(SimulationUiIntent.OpenOrderDetail(it)) },
+                                        onCancelOrder = { onIntent(SimulationUiIntent.CancelPendingOrder(it)) }
+                                    )
+                                    else -> ReviewTabContent(
+                                        review = dashboard.review,
+                                        selfReviews = dashboard.selfReviews,
+                                        arenaComparison = dashboard.arenaComparison,
+                                        selectedPortfolioId = effectiveSelectedPortfolioId,
+                                        evaluations = dashboard.recentEvaluations,
+                                        isActionRunning = state.isActionRunning,
+                                        onSelectPortfolio = { onIntent(SimulationUiIntent.SelectPortfolio(it)) },
+                                        onCreateNewPortfolio = { onIntent(SimulationUiIntent.OpenCreatePortfolioDialog) },
+                                        onTriggerManualReview = { onIntent(SimulationUiIntent.TriggerManualSelfReview) },
+                                        onStockClick = { onIntent(SimulationUiIntent.OpenStockDetail(it)) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    FintechSegmentedTabs(
+                        items = SimulationSubTab.entries,
+                        selected = state.selectedSubTab,
+                        labelOf = tabLabelOf,
+                        onSelect = { onIntent(SimulationUiIntent.SelectSubTab(it)) },
+                        tagOf = { "sim_subtab_${it.name.lowercase()}" }
+                    )
 
-                        SimulationSubTab.POSITIONS -> PositionsTabContent(
-                            positions = dashboard.positions,
-                            portfolioHealth = dashboard.portfolioHealth,
-                            onStockClick = { onIntent(SimulationUiIntent.OpenStockDetail(it)) }
-                        )
+                    PullToRefreshBox(
+                        isRefreshing = state.isLoading,
+                        onRefresh = { onIntent(SimulationUiIntent.Refresh) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        when (state.selectedSubTab) {
+                            SimulationSubTab.OVERVIEW -> OverviewTabContent(
+                                dashboard = dashboard,
+                                activeCycle = state.activeAutonomousCycle,
+                                selectedRange = state.selectedRange,
+                                isActionRunning = state.isActionRunning,
+                                onRangeSelected = { onIntent(SimulationUiIntent.SelectEquityRange(it)) },
+                                onSwitchMode = { onIntent(SimulationUiIntent.SwitchPortfolioMode(it)) },
+                                onSettleOrders = { onIntent(SimulationUiIntent.SettlePendingOrders) },
+                                onRefreshValuation = { onIntent(SimulationUiIntent.RefreshValuationAndEval) },
+                                onRunAutonomousDiscovery = { onIntent(SimulationUiIntent.RunAutonomousDiscovery(4)) },
+                                onRunArenaAll = { onIntent(SimulationUiIntent.RunArenaAllPortfolios(4)) },
+                                onRunBatch = { onIntent(SimulationUiIntent.RunWatchlistBatch) },
+                                onStockClick = { onIntent(SimulationUiIntent.OpenStockDetail(it)) }
+                            )
 
-                        SimulationSubTab.ORDERS_FILLS -> OrdersAndFillsTabContent(
-                            orders = dashboard.orders,
-                            fills = dashboard.fills,
-                            sectionMode = state.ordersSectionMode,
-                            orderSideFilter = state.orderSideFilter,
-                            orderStatusFilter = state.orderStatusFilter,
-                            fillSideFilter = state.fillSideFilter,
-                            fillPnlFilter = state.fillPnlFilter,
-                            onSelectSection = { onIntent(SimulationUiIntent.SelectOrdersSection(it)) },
-                            onSelectOrderSide = { onIntent(SimulationUiIntent.SelectOrderSideFilter(it)) },
-                            onSelectOrderStatus = { onIntent(SimulationUiIntent.SelectOrderStatusFilter(it)) },
-                            onSelectFillSide = { onIntent(SimulationUiIntent.SelectFillSideFilter(it)) },
-                            onSelectFillPnl = { onIntent(SimulationUiIntent.SelectFillPnlFilter(it)) },
-                            onOrderClick = { onIntent(SimulationUiIntent.OpenOrderDetail(it)) },
-                            onCancelOrder = { onIntent(SimulationUiIntent.CancelPendingOrder(it)) }
-                        )
+                            SimulationSubTab.POSITIONS -> PositionsTabContent(
+                                positions = dashboard.positions,
+                                portfolioHealth = dashboard.portfolioHealth,
+                                onStockClick = { onIntent(SimulationUiIntent.OpenStockDetail(it)) }
+                            )
 
-                        SimulationSubTab.REVIEW -> ReviewTabContent(
-                            review = dashboard.review,
-                            selfReviews = dashboard.selfReviews,
-                            arenaComparison = dashboard.arenaComparison,
-                            selectedPortfolioId = effectiveSelectedPortfolioId,
-                            evaluations = dashboard.recentEvaluations,
-                            isActionRunning = state.isActionRunning,
-                            onSelectPortfolio = { onIntent(SimulationUiIntent.SelectPortfolio(it)) },
-                            onCreateNewPortfolio = { onIntent(SimulationUiIntent.OpenCreatePortfolioDialog) },
-                            onTriggerManualReview = { onIntent(SimulationUiIntent.TriggerManualSelfReview) },
-                            onStockClick = { onIntent(SimulationUiIntent.OpenStockDetail(it)) }
-                        )
+                            SimulationSubTab.ORDERS_FILLS -> OrdersAndFillsTabContent(
+                                orders = dashboard.orders,
+                                fills = dashboard.fills,
+                                sectionMode = state.ordersSectionMode,
+                                orderSideFilter = state.orderSideFilter,
+                                orderStatusFilter = state.orderStatusFilter,
+                                fillSideFilter = state.fillSideFilter,
+                                fillPnlFilter = state.fillPnlFilter,
+                                onSelectSection = { onIntent(SimulationUiIntent.SelectOrdersSection(it)) },
+                                onSelectOrderSide = { onIntent(SimulationUiIntent.SelectOrderSideFilter(it)) },
+                                onSelectOrderStatus = { onIntent(SimulationUiIntent.SelectOrderStatusFilter(it)) },
+                                onSelectFillSide = { onIntent(SimulationUiIntent.SelectFillSideFilter(it)) },
+                                onSelectFillPnl = { onIntent(SimulationUiIntent.SelectFillPnlFilter(it)) },
+                                onOrderClick = { onIntent(SimulationUiIntent.OpenOrderDetail(it)) },
+                                onCancelOrder = { onIntent(SimulationUiIntent.CancelPendingOrder(it)) }
+                            )
+
+                            SimulationSubTab.REVIEW -> ReviewTabContent(
+                                review = dashboard.review,
+                                selfReviews = dashboard.selfReviews,
+                                arenaComparison = dashboard.arenaComparison,
+                                selectedPortfolioId = effectiveSelectedPortfolioId,
+                                evaluations = dashboard.recentEvaluations,
+                                isActionRunning = state.isActionRunning,
+                                onSelectPortfolio = { onIntent(SimulationUiIntent.SelectPortfolio(it)) },
+                                onCreateNewPortfolio = { onIntent(SimulationUiIntent.OpenCreatePortfolioDialog) },
+                                onTriggerManualReview = { onIntent(SimulationUiIntent.TriggerManualSelfReview) },
+                                onStockClick = { onIntent(SimulationUiIntent.OpenStockDetail(it)) }
+                            )
+                        }
                     }
                 }
             }
@@ -404,9 +508,11 @@ private fun SimulationTerminalHeader(
                 modifier = Modifier.weight(1f)
             ) {
                 Text(
-                    text = "模拟组合",
+                    text = stringResource(R.string.sim_title),
                     style = ScreenTitleStyle,
-                    color = colors.textPrimary
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Box(
                     modifier = Modifier
@@ -3222,12 +3328,7 @@ private fun orderStatusColors(status: PaperOrderStatus): Pair<Color, Color> {
 
 @Composable
 private fun pnlColor(v: Double): Color {
-    val colors = FintechTheme.colors
-    return when {
-        v > 0.005 -> colors.stockUp
-        v < -0.005 -> colors.stockDown
-        else -> colors.stockFlat
-    }
+    return FintechTheme.colors.quoteColor(v)
 }
 
 private fun fmtMoney(v: Double): String = String.format(Locale.US, "%,.2f", v)

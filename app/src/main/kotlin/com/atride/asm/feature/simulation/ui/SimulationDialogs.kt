@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -115,6 +116,7 @@ fun CreatePortfolioDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.bgSurface,
+        modifier = Modifier.widthIn(max = 560.dp),
         title = {
             Text(
                 text = "新建多模型 / 多策略对照账户",
@@ -292,6 +294,7 @@ fun PortfolioSettingsDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.bgSurface,
+        modifier = Modifier.widthIn(max = 560.dp),
         title = {
             Text(
                 text = "模拟账户风控与费率设置",
@@ -506,6 +509,7 @@ fun ResetPortfolioDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.bgSurface,
+        modifier = Modifier.widthIn(max = 560.dp),
         title = {
             Text(
                 text = "确认重置模拟账户",
@@ -587,6 +591,7 @@ fun OrderDetailDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.bgSurface,
+        modifier = Modifier.widthIn(max = 560.dp),
         title = {
             Text(
                 text = "${ord.side.uiLabel} ${ord.stockName} (${ord.symbol})",

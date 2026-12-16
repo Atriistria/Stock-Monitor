@@ -1,5 +1,6 @@
 package com.atride.asm
 
+import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -9,7 +10,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,24 +24,32 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -49,21 +60,32 @@ import com.atride.asm.core.navigation.AppNavHost
 import com.atride.asm.core.navigation.AppRoute
 import com.atride.asm.core.navigation.TopLevelDestination
 import com.atride.asm.core.navigation.navigateToTopLevel
+import com.atride.asm.core.prefs.AppLocaleHelper
+import com.atride.asm.core.prefs.AppPreferencesController
+import com.atride.asm.core.prefs.AppUiPrefsStorage
+import com.atride.asm.core.prefs.LocalAppPreferencesController
+import com.atride.asm.core.prefs.ThemeMode
 import com.atride.asm.ui.ComponentThemePreviews
 import com.atride.asm.ui.StockMonitorAdaptiveThemePreview
 import com.atride.asm.ui.component.FintechHairline
 import com.atride.asm.ui.theme.BottomNavLabelStyle
+import com.atride.asm.ui.theme.BrandPrimary
 import com.atride.asm.ui.theme.FintechTheme
 import com.atride.asm.ui.theme.LocalThemeModeController
 import com.atride.asm.ui.theme.StockMonitorTheme
 import com.atride.asm.ui.theme.ThemeModeController
 
 class MainActivity : ComponentActivity() {
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocaleHelper.wrapBaseContext(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val uiPrefs = getSharedPreferences(UI_PREFS_NAME, MODE_PRIVATE)
-        val initialDarkTheme = uiPrefs.getBoolean(KEY_IS_DARK_THEME, true)
-        val initialBarStyle = if (initialDarkTheme) {
+        val initialPrefs = AppUiPrefsStorage.load(this)
+        val initialBarDark = initialPrefs.themeMode != ThemeMode.LIGHT
+        val initialBarStyle = if (initialBarDark) {
             SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         } else {
             SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
@@ -73,11 +95,16 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = initialBarStyle
         )
         setContent {
-            // DESIGN.md: Default to Obsidian Pro Dark Mode; persisted in SharedPreferences across cold restarts
-            var isDarkTheme by rememberSaveable { mutableStateOf(initialDarkTheme) }
+            var prefs by remember { mutableStateOf(initialPrefs) }
+            val systemDark = isSystemInDarkTheme()
+            val effectiveDarkTheme = when (prefs.themeMode) {
+                ThemeMode.SYSTEM -> systemDark
+                ThemeMode.DARK -> true
+                ThemeMode.LIGHT -> false
+            }
 
-            LaunchedEffect(isDarkTheme) {
-                val barStyle = if (isDarkTheme) {
+            LaunchedEffect(effectiveDarkTheme) {
+                val barStyle = if (effectiveDarkTheme) {
                     SystemBarStyle.dark(AndroidColor.TRANSPARENT)
                 } else {
                     SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
@@ -85,28 +112,56 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
             }
 
-            val themeController = remember(isDarkTheme) {
-                ThemeModeController(
-                    isDark = isDarkTheme,
-                    onToggle = {
-                        val next = !isDarkTheme
-                        isDarkTheme = next
-                        uiPrefs.edit().putBoolean(KEY_IS_DARK_THEME, next).apply()
+            val prefsController = remember(prefs, effectiveDarkTheme) {
+                AppPreferencesController(
+                    prefs = prefs,
+                    effectiveDarkTheme = effectiveDarkTheme,
+                    onThemeModeChange = { next ->
+                        prefs = prefs.copy(themeMode = next)
+                        AppUiPrefsStorage.saveThemeMode(this@MainActivity, next)
+                    },
+                    onStockColorModeChange = { next ->
+                        prefs = prefs.copy(stockColorMode = next)
+                        AppUiPrefsStorage.saveStockColorMode(this@MainActivity, next)
+                    },
+                    onLanguageChange = { next ->
+                        prefs = prefs.copy(language = next)
+                        AppLocaleHelper.applyLanguage(
+                            context = this@MainActivity,
+                            language = next,
+                            onLegacyRecreate = { recreate() }
+                        )
+                    },
+                    onToggleHideBalance = {
+                        val next = !prefs.hideBalance
+                        prefs = prefs.copy(hideBalance = next)
+                        AppUiPrefsStorage.saveHideBalance(this@MainActivity, next)
                     }
                 )
             }
 
-            CompositionLocalProvider(LocalThemeModeController provides themeController) {
-                StockMonitorTheme(darkTheme = isDarkTheme) {
+            val legacyThemeController = remember(effectiveDarkTheme, prefsController) {
+                ThemeModeController(
+                    isDark = effectiveDarkTheme,
+                    onToggle = {
+                        val nextMode = if (effectiveDarkTheme) ThemeMode.LIGHT else ThemeMode.DARK
+                        prefsController.onThemeModeChange(nextMode)
+                    }
+                )
+            }
+
+            CompositionLocalProvider(
+                LocalAppPreferencesController provides prefsController,
+                LocalThemeModeController provides legacyThemeController
+            ) {
+                StockMonitorTheme(
+                    darkTheme = effectiveDarkTheme,
+                    isRedUp = prefs.stockColorMode.isRedUp
+                ) {
                     StockMonitorApp()
                 }
             }
         }
-    }
-
-    private companion object {
-        const val UI_PREFS_NAME = "stock_monitor_ui_prefs"
-        const val KEY_IS_DARK_THEME = "is_dark_theme"
     }
 }
 
@@ -118,8 +173,10 @@ fun StockMonitorApp() {
     val currentDestination = navBackStackEntry?.destination
     val windowInfo = rememberComputedAppWindowInfo()
 
-    val isDetailRoute = currentDestination?.hierarchy?.any {
-        it.hasRoute(AppRoute.StockDetail::class)
+    val isSecondaryRoute = currentDestination?.hierarchy?.any {
+        it.hasRoute(AppRoute.StockDetail::class) ||
+            it.hasRoute(AppRoute.Settings::class) ||
+            it.hasRoute(AppRoute.Tasks::class)
     } == true
 
     val onSelectDestination = remember(navController) {
@@ -128,28 +185,60 @@ fun StockMonitorApp() {
         }
     }
 
+    val selectedDestination = TopLevelDestination.entries.firstOrNull { destination ->
+        currentDestination?.hierarchy?.any { it.hasRoute(destination.route::class) } == true
+    }
+
     CompositionLocalProvider(LocalAppWindowInfo provides windowInfo) {
-        Scaffold(
-            containerColor = FintechTheme.colors.bgCanvas,
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            bottomBar = {
-                if (!isDetailRoute) {
-                    FintechBottomBar(
-                        currentDestination = currentDestination,
-                        onSelectDestination = onSelectDestination
-                    )
-                }
-            },
-            modifier = Modifier
-                .fillMaxSize()
-                .semantics { testTagsAsResourceId = true }
-        ) { innerPadding ->
-            AppNavHost(
-                navController = navController,
+        if (windowInfo.isCompactWidth) {
+            Scaffold(
+                containerColor = FintechTheme.colors.bgCanvas,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                bottomBar = {
+                    if (!isSecondaryRoute) {
+                        FintechBottomBar(
+                            selectedDestination = selectedDestination,
+                            onSelectDestination = onSelectDestination
+                        )
+                    }
+                },
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
-            )
+                    .semantics { testTagsAsResourceId = true }
+            ) { innerPadding ->
+                AppNavHost(
+                    navController = navController,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                )
+            }
+        } else {
+            // 平板 / 折叠屏展开 / 横屏宽窗口：自动切换为极简 72.dp 左侧金融导航轨道
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(FintechTheme.colors.bgCanvas)
+                    .semantics { testTagsAsResourceId = true }
+            ) {
+                if (!isSecondaryRoute) {
+                    FintechNavigationRail(
+                        selectedDestination = selectedDestination,
+                        onSelectDestination = onSelectDestination
+                    )
+                    VerticalDivider(
+                        thickness = 0.5.dp,
+                        color = FintechTheme.colors.hairline,
+                        modifier = Modifier.fillMaxHeight()
+                    )
+                }
+                AppNavHost(
+                    navController = navController,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+            }
         }
     }
 }
@@ -161,12 +250,9 @@ fun StockMonitorApp() {
  */
 @Composable
 private fun FintechBottomBar(
-    currentDestination: androidx.navigation.NavDestination?,
+    selectedDestination: TopLevelDestination?,
     onSelectDestination: (TopLevelDestination) -> Unit
 ) {
-    val selectedDestination = TopLevelDestination.entries.firstOrNull { destination ->
-        currentDestination?.hierarchy?.any { it.hasRoute(destination.route::class) } == true
-    }
     FintechBottomBarContent(
         selectedDestination = selectedDestination,
         onSelectDestination = onSelectDestination
@@ -195,6 +281,7 @@ internal fun FintechBottomBarContent(
             TopLevelDestination.entries.forEach { destination ->
                 val selected = destination == selectedDestination
                 val tint = if (selected) colors.textPrimary else colors.textMuted
+                val label = stringResource(destination.titleRes)
                 val interactionSource = remember { MutableInteractionSource() }
 
                 Column(
@@ -213,18 +300,93 @@ internal fun FintechBottomBarContent(
                 ) {
                     Icon(
                         imageVector = destination.icon,
-                        contentDescription = destination.title,
+                        contentDescription = label,
                         tint = tint,
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
-                        text = destination.title,
+                        text = label,
                         style = BottomNavLabelStyle,
                         color = tint,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 宽屏 / 平板 / 折叠屏极简左侧导航轨（严格继承 DESIGN.md 风格，拒绝笨重胶囊底色）。
+ */
+@Composable
+internal fun FintechNavigationRail(
+    selectedDestination: TopLevelDestination?,
+    onSelectDestination: (TopLevelDestination) -> Unit
+) {
+    val colors = FintechTheme.colors
+    Column(
+        modifier = Modifier
+            .width(72.dp)
+            .fillMaxHeight()
+            .background(colors.bgCanvas)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        TopLevelDestination.entries.forEach { destination ->
+            val selected = destination == selectedDestination
+            val tint = if (selected) colors.textPrimary else colors.textMuted
+            val label = stringResource(destination.titleRes)
+            val interactionSource = remember { MutableInteractionSource() }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .testTag("nav_tab_${destination.name.lowercase()}")
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null
+                    ) {
+                        if (!selected) onSelectDestination(destination)
+                    }
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(2.5.dp)
+                        .height(22.dp)
+                        .clip(RoundedCornerShape(topEnd = 2.dp, bottomEnd = 2.dp))
+                        .background(if (selected) BrandPrimary else Color.Transparent)
+                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) {
+                    Icon(
+                        imageVector = destination.icon,
+                        contentDescription = label,
+                        tint = tint,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = label,
+                        style = BottomNavLabelStyle,
+                        color = tint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(2.5.dp))
             }
         }
     }
@@ -235,7 +397,7 @@ internal fun FintechBottomBarContent(
 private fun FintechBottomBarPreview() {
     StockMonitorAdaptiveThemePreview(fillWidth = true) {
         FintechBottomBarContent(
-            selectedDestination = TopLevelDestination.SIMULATION,
+            selectedDestination = TopLevelDestination.PROFILE,
             onSelectDestination = {}
         )
     }
