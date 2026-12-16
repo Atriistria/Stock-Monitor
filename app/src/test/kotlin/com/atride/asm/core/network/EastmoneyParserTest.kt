@@ -152,4 +152,44 @@ class EastmoneyParserTest {
         assertEquals("f3", MarketRankType.TOP_GAINERS.fid)
         assertEquals("f10", MarketRankType.VOLUME_RATIO.fid)
     }
+
+    @Test
+    fun `腾讯与新浪全市场 A 股实时榜解析正确换算亿元并过滤北交所`() {
+        val qqRaw = """
+            {
+              "code": 0,
+              "msg": "ok",
+              "data": {
+                "rank_list": [
+                  {"code":"bj920023","name":"*ST田野","zxj":"0.55","zd":"0.12","zdf":"27.91","turnover":"1208","volume":"231942.00","hsl":"8.63","lb":"1.08","zf":"27.91","pe_ttm":"-9.95"},
+                  {"code":"sz300308","name":"中际旭创","zxj":"445.00","zd":"26.82","zdf":"6.41","turnover":"2062582","volume":"474952.00","hsl":"4.30","lb":"1.35","zf":"7.20","pe_ttm":"20.14"}
+                ]
+              }
+            }
+        """.trimIndent()
+        val qqStocks = parseTencentBoardRankPayload(qqRaw, limit = 10)
+        assertEquals(1, qqStocks.size)
+        val s1 = qqStocks.single()
+        assertEquals("300308", s1.symbol)
+        assertEquals("0.300308", s1.secId)
+        assertEquals(445.0, s1.currentPrice, 0.001)
+        assertEquals(206.2582, s1.turnover, 0.001)
+        assertEquals(1.35, s1.volumeRatio, 0.001)
+        assertEquals(4.30, s1.turnoverRate, 0.001)
+
+        val sinaRaw = """
+            [
+              {"symbol":"bj920023","code":"920023","name":"*ST田野","trade":"0.55","pricechange":0.12,"changepercent":27.91,"open":"0.43","high":"0.55","low":"0.43","settlement":"0.43","volume":23194229,"amount":12080000,"turnoverratio":8.63,"per":-9.95},
+              {"symbol":"sh600519","code":"600519","name":"贵州茅台","trade":"1520.00","pricechange":15.0,"changepercent":1.00,"open":"1508.00","high":"1530.00","low":"1500.00","settlement":"1505.00","volume":3500000,"amount":5320000000,"turnoverratio":0.28,"per":22.5}
+            ]
+        """.trimIndent()
+        val sinaStocks = parseSinaMarketRankPayload(sinaRaw, limit = 10)
+        assertEquals(1, sinaStocks.size)
+        val s2 = sinaStocks.single()
+        assertEquals("600519", s2.symbol)
+        assertEquals("1.600519", s2.secId)
+        assertEquals(53.2, s2.turnover, 0.01)
+        assertEquals(35000L, s2.volume)
+        assertEquals(0.28, s2.turnoverRate, 0.001)
+    }
 }
