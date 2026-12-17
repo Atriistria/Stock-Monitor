@@ -319,7 +319,7 @@ fun DecisionFullAnalysisDialog(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     InfoLine(tr("决策日期", "Decision Date"), decision.decisionDate)
-                    InfoLine(tr("分析范围", "Scope"), formatAnalysisScopeLabel(decision.analysisScope))
+                    InfoLine(tr("分析范围", "Scope"), formatAnalysisScopeLabel(decision.analysisScope, isChineseUi()))
                     InfoLine(tr("数据截止", "Data As Of"), decision.dataAsOf)
                     InfoLine(tr("参考价(未复权)", "Ref Price (Unadj)"), if (decision.referencePrice > 0.0) formatNum2(decision.referencePrice) else "—")
                     InfoLine(tr("研究周期", "Horizon"), tr("${decision.horizonMinDays}～${decision.horizonMaxDays} 交易日", "${decision.horizonMinDays}–${decision.horizonMaxDays} trading days"))
@@ -660,18 +660,24 @@ internal fun formatEvidenceForDisplay(raw: String, isChinese: Boolean = true): F
     return FormattedEvidenceItem(sourceTag = tag, body = body.ifBlank { trimmed })
 }
 
-internal fun formatAnalysisScopeLabel(scope: String): String = when (scope.uppercase(Locale.US)) {
-    "TECHNICAL_ONLY" -> trRuntime("纯技术面", "Technical Only")
-    "TECH_AND_ANNOUNCEMENTS" -> trRuntime("技术面+公告", "Technical + Filings")
-    "FULL" -> trRuntime("综合面", "Full Research")
+internal fun formatAnalysisScopeLabel(
+    scope: String,
+    isChinese: Boolean = MarketFormatters.isChineseLocale()
+): String = when (scope.uppercase(Locale.US)) {
+    "TECHNICAL_ONLY" -> if (isChinese) "纯技术面" else "Technical Only"
+    "TECH_AND_ANNOUNCEMENTS" -> if (isChinese) "技术面+公告" else "Technical + Filings"
+    "FULL" -> if (isChinese) "综合面" else "Full Research"
     else -> scope
 }
 
-internal fun formatUnavailableSourceLabel(source: String): String = when (source.lowercase(Locale.US)) {
-    "fundamentals" -> trRuntime("基本面", "Fundamentals")
-    "announcements" -> trRuntime("公告", "Filings")
-    "news" -> trRuntime("资讯", "News")
-    "capital_flow" -> trRuntime("资金流", "Capital Flow")
+internal fun formatUnavailableSourceLabel(
+    source: String,
+    isChinese: Boolean = MarketFormatters.isChineseLocale()
+): String = when (source.lowercase(Locale.US)) {
+    "fundamentals" -> if (isChinese) "基本面" else "Fundamentals"
+    "announcements" -> if (isChinese) "公告" else "Filings"
+    "news" -> if (isChinese) "资讯" else "News"
+    "capital_flow" -> if (isChinese) "资金流" else "Capital Flow"
     else -> source
 }
 

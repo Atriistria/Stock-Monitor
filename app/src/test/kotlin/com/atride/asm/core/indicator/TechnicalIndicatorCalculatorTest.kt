@@ -199,7 +199,8 @@ class TechnicalIndicatorCalculatorTest {
         assertEquals("09:35", com.atride.asm.feature.monitor.ui.formatWireTimeLabel("2026-12-07 09:35:02"))
         assertEquals("14:52", com.atride.asm.feature.monitor.ui.formatWireTimeLabel("14:52"))
         assertEquals("05:00", com.atride.asm.feature.monitor.ui.formatWireTimeLabel("盘后 05:00"))
-        assertEquals("最新", com.atride.asm.feature.monitor.ui.formatWireTimeLabel(""))
+        assertEquals("最新", com.atride.asm.feature.monitor.ui.formatWireTimeLabel("", isChinese = true))
+        assertEquals("Live", com.atride.asm.feature.monitor.ui.formatWireTimeLabel("", isChinese = false))
         assertEquals("待刷新", com.atride.asm.feature.monitor.ui.formatWireTimeLabel("待刷新"))
     }
 }

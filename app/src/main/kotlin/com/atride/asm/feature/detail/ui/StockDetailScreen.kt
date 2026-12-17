@@ -1103,14 +1103,16 @@ private fun AiDecisionTerminalSection(
                     }
                 }
 
+                val isChinese = isChineseUi()
                 val unavailableText = decision.unavailableSources
-                    .map(::formatUnavailableSourceLabel)
-                    .joinToString(", ")
+                    .map { formatUnavailableSourceLabel(it, isChinese) }
+                    .joinToString(if (isChinese) "、" else ", ")
                 if (unavailableText.isNotBlank() || decision.missingData.isNotEmpty()) {
+                    val scopeLabel = formatAnalysisScopeLabel(decision.analysisScope, isChinese)
                     Text(
                         text = tr(
-                            "未纳入数据源（${formatAnalysisScopeLabel(decision.analysisScope)}）：${unavailableText.ifBlank { decision.missingData.joinToString("、") }}",
-                            "Excluded (${formatAnalysisScopeLabel(decision.analysisScope)}): ${unavailableText.ifBlank { decision.missingData.joinToString(", ") }}"
+                            "未纳入数据源（$scopeLabel）：${unavailableText.ifBlank { decision.missingData.joinToString("、") }}",
+                            "Excluded ($scopeLabel): ${unavailableText.ifBlank { decision.missingData.joinToString(", ") }}"
                         ),
                         style = CodeTextStyle.copy(fontSize = 10.sp),
                         color = colors.textMuted

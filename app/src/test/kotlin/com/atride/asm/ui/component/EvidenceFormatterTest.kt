@@ -42,9 +42,13 @@ class EvidenceFormatterTest {
 
     @Test
     fun formatScopeAndSources_humanizesTechnicalLabels() {
-        assertEquals("纯技术面", formatAnalysisScopeLabel("TECHNICAL_ONLY"))
-        assertEquals("基本面", formatUnavailableSourceLabel("fundamentals"))
-        assertEquals("公告", formatUnavailableSourceLabel("announcements"))
-        assertEquals("资讯", formatUnavailableSourceLabel("news"))
+        assertEquals("纯技术面", formatAnalysisScopeLabel("TECHNICAL_ONLY", isChinese = true))
+        assertEquals("Technical Only", formatAnalysisScopeLabel("TECHNICAL_ONLY", isChinese = false))
+        assertEquals("基本面", formatUnavailableSourceLabel("fundamentals", isChinese = true))
+        assertEquals("Fundamentals", formatUnavailableSourceLabel("fundamentals", isChinese = false))
+        assertEquals("公告", formatUnavailableSourceLabel("announcements", isChinese = true))
+        assertEquals("Filings", formatUnavailableSourceLabel("announcements", isChinese = false))
+        assertEquals("资讯", formatUnavailableSourceLabel("news", isChinese = true))
+        assertEquals("News", formatUnavailableSourceLabel("news", isChinese = false))
     }
 }

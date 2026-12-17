@@ -899,7 +899,7 @@ private fun FinancialWireEventRow(
                 .padding(top = 14.dp)
         ) {
             Text(
-                text = formatWireTimeLabel(event.timestamp),
+                text = formatWireTimeLabel(event.timestamp, isChineseUi()),
                 style = CodeTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
                 color = colors.textMuted,
                 maxLines = 1
@@ -1064,9 +1064,12 @@ private val WIRE_TIME_HH_MM_REGEX = Regex("""(\d{2}:\d{2})(?::\d{2})?""")
  * - "14:52" -> "14:52"
  * - "最新" / "待刷新" -> 原样展示
  */
-internal fun formatWireTimeLabel(raw: String): String {
+internal fun formatWireTimeLabel(
+    raw: String,
+    isChinese: Boolean = MarketFormatters.isChineseLocale()
+): String {
     val trimmed = raw.trim()
-    if (trimmed.isBlank()) return trRuntime("最新", "Live")
+    if (trimmed.isBlank()) return if (isChinese) "最新" else "Live"
     return WIRE_TIME_HH_MM_REGEX.find(trimmed)?.groupValues?.getOrNull(1)
         ?: trimmed.take(5)
 }

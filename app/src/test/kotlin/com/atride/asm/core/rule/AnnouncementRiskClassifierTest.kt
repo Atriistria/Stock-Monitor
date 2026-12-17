@@ -76,9 +76,10 @@ class AnnouncementRiskClassifierTest {
         assertEquals(AnnouncementRiskLevel.WARNING, emItems!![0].riskLevel)
         assertEquals("https://data.eastmoney.com/notices/detail/000001/AN001.html", emItems[0].detailUrl)
 
-        val formatted = formatEvidenceForDisplay("get_announcements: 近14日无致命硬雷公告")
+        val formatted = formatEvidenceForDisplay("get_announcements: 近14日无致命硬雷公告", isChinese = true)
         assertEquals("公告", formatted.sourceTag)
         assertEquals("近14日无致命硬雷公告", formatted.body)
-        assertEquals("技术面+公告", formatAnalysisScopeLabel("TECH_AND_ANNOUNCEMENTS"))
+        assertEquals("技术面+公告", formatAnalysisScopeLabel("TECH_AND_ANNOUNCEMENTS", isChinese = true))
+        assertEquals("Technical + Filings", formatAnalysisScopeLabel("TECH_AND_ANNOUNCEMENTS", isChinese = false))
     }
 }
