@@ -15,6 +15,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
 import com.atride.asm.feature.analysis.ui.AnalysisScreen
 import com.atride.asm.feature.detail.ui.StockDetailScreen
+import com.atride.asm.feature.glossary.ui.GlossaryScreen
 import com.atride.asm.feature.monitor.ui.MonitorScreen
 import com.atride.asm.feature.profile.ui.ProfileScreen
 import com.atride.asm.feature.profile.ui.SettingsScreen
@@ -44,6 +45,7 @@ fun NavHostController.navigateToTopLevel(destination: TopLevelDestination) {
 inline fun <reified T : AppRoute> NavHostController.navigateToTopLevelWithArgs(route: T) {
     popBackStack<AppRoute.StockDetail>(inclusive = true)
     popBackStack<AppRoute.Settings>(inclusive = true)
+    popBackStack<AppRoute.Glossary>(inclusive = true)
     popBackStack<AppRoute.Tasks>(inclusive = true)
     clearBackStack<T>()
 
@@ -72,6 +74,12 @@ private fun NavHostController.navigateToTasks(symbol: String? = null, prompt: St
 
 private fun NavHostController.navigateToSettings() {
     navigate(AppRoute.Settings) {
+        launchSingleTop = true
+    }
+}
+
+private fun NavHostController.navigateToGlossary() {
+    navigate(AppRoute.Glossary) {
         launchSingleTop = true
     }
 }
@@ -138,8 +146,23 @@ fun AppNavHost(
             ProfileScreen(
                 onNavigateToSettings = { navController.navigateToSettings() },
                 onNavigateToTasks = { navController.navigateToTasks() },
+                onNavigateToGlossary = { navController.navigateToGlossary() },
                 onNavigateToSimulation = { navController.navigateToTopLevel(TopLevelDestination.SIMULATION) },
                 onNavigateToWatchlist = { navController.navigateToTopLevel(TopLevelDestination.WATCHLIST) }
+            )
+        }
+
+        composable<AppRoute.Glossary>(
+            enterTransition = { fadeIn(animationSpec = tween(180)) },
+            exitTransition = { fadeOut(animationSpec = tween(150)) },
+            popEnterTransition = { fadeIn(animationSpec = tween(150)) },
+            popExitTransition = { fadeOut(animationSpec = tween(150)) }
+        ) {
+            GlossaryScreen(
+                onBack = { navController.popBackStack<AppRoute.Glossary>(inclusive = true) },
+                onAskAi = { prompt ->
+                    navController.navigateToTopLevelWithArgs(AppRoute.Analysis(prompt = prompt))
+                }
             )
         }
 

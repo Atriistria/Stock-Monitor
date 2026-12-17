@@ -210,6 +210,9 @@
     <string name="profile_row_models_unconfigured">未配置</string>
     <string name="profile_row_server_title">Agent 服务端连接</string>
     <string name="profile_row_server_subtitle">自主投研、定时巡检与模拟盘执行引擎</string>
+    <string name="profile_row_glossary_title">投资术语百科</string>
+    <string name="profile_row_glossary_subtitle">盘口、做多做空、做T、K线指标、排雷与风控全解</string>
+    <string name="profile_row_glossary_badge">%1$d 词</string>
     <string name="profile_row_settings_title">应用设置</string>
     <string name="profile_row_settings_subtitle">主题外观、多语言、涨跌配色与监控入口</string>
     <string name="profile_footer_version">StockMonitor v%1$s · Obsidian Pro</string>

@@ -185,6 +185,7 @@ fun StockMonitorApp() {
     val isSecondaryRoute = currentDestination?.hierarchy?.any {
         it.hasRoute(AppRoute.StockDetail::class) ||
             it.hasRoute(AppRoute.Settings::class) ||
+            it.hasRoute(AppRoute.Glossary::class) ||
             it.hasRoute(AppRoute.Tasks::class)
     } == true
 

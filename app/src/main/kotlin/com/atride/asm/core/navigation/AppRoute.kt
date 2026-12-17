@@ -33,6 +33,9 @@ sealed interface AppRoute {
     @Serializable
     data object Settings : AppRoute
 
+    @Serializable
+    data object Glossary : AppRoute
+
     /**
      * 监控任务页（已收拢为二级入口，可从「我的」「设置」或个股/盯盘/AI 的“创建监控”跳转进入）。
      */

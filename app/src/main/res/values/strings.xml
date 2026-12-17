@@ -210,6 +210,9 @@
     <string name="profile_row_models_unconfigured">Not configured</string>
     <string name="profile_row_server_title">Agent Server</string>
     <string name="profile_row_server_subtitle">Autonomous research &amp; paper execution engine</string>
+    <string name="profile_row_glossary_title">Market Glossary</string>
+    <string name="profile_row_glossary_subtitle">Long/short, intraday T+0, K-lines, filings &amp; risk</string>
+    <string name="profile_row_glossary_badge">%1$d terms</string>
     <string name="profile_row_settings_title">Settings</string>
     <string name="profile_row_settings_subtitle">Theme, language, quote colors &amp; alerts</string>
     <string name="profile_footer_version">StockMonitor v%1$s · Obsidian Pro</string>

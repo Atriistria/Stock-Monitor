@@ -60,6 +60,7 @@ import com.atride.asm.core.prefs.StockColorMode
 import com.atride.asm.core.prefs.ThemeMode
 import com.atride.asm.data.ai.AiProviderConfig
 import com.atride.asm.data.ai.LlmProviderDialect
+import com.atride.asm.feature.glossary.data.GlossaryCatalog
 import com.atride.asm.feature.profile.ProfileViewModel
 import com.atride.asm.feature.profile.model.AggregatedPaperSummary
 import com.atride.asm.feature.profile.model.ProfileLedgerTab
@@ -83,6 +84,8 @@ import com.atride.asm.ui.theme.BrandPrimaryContainer
 import com.atride.asm.ui.theme.CodeTextStyle
 import com.atride.asm.ui.theme.FintechTheme
 import com.atride.asm.ui.theme.HeroPriceStyle
+import com.atride.asm.ui.theme.MarketTagSz
+import com.atride.asm.ui.theme.MarketTagSzBg
 import com.atride.asm.ui.theme.NumericStyle
 import com.atride.asm.ui.theme.ScreenTitleStyle
 import com.atride.asm.ui.theme.StockNameStyle
@@ -95,6 +98,7 @@ import java.util.Locale
 fun ProfileScreen(
     onNavigateToSettings: () -> Unit,
     onNavigateToTasks: () -> Unit,
+    onNavigateToGlossary: () -> Unit = {},
     onNavigateToSimulation: () -> Unit,
     onNavigateToWatchlist: () -> Unit,
     viewModel: ProfileViewModel = koinViewModel()
@@ -118,6 +122,7 @@ fun ProfileScreen(
         onIntent = viewModel::sendIntent,
         onNavigateToSettings = onNavigateToSettings,
         onNavigateToTasks = onNavigateToTasks,
+        onNavigateToGlossary = onNavigateToGlossary,
         onNavigateToSimulation = onNavigateToSimulation,
         onNavigateToWatchlist = onNavigateToWatchlist,
         onFetchModels = viewModel::fetchAvailableModels
@@ -131,6 +136,7 @@ fun ProfileContent(
     onIntent: (ProfileUiIntent) -> Unit,
     onNavigateToSettings: () -> Unit,
     onNavigateToTasks: () -> Unit,
+    onNavigateToGlossary: () -> Unit = {},
     onNavigateToSimulation: () -> Unit,
     onNavigateToWatchlist: () -> Unit,
     onFetchModels: (suspend (apiKey: String, baseUrl: String, dialect: LlmProviderDialect) -> Result<List<String>>)? = null
@@ -219,6 +225,7 @@ fun ProfileContent(
                             state = state,
                             settingsSummary = settingsSummary,
                             onNavigateToTasks = onNavigateToTasks,
+                            onNavigateToGlossary = onNavigateToGlossary,
                             onOpenModels = { onIntent(ProfileUiIntent.OpenModelsDialog) },
                             onOpenServer = { onIntent(ProfileUiIntent.OpenServerDialog) },
                             onNavigateToSettings = onNavigateToSettings
@@ -264,6 +271,7 @@ fun ProfileContent(
                     state = state,
                     settingsSummary = settingsSummary,
                     onNavigateToTasks = onNavigateToTasks,
+                    onNavigateToGlossary = onNavigateToGlossary,
                     onOpenModels = { onIntent(ProfileUiIntent.OpenModelsDialog) },
                     onOpenServer = { onIntent(ProfileUiIntent.OpenServerDialog) },
                     onNavigateToSettings = onNavigateToSettings
@@ -1021,6 +1029,7 @@ private fun ProfileActionSections(
     state: ProfileUiState,
     settingsSummary: String,
     onNavigateToTasks: () -> Unit,
+    onNavigateToGlossary: () -> Unit,
     onOpenModels: () -> Unit,
     onOpenServer: () -> Unit,
     onNavigateToSettings: () -> Unit
@@ -1073,6 +1082,17 @@ private fun ProfileActionSections(
             },
             trailingDotColor = if (state.isServerOnline) colors.statusOk else colors.textMuted,
             onClick = onOpenServer
+        )
+        FintechHairline(modifier = Modifier.padding(start = 56.dp))
+        ProfileActionRow(
+            icon = AppIcons.MenuBook,
+            iconTint = MarketTagSz,
+            iconBg = MarketTagSzBg,
+            title = stringResource(R.string.profile_row_glossary_title),
+            subtitle = stringResource(R.string.profile_row_glossary_subtitle),
+            trailingText = stringResource(R.string.profile_row_glossary_badge, GlossaryCatalog.allTerms.size),
+            trailingDotColor = null,
+            onClick = onNavigateToGlossary
         )
         FintechHairline()
     }
