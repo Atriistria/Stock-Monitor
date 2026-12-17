@@ -1131,13 +1131,17 @@ private fun AutonomousDiscoveryLogSection(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            text = tr("AI 全市场自主选股与巡检日志", "AI Autonomous Screening & Inspection Log"),
+            text = tr("巡检选股日志", "Patrol & Screening Log"),
             style = StockNameStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
             color = colors.textPrimary
         )
 
         cycles.forEachIndexed { idx, cycle ->
             if (idx > 0) FintechHairline()
+            val (displayTime, baselineDate) = formatAutonomousCycleTime(
+                startedAt = cycle.startedAt,
+                tradeDate = cycle.tradeDate
+            )
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1146,12 +1150,15 @@ private fun AutonomousDiscoveryLogSection(
                 ) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
                     ) {
                         Text(
-                            text = cycle.tradeDate.ifBlank { cycle.startedAt.take(10) },
+                            text = displayTime,
                             style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                            color = colors.textPrimary
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Box(
                             modifier = Modifier
@@ -1162,7 +1169,8 @@ private fun AutonomousDiscoveryLogSection(
                             Text(
                                 text = cycle.defensiveStance.localizedLabel(),
                                 color = AiAccent,
-                                style = BadgeTextStyle.copy(fontSize = 10.sp)
+                                style = BadgeTextStyle.copy(fontSize = 10.sp),
+                                maxLines = 1
                             )
                         }
                     }
@@ -1175,7 +1183,21 @@ private fun AutonomousDiscoveryLogSection(
                     Text(
                         text = cycle.status.localizedLabel(),
                         style = BadgeTextStyle.copy(fontSize = 11.sp),
-                        color = statusColor
+                        color = statusColor,
+                        maxLines = 1
+                    )
+                }
+
+                if (baselineDate != null) {
+                    Text(
+                        text = tr(
+                            "盘中实时巡检 · 日线指标基准 $baselineDate",
+                            "Intraday run · EOD indicator base $baselineDate"
+                        ),
+                        style = CodeTextStyle.copy(fontSize = 10.5.sp),
+                        color = colors.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -1232,6 +1254,32 @@ private fun AutonomousDiscoveryLogSection(
             }
         }
     }
+}
+
+/**
+ * 格式化巡检日志展示时间：
+ * - 主时间优先展示实际执行时间（`YYYY-MM-DD HH:mm`，如 `2026-12-17 10:00`），避免盘中巡检误显示成昨日收盘日期；
+ * - 若盘中运行所引用的已收盘日线基准日（`tradeDate`）早于实际执行日期，返回该基准日作为辅助说明。
+ */
+internal fun formatAutonomousCycleTime(
+    startedAt: String,
+    tradeDate: String
+): Pair<String, String?> {
+    val cleanStart = startedAt.trim().replace('T', ' ')
+    val cleanTradeDate = tradeDate.trim()
+    val displayTime = when {
+        cleanStart.length >= 16 -> cleanStart.take(16)
+        cleanStart.length >= 10 -> cleanStart.take(10)
+        cleanTradeDate.isNotBlank() -> cleanTradeDate
+        else -> "--"
+    }
+    val runDate = cleanStart.take(10)
+    val baselineDate = if (cleanTradeDate.isNotBlank() && runDate.length == 10 && cleanTradeDate != runDate) {
+        cleanTradeDate
+    } else {
+        null
+    }
+    return displayTime to baselineDate
 }
 
 @Composable
