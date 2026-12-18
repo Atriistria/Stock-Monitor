@@ -16,6 +16,7 @@ import androidx.navigation.toRoute
 import com.atride.asm.feature.analysis.ui.AnalysisScreen
 import com.atride.asm.feature.detail.ui.StockDetailScreen
 import com.atride.asm.feature.glossary.ui.GlossaryScreen
+import com.atride.asm.feature.ledger.ui.PersonalLedgerScreen
 import com.atride.asm.feature.monitor.ui.MonitorScreen
 import com.atride.asm.feature.profile.ui.ProfileScreen
 import com.atride.asm.feature.profile.ui.SettingsScreen
@@ -46,6 +47,7 @@ inline fun <reified T : AppRoute> NavHostController.navigateToTopLevelWithArgs(r
     popBackStack<AppRoute.StockDetail>(inclusive = true)
     popBackStack<AppRoute.Settings>(inclusive = true)
     popBackStack<AppRoute.Glossary>(inclusive = true)
+    popBackStack<AppRoute.PersonalLedger>(inclusive = true)
     popBackStack<AppRoute.Tasks>(inclusive = true)
     clearBackStack<T>()
 
@@ -83,6 +85,12 @@ private fun NavHostController.navigateToSettings() {
 
 private fun NavHostController.navigateToGlossary() {
     navigate(AppRoute.Glossary) {
+        launchSingleTop = true
+    }
+}
+
+private fun NavHostController.navigateToPersonalLedger(openImport: Boolean = false) {
+    navigate(AppRoute.PersonalLedger(openImport = openImport)) {
         launchSingleTop = true
     }
 }
@@ -150,8 +158,27 @@ fun AppNavHost(
                 onNavigateToSettings = { navController.navigateToSettings() },
                 onNavigateToTasks = { navController.navigateToTasks() },
                 onNavigateToGlossary = { navController.navigateToGlossary() },
+                onNavigateToPersonalLedger = { openImport ->
+                    navController.navigateToPersonalLedger(openImport = openImport)
+                },
                 onNavigateToSimulation = { navController.navigateToTopLevel(TopLevelDestination.SIMULATION) },
                 onNavigateToWatchlist = { navController.navigateToTopLevel(TopLevelDestination.WATCHLIST) }
+            )
+        }
+
+        composable<AppRoute.PersonalLedger>(
+            enterTransition = { fadeIn(animationSpec = tween(180)) },
+            exitTransition = { fadeOut(animationSpec = tween(150)) },
+            popEnterTransition = { fadeIn(animationSpec = tween(150)) },
+            popExitTransition = { fadeOut(animationSpec = tween(150)) }
+        ) { backStackEntry ->
+            val route = backStackEntry.toRoute<AppRoute.PersonalLedger>()
+            PersonalLedgerScreen(
+                openImportOnLaunch = route.openImport,
+                onBack = { navController.popBackStack<AppRoute.PersonalLedger>(inclusive = true) },
+                onNavigateToStockDetail = { symbol, accountId ->
+                    navController.navigateToStockDetail(symbol = symbol, portfolioId = accountId)
+                }
             )
         }
 

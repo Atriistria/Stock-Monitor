@@ -71,6 +71,17 @@ object MarketFormatters {
         }
     }
 
+    fun formatSignedMoney(
+        amount: Double,
+        currencySymbol: String = "¥",
+        hideBalance: Boolean = false
+    ): String = formatMoney(
+        amount = amount,
+        currencySymbol = currencySymbol,
+        signed = true,
+        hideBalance = hideBalance
+    )
+
     fun formatPercent(pct: Double, signed: Boolean = true): String {
         if (abs(pct) < 0.005) return "0.00%"
         return if (signed && pct > 0.0) {

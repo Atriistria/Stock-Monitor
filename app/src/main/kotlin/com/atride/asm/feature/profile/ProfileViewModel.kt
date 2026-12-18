@@ -12,6 +12,7 @@ import com.atride.asm.data.ai.LlmProviderDialect
 import com.atride.asm.data.ai.LlmProviderProfile
 import com.atride.asm.data.repository.MonitorTaskRepository
 import com.atride.asm.data.repository.PaperTradingRepository
+import com.atride.asm.data.repository.PersonalLedgerRepository
 import com.atride.asm.data.repository.WatchlistRepository
 import com.atride.asm.feature.profile.model.AggregatedPaperSummary
 import com.atride.asm.feature.profile.model.ProfileUiEffect
@@ -25,7 +26,8 @@ class ProfileViewModel(
     private val watchlistRepository: WatchlistRepository,
     private val monitorTaskRepository: MonitorTaskRepository,
     private val paperTradingRepository: PaperTradingRepository,
-    private val agentServerApiClient: AgentServerApiClient
+    private val agentServerApiClient: AgentServerApiClient,
+    private val personalLedgerRepository: PersonalLedgerRepository? = null
 ) : BaseViewModel<ProfileUiState, ProfileUiIntent, ProfileUiEffect>(ProfileUiState()) {
 
     init {
@@ -50,11 +52,26 @@ class ProfileViewModel(
                 setState { copy(runningTaskCount = running, totalTaskCount = tasks.size) }
             }
         }
+        personalLedgerRepository?.let { ledgerRepo ->
+            viewModelScope.launch {
+                ledgerRepo.observeLedgerSummary().collect { summary ->
+                    setState { copy(personalLedgerSummary = summary) }
+                }
+            }
+            viewModelScope.launch {
+                ledgerRepo.refreshLiveQuotes()
+            }
+        }
     }
 
     override suspend fun handleIntent(intent: ProfileUiIntent) {
         when (intent) {
-            ProfileUiIntent.Refresh -> refreshRemoteTelemetry()
+            ProfileUiIntent.Refresh -> {
+                refreshRemoteTelemetry()
+                personalLedgerRepository?.let { ledgerRepo ->
+                    viewModelScope.launch { ledgerRepo.refreshLiveQuotes() }
+                }
+            }
             is ProfileUiIntent.SelectLedgerTab -> setState { copy(selectedLedgerTab = intent.tab) }
             ProfileUiIntent.OpenModelsDialog -> {
                 setState {

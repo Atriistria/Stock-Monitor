@@ -12,9 +12,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MonitorTaskEntity::class,
         MarketEventEntity::class,
         AnalysisMessageEntity::class,
-        StockDecisionEntity::class
+        StockDecisionEntity::class,
+        PersonalAccountEntity::class,
+        PersonalPositionEntity::class,
+        PersonalTradeEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class StockMonitorDatabase : RoomDatabase() {
@@ -24,6 +27,7 @@ abstract class StockMonitorDatabase : RoomDatabase() {
     abstract fun marketEventDao(): MarketEventDao
     abstract fun analysisMessageDao(): AnalysisMessageDao
     abstract fun stockDecisionDao(): StockDecisionDao
+    abstract fun personalLedgerDao(): PersonalLedgerDao
 
     companion object {
         /**
@@ -83,6 +87,73 @@ abstract class StockMonitorDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS `index_stock_decisions_symbol_isLatestForDate` " +
                         "ON `stock_decisions` (`symbol`, `isLatestForDate`)"
+                )
+            }
+        }
+
+        /**
+         * v2 -> v3：增量创建个人实盘账本 3 张表（personal_accounts / personal_positions / personal_trades），
+         * 完整保留既有自选股、监控任务、市场事件、对话与历史决策数据。
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `personal_accounts` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `cashBalance` REAL NOT NULL,
+                        `initialCapital` REAL NOT NULL,
+                        `commissionRate` REAL NOT NULL,
+                        `minCommission` REAL NOT NULL,
+                        `stampDutyRate` REAL NOT NULL,
+                        `transferFeeRate` REAL NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `personal_positions` (
+                        `accountId` TEXT NOT NULL,
+                        `symbol` TEXT NOT NULL,
+                        `secId` TEXT NOT NULL,
+                        `stockName` TEXT NOT NULL,
+                        `marketType` TEXT NOT NULL,
+                        `quantity` INTEGER NOT NULL,
+                        `availableQuantity` INTEGER NOT NULL,
+                        `averageCost` REAL NOT NULL,
+                        `lastBuyDate` TEXT NOT NULL,
+                        `lastPriceCache` REAL NOT NULL,
+                        `prevCloseCache` REAL NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`accountId`, `symbol`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `personal_trades` (
+                        `id` TEXT NOT NULL,
+                        `accountId` TEXT NOT NULL,
+                        `symbol` TEXT NOT NULL,
+                        `stockName` TEXT NOT NULL,
+                        `side` TEXT NOT NULL,
+                        `quantity` INTEGER NOT NULL,
+                        `price` REAL NOT NULL,
+                        `fee` REAL NOT NULL,
+                        `realizedPnl` REAL NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `tradeDate` TEXT NOT NULL,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_personal_trades_accountId_createdAtEpochMs` " +
+                        "ON `personal_trades` (`accountId`, `createdAtEpochMs`)"
                 )
             }
         }

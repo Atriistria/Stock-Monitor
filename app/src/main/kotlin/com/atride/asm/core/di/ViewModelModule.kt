@@ -2,6 +2,7 @@ package com.atride.asm.core.di
 
 import com.atride.asm.feature.analysis.AnalysisViewModel
 import com.atride.asm.feature.detail.StockDetailViewModel
+import com.atride.asm.feature.ledger.PersonalLedgerViewModel
 import com.atride.asm.feature.monitor.MonitorViewModel
 import com.atride.asm.feature.profile.ProfileViewModel
 import com.atride.asm.feature.simulation.SimulationViewModel
@@ -17,5 +18,6 @@ val viewModelModule = module {
     viewModel { TasksViewModel(get(), get(), get()) }
     viewModel { AnalysisViewModel(get(), get(), get(), get(), get()) }
     viewModel { StockDetailViewModel(get(), get(), get(), get(), get()) }
-    viewModel { ProfileViewModel(get(), get(), get(), get(), get(), get()) }
+    viewModel { ProfileViewModel(get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { PersonalLedgerViewModel(get(), get()) }
 }

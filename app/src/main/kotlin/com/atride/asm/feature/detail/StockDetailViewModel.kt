@@ -272,8 +272,25 @@ class StockDetailViewModel(
         stockJob = marketRepository.getStockDetail(symbol)
             .onEach { stock ->
                 setState {
+                    val livePx = stock?.currentPrice?.takeIf { it.isFinite() && it > 0.0 }
+                    val refreshedOverlays = if (livePx != null && holdingOverlays.any { it.isLive }) {
+                        holdingOverlays.map { ov ->
+                            if (!ov.isLive) ov else ov.copy(
+                                marketPrice = livePx,
+                                unrealizedPnl = (livePx - ov.averageCost) * ov.quantity,
+                                unrealizedPnlPct = if (ov.averageCost > 0.0) {
+                                    (livePx - ov.averageCost) / ov.averageCost * 100.0
+                                } else {
+                                    0.0
+                                }
+                            )
+                        }
+                    } else {
+                        holdingOverlays
+                    }
                     copy(
                         stock = stock,
+                        holdingOverlays = refreshedOverlays,
                         isLoading = false,
                         error = if (stock == null) trRuntime("未获取到 $symbol 的行情数据", "Quote unavailable for $symbol") else null
                     )
@@ -329,7 +346,23 @@ class StockDetailViewModel(
 
             fun publishIfCurrent(primaryPaperPos: com.atride.asm.core.model.PaperPosition? = currentState.heldPosition) {
                 if (currentState.symbol != symbol) return
-                val ordered = orderHoldingOverlays(collected, preferredAccountId = preferredPortfolioId)
+                val livePx = currentState.stock?.currentPrice?.takeIf { it.isFinite() && it > 0.0 }
+                val synced = if (livePx != null) {
+                    collected.map { ov ->
+                        if (!ov.isLive) ov else ov.copy(
+                            marketPrice = livePx,
+                            unrealizedPnl = (livePx - ov.averageCost) * ov.quantity,
+                            unrealizedPnlPct = if (ov.averageCost > 0.0) {
+                                (livePx - ov.averageCost) / ov.averageCost * 100.0
+                            } else {
+                                0.0
+                            }
+                        )
+                    }
+                } else {
+                    collected
+                }
+                val ordered = orderHoldingOverlays(synced, preferredAccountId = preferredPortfolioId)
                 val keepSelected = currentState.selectedHoldingAccountId?.takeIf { sel ->
                     ordered.any { it.accountId == sel }
                 }

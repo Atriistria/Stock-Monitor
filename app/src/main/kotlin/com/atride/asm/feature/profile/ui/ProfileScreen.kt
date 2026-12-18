@@ -54,6 +54,7 @@ import com.atride.asm.R
 import com.atride.asm.core.adaptive.AppWindowInfo
 import com.atride.asm.core.adaptive.rememberAppWindowInfo
 import com.atride.asm.core.format.MarketFormatters
+import com.atride.asm.core.model.PersonalLedgerSummary
 import com.atride.asm.core.prefs.AppLanguage
 import com.atride.asm.core.prefs.LocalAppPreferencesController
 import com.atride.asm.core.prefs.StockColorMode
@@ -75,6 +76,7 @@ import com.atride.asm.ui.component.FintechHairline
 import com.atride.asm.ui.component.LlmProfilesManagerDialog
 import com.atride.asm.ui.component.PercentChangePill
 import com.atride.asm.ui.component.fintechRowClickable
+import com.atride.asm.ui.i18n.tr
 import com.atride.asm.ui.theme.AiAccent
 import com.atride.asm.ui.theme.AiAccentContainer
 import com.atride.asm.ui.theme.AppIcons
@@ -99,6 +101,7 @@ fun ProfileScreen(
     onNavigateToSettings: () -> Unit,
     onNavigateToTasks: () -> Unit,
     onNavigateToGlossary: () -> Unit = {},
+    onNavigateToPersonalLedger: (openImport: Boolean) -> Unit = {},
     onNavigateToSimulation: () -> Unit,
     onNavigateToWatchlist: () -> Unit,
     viewModel: ProfileViewModel = koinViewModel()
@@ -123,6 +126,7 @@ fun ProfileScreen(
         onNavigateToSettings = onNavigateToSettings,
         onNavigateToTasks = onNavigateToTasks,
         onNavigateToGlossary = onNavigateToGlossary,
+        onNavigateToPersonalLedger = onNavigateToPersonalLedger,
         onNavigateToSimulation = onNavigateToSimulation,
         onNavigateToWatchlist = onNavigateToWatchlist,
         onFetchModels = viewModel::fetchAvailableModels
@@ -137,6 +141,7 @@ fun ProfileContent(
     onNavigateToSettings: () -> Unit,
     onNavigateToTasks: () -> Unit,
     onNavigateToGlossary: () -> Unit = {},
+    onNavigateToPersonalLedger: (openImport: Boolean) -> Unit = {},
     onNavigateToSimulation: () -> Unit,
     onNavigateToWatchlist: () -> Unit,
     onFetchModels: (suspend (apiKey: String, baseUrl: String, dialect: LlmProviderDialect) -> Result<List<String>>)? = null
@@ -189,13 +194,15 @@ fun ProfileContent(
                         PortfolioVaultCard(
                             selectedTab = state.selectedLedgerTab,
                             summary = state.paperSummary,
+                            personalSummary = state.personalLedgerSummary,
                             isServerOnline = state.isServerOnline,
                             isCheckingServer = state.isCheckingServer,
                             hideBalance = hideBalance,
                             onSelectTab = { onIntent(ProfileUiIntent.SelectLedgerTab(it)) },
                             onRefresh = { onIntent(ProfileUiIntent.Refresh) },
                             onOpenSimulation = onNavigateToSimulation,
-                            onOpenServerConfig = { onIntent(ProfileUiIntent.OpenServerDialog) }
+                            onOpenServerConfig = { onIntent(ProfileUiIntent.OpenServerDialog) },
+                            onOpenPersonalLedger = onNavigateToPersonalLedger
                         )
                         WorkspaceKpiStrip(
                             watchlistCount = state.watchlistCount,
@@ -248,13 +255,15 @@ fun ProfileContent(
                     PortfolioVaultCard(
                         selectedTab = state.selectedLedgerTab,
                         summary = state.paperSummary,
+                        personalSummary = state.personalLedgerSummary,
                         isServerOnline = state.isServerOnline,
                         isCheckingServer = state.isCheckingServer,
                         hideBalance = hideBalance,
                         onSelectTab = { onIntent(ProfileUiIntent.SelectLedgerTab(it)) },
                         onRefresh = { onIntent(ProfileUiIntent.Refresh) },
                         onOpenSimulation = onNavigateToSimulation,
-                        onOpenServerConfig = { onIntent(ProfileUiIntent.OpenServerDialog) }
+                        onOpenServerConfig = { onIntent(ProfileUiIntent.OpenServerDialog) },
+                        onOpenPersonalLedger = onNavigateToPersonalLedger
                     )
                     WorkspaceKpiStrip(
                         watchlistCount = state.watchlistCount,
@@ -412,13 +421,15 @@ private fun ProfileTopBar(
 private fun PortfolioVaultCard(
     selectedTab: ProfileLedgerTab,
     summary: AggregatedPaperSummary,
+    personalSummary: PersonalLedgerSummary,
     isServerOnline: Boolean,
     isCheckingServer: Boolean,
     hideBalance: Boolean,
     onSelectTab: (ProfileLedgerTab) -> Unit,
     onRefresh: () -> Unit,
     onOpenSimulation: () -> Unit,
-    onOpenServerConfig: () -> Unit
+    onOpenServerConfig: () -> Unit,
+    onOpenPersonalLedger: (openImport: Boolean) -> Unit
 ) {
     val colors = FintechTheme.colors
     val sheenBrush = Brush.verticalGradient(
@@ -436,7 +447,7 @@ private fun PortfolioVaultCard(
             .background(sheenBrush)
             .border(0.5.dp, colors.hairline, RoundedCornerShape(12.dp))
     ) {
-        // Vault 顶部切换条：模拟汇总 | 实盘账本（预留）
+        // Vault 顶部切换条：模拟汇总 | 实盘账本
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -459,27 +470,30 @@ private fun PortfolioVaultCard(
                     selected = selectedTab == ProfileLedgerTab.PAPER,
                     onClick = { onSelectTab(ProfileLedgerTab.PAPER) }
                 )
+                val liveBadge = if (personalSummary.positions.isNotEmpty()) {
+                    personalSummary.positions.size.toString()
+                } else {
+                    tr("本地", "Local")
+                }
                 LedgerPillTab(
                     label = stringResource(R.string.profile_ledger_live),
-                    badge = stringResource(R.string.profile_ledger_live_soon),
+                    badge = liveBadge,
                     selected = selectedTab == ProfileLedgerTab.LIVE_RESERVED,
                     onClick = { onSelectTab(ProfileLedgerTab.LIVE_RESERVED) }
                 )
             }
 
-            if (selectedTab == ProfileLedgerTab.PAPER) {
-                IconButton(
-                    onClick = onRefresh,
-                    enabled = !isCheckingServer,
-                    modifier = Modifier.size(30.dp)
-                ) {
-                    Icon(
-                        imageVector = AppIcons.Refresh,
-                        contentDescription = stringResource(R.string.common_refresh),
-                        tint = if (isCheckingServer) colors.textMuted else colors.textSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+            IconButton(
+                onClick = onRefresh,
+                enabled = !isCheckingServer,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(
+                    imageVector = AppIcons.Refresh,
+                    contentDescription = stringResource(R.string.common_refresh),
+                    tint = if (isCheckingServer) colors.textMuted else colors.textSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
 
@@ -499,7 +513,12 @@ private fun PortfolioVaultCard(
                     )
                 }
                 ProfileLedgerTab.LIVE_RESERVED -> {
-                    ReservedLiveLedgerBody()
+                    PersonalLiveLedgerVaultBody(
+                        summary = personalSummary,
+                        hideBalance = hideBalance,
+                        onOpenLedger = { onOpenPersonalLedger(false) },
+                        onOpenImport = { onOpenPersonalLedger(true) }
+                    )
                 }
             }
         }
@@ -774,66 +793,224 @@ private fun PaperLedgerVaultBody(
 }
 
 @Composable
-private fun ReservedLiveLedgerBody() {
+private fun PersonalLiveLedgerVaultBody(
+    summary: PersonalLedgerSummary,
+    hideBalance: Boolean,
+    onOpenLedger: () -> Unit,
+    onOpenImport: () -> Unit
+) {
     val colors = FintechTheme.colors
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+    if (!summary.hasConfiguredLedger) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(BrandPrimaryContainer)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = AppIcons.AccountBalance,
-                    contentDescription = null,
-                    tint = BrandPrimary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(BrandPrimaryContainer)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.AccountBalance,
+                        contentDescription = null,
+                        tint = BrandPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Text(
                         text = stringResource(R.string.profile_live_ledger_title),
                         style = StockNameStyle.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
                         color = colors.textPrimary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        overflow = TextOverflow.Ellipsis
                     )
+                    Text(
+                        text = tr(
+                            "纯本机存储，支持持仓截图离线 OCR 一键识别或手动只填 3 个数建账；录入后 K 线与分时图自动画实盘成本线。",
+                            "Stored locally on device. Import via offline screenshot OCR or manual entry to enable live cost lines on all charts."
+                        ),
+                        style = CodeTextStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
+                        color = colors.textSecondary
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(MarketTagSzBg)
+                        .border(0.5.dp, MarketTagSz.copy(alpha = 0.65f), RoundedCornerShape(7.dp))
+                        .clickable(onClick = onOpenImport),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = tr("截图 OCR 导入", "OCR Screenshot"),
+                        style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                        color = MarketTagSz
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(BrandPrimaryContainer)
+                        .border(0.5.dp, BrandPrimary.copy(alpha = 0.65f), RoundedCornerShape(7.dp))
+                        .clickable(onClick = onOpenLedger),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = tr("手动录入建账", "Manual Entry"),
+                        style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                        color = BrandPrimary
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    val animatedExposure by animateFloatAsState(
+        targetValue = (summary.exposureRatioPct / 100.0).toFloat().coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 420),
+        label = "live_exposure_bar"
+    )
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "${summary.account.name.ifBlank { tr("个人实盘总资产", "Live Equity") }} (CNY)",
+                style = CodeTextStyle.copy(fontSize = 11.sp),
+                color = colors.textSecondary
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = MarketFormatters.formatMoney(summary.totalEquity, hideBalance = hideBalance),
+                    style = HeroPriceStyle.copy(fontSize = 30.sp, lineHeight = 34.sp),
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (summary.positions.isNotEmpty()) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    PercentChangePill(
+                        changeRatePct = summary.totalUnrealizedPnlPct,
+                        isRedUp = colors.isRedUp
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("今日", "Today"), style = CodeTextStyle.copy(fontSize = 11.sp), color = colors.textMuted)
+                    Text(
+                        text = MarketFormatters.formatSignedMoney(summary.todayPnl, hideBalance = hideBalance),
+                        style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                        color = if (hideBalance) colors.textSecondary else colors.quoteColor(summary.todayPnl)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(tr("浮盈", "P&L"), style = CodeTextStyle.copy(fontSize = 11.sp), color = colors.textMuted)
+                    Text(
+                        text = MarketFormatters.formatSignedMoney(summary.totalUnrealizedPnl, hideBalance = hideBalance),
+                        style = NumericStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                        color = if (hideBalance) colors.textSecondary else colors.quoteColor(summary.totalUnrealizedPnl)
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.profile_exposure_ratio),
+                        style = CodeTextStyle.copy(fontSize = 10.5.sp),
+                        color = colors.textMuted
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%.1f%%", summary.exposureRatioPct),
+                        style = CodeTextStyle.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
+                        color = BrandPrimary
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(colors.bgInteractive)
+                ) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(WarningContainer)
-                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.profile_live_ledger_tag),
-                            style = BadgeTextStyle.copy(fontSize = 9.sp),
-                            color = WarningAmber,
-                            maxLines = 1
-                        )
-                    }
+                            .fillMaxWidth(animatedExposure)
+                            .fillMaxHeight()
+                            .background(BrandPrimary)
+                    )
                 }
-                Text(
-                    text = stringResource(R.string.profile_live_ledger_desc),
-                    style = CodeTextStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
-                    color = colors.textSecondary
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .padding(top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                VaultMetricCell(
+                    label = stringResource(R.string.profile_position_value),
+                    value = MarketFormatters.formatMoney(summary.totalPositionValue, hideBalance = hideBalance),
+                    modifier = Modifier.weight(1f)
+                )
+                VerticalDivider(thickness = 0.5.dp, color = colors.hairline, modifier = Modifier.padding(vertical = 4.dp))
+                VaultMetricCell(
+                    label = stringResource(R.string.profile_available_cash),
+                    value = MarketFormatters.formatMoney(summary.account.cashBalance, hideBalance = hideBalance),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 10.dp)
+                )
+                VerticalDivider(thickness = 0.5.dp, color = colors.hairline, modifier = Modifier.padding(vertical = 4.dp))
+                VaultMetricCell(
+                    label = stringResource(R.string.sim_subtab_positions),
+                    value = stringResource(R.string.profile_positions_count, summary.positions.size),
+                    modifier = Modifier
+                        .weight(0.75f)
+                        .padding(start = 10.dp)
                 )
             }
         }
@@ -843,39 +1020,34 @@ private fun ReservedLiveLedgerBody() {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(IntrinsicSize.Min)
-                .padding(vertical = 2.dp),
+                .clickable(onClick = onOpenLedger)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            VaultMetricCell(
-                label = stringResource(R.string.profile_total_assets),
-                value = "--",
+            Text(
+                text = tr("记买卖 / 截图导入 / 校准资金与持仓", "Record trades · OCR import · Calibrate"),
+                style = CodeTextStyle.copy(fontSize = 11.sp),
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            VerticalDivider(
-                thickness = 0.5.dp,
-                color = colors.hairline,
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
-            VaultMetricCell(
-                label = stringResource(R.string.profile_position_value),
-                value = "--",
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 10.dp)
-            )
-            VerticalDivider(
-                thickness = 0.5.dp,
-                color = colors.hairline,
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
-            VaultMetricCell(
-                label = stringResource(R.string.profile_available_cash),
-                value = "--",
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 10.dp)
-            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = tr("进入实盘账本", "Open Ledger"),
+                    style = NumericStyle.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                    color = BrandPrimary,
+                    maxLines = 1
+                )
+                Icon(
+                    imageVector = AppIcons.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = BrandPrimary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }

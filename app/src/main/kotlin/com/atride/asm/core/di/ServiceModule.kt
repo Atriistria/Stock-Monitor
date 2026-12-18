@@ -10,7 +10,9 @@ import com.atride.asm.data.decision.DecisionModelClient
 import com.atride.asm.data.decision.DecisionStore
 import com.atride.asm.data.decision.DeepSeekDecisionModelClient
 import com.atride.asm.data.repository.RoomDecisionStore
+import com.atride.asm.feature.ledger.ocr.OnDeviceBrokerOcrImporter
 import io.ktor.client.HttpClient
+import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.module
 
 val serviceModule = module {
@@ -39,4 +41,5 @@ val serviceModule = module {
             decisionStore = get()
         )
     }
+    single { OnDeviceBrokerOcrImporter(context = androidContext(), apiService = get()) }
 }

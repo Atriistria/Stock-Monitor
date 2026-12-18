@@ -12,7 +12,10 @@ val databaseModule = module {
             StockMonitorDatabase::class.java,
             "stock_monitor.db"
         )
-            .addMigrations(StockMonitorDatabase.MIGRATION_1_2)
+            .addMigrations(
+                StockMonitorDatabase.MIGRATION_1_2,
+                StockMonitorDatabase.MIGRATION_2_3
+            )
             .fallbackToDestructiveMigration(true)
             .build()
     }
@@ -22,4 +25,5 @@ val databaseModule = module {
     single { get<StockMonitorDatabase>().marketEventDao() }
     single { get<StockMonitorDatabase>().analysisMessageDao() }
     single { get<StockMonitorDatabase>().stockDecisionDao() }
+    single { get<StockMonitorDatabase>().personalLedgerDao() }
 }

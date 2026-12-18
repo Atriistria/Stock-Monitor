@@ -186,6 +186,7 @@ fun StockMonitorApp() {
         it.hasRoute(AppRoute.StockDetail::class) ||
             it.hasRoute(AppRoute.Settings::class) ||
             it.hasRoute(AppRoute.Glossary::class) ||
+            it.hasRoute(AppRoute.PersonalLedger::class) ||
             it.hasRoute(AppRoute.Tasks::class)
     } == true
 

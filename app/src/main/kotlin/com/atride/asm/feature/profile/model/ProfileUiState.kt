@@ -1,6 +1,7 @@
 package com.atride.asm.feature.profile.model
 
 import androidx.compose.runtime.Immutable
+import com.atride.asm.core.model.PersonalLedgerSummary
 import com.atride.asm.core.mvi.UiState
 import com.atride.asm.data.ai.AiProviderConfig
 
@@ -33,6 +34,7 @@ data class ProfileUiState(
     val runningTaskCount: Int = 0,
     val totalTaskCount: Int = 0,
     val paperSummary: AggregatedPaperSummary = AggregatedPaperSummary(),
+    val personalLedgerSummary: PersonalLedgerSummary = PersonalLedgerSummary(),
     val boundPortfolioNamesByProfileId: Map<String, List<String>> = emptyMap(),
     val isServerOnline: Boolean = false,
     val isCheckingServer: Boolean = false,
