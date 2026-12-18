@@ -60,8 +60,11 @@ inline fun <reified T : AppRoute> NavHostController.navigateToTopLevelWithArgs(r
     }
 }
 
-private fun NavHostController.navigateToStockDetail(symbol: String) {
-    navigate(AppRoute.StockDetail(symbol)) {
+private fun NavHostController.navigateToStockDetail(
+    symbol: String,
+    portfolioId: String? = null
+) {
+    navigate(AppRoute.StockDetail(symbol = symbol, portfolioId = portfolioId)) {
         launchSingleTop = true
     }
 }
@@ -125,8 +128,8 @@ fun AppNavHost(
 
         composable<AppRoute.Simulation> {
             SimulationScreen(
-                onNavigateToDetail = { symbol ->
-                    navController.navigateToStockDetail(symbol)
+                onNavigateToDetail = { symbol, portfolioId ->
+                    navController.navigateToStockDetail(symbol = symbol, portfolioId = portfolioId)
                 }
             )
         }
@@ -201,6 +204,7 @@ fun AppNavHost(
             val route = backStackEntry.toRoute<AppRoute.StockDetail>()
             StockDetailScreen(
                 symbol = route.symbol,
+                portfolioId = route.portfolioId,
                 onBack = {
                     navController.popBackStack<AppRoute.StockDetail>(inclusive = true)
                 },

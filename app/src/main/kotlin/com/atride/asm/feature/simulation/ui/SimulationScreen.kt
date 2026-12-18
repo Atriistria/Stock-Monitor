@@ -131,7 +131,7 @@ import java.util.Locale
 
 @Composable
 fun SimulationScreen(
-    onNavigateToDetail: (String) -> Unit,
+    onNavigateToDetail: (symbol: String, portfolioId: String?) -> Unit,
     viewModel: SimulationViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -143,7 +143,7 @@ fun SimulationScreen(
                 is SimulationUiEffect.ShowToast -> {
                     Toast.makeText(context, effect.message, Toast.LENGTH_LONG).show()
                 }
-                is SimulationUiEffect.NavigateToDetail -> onNavigateToDetail(effect.symbol)
+                is SimulationUiEffect.NavigateToDetail -> onNavigateToDetail(effect.symbol, effect.portfolioId)
             }
         }
     }

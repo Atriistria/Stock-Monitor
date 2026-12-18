@@ -46,7 +46,10 @@ sealed interface AppRoute {
     ) : AppRoute
 
     @Serializable
-    data class StockDetail(val symbol: String) : AppRoute
+    data class StockDetail(
+        val symbol: String,
+        val portfolioId: String? = null
+    ) : AppRoute
 }
 
 enum class TopLevelDestination(

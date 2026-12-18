@@ -128,7 +128,12 @@ class SimulationViewModel(
             is SimulationUiIntent.OpenOrderDetail -> openOrderDetail(intent.orderId)
             SimulationUiIntent.CloseOrderDetail -> setState { copy(selectedOrderDetail = null) }
             is SimulationUiIntent.CancelPendingOrder -> cancelOrder(intent.orderId)
-            is SimulationUiIntent.OpenStockDetail -> sendEffect(SimulationUiEffect.NavigateToDetail(intent.symbol))
+            is SimulationUiIntent.OpenStockDetail -> sendEffect(
+                SimulationUiEffect.NavigateToDetail(
+                    symbol = intent.symbol,
+                    portfolioId = currentState.dashboard?.portfolio?.id ?: currentState.selectedPortfolioId
+                )
+            )
             is SimulationUiIntent.QuickAddLlmProfile -> quickAddLlmProfile(intent.profile, intent.makeDefault)
             is SimulationUiIntent.TestQuickLlmProfile -> testQuickLlmProfile(intent.profile)
             SimulationUiIntent.ClearQuickLlmTestState -> setState {

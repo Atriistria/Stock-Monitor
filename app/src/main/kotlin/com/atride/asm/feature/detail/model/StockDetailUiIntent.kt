@@ -6,13 +6,18 @@ import com.atride.asm.core.mvi.UiIntent
 import java.io.File
 
 sealed interface StockDetailUiIntent : UiIntent {
-    data class Load(val symbol: String) : StockDetailUiIntent
+    data class Load(
+        val symbol: String,
+        val preferredPortfolioId: String? = null
+    ) : StockDetailUiIntent
+    data class SelectHoldingAccount(val accountId: String) : StockDetailUiIntent
     data class SelectPeriod(val period: ChartPeriod) : StockDetailUiIntent
     data class SelectBottomSection(val section: DetailBottomSection) : StockDetailUiIntent
     data object RefreshAnnouncements : StockDetailUiIntent
     data class OpenAnnouncementDocument(val item: StockAnnouncementItem, val cacheDir: File) : StockDetailUiIntent
     data object CloseAnnouncementDocument : StockDetailUiIntent
     data class AskAiAboutAnnouncement(val item: StockAnnouncementItem) : StockDetailUiIntent
+    data class AskAiAboutChartGuide(val prompt: String) : StockDetailUiIntent
     data object ToggleWatch : StockDetailUiIntent
     data object CreateTask : StockDetailUiIntent
     data object AskAi : StockDetailUiIntent

@@ -200,10 +200,17 @@ fun KlineChart(
     isRedUp: Boolean,
     modifier: Modifier = Modifier,
     costPrice: Double? = null,
+    costAccentColor: Color = WarningAmber,
+    costLabelPrefix: String? = null,
+    supportPrice: Double? = null,
+    resistancePrice: Double? = null,
+    showStructureOverlay: Boolean = false,
     onScrubCandleChange: (CandleBar?) -> Unit = {}
 ) {
     val colors = FintechTheme.colors
-    val costPrefix = tr("成本", "Cost")
+    val costPrefix = costLabelPrefix ?: tr("成本", "Cost")
+    val supportPrefix = tr("支撑", "Sup")
+    val resistancePrefix = tr("压力", "Res")
     if (candles.isEmpty()) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Text(
@@ -307,6 +314,14 @@ fun KlineChart(
     if (validCostPrice != null && validCostPrice in (rawMin * 0.78)..(rawMax * 1.22)) {
         if (validCostPrice > rawMax) rawMax = validCostPrice
         if (validCostPrice < rawMin) rawMin = validCostPrice
+    }
+    val validSupportPrice = if (showStructureOverlay) supportPrice?.takeIf { it.isFinite() && it > 0.0 } else null
+    val validResistancePrice = if (showStructureOverlay) resistancePrice?.takeIf { it.isFinite() && it > 0.0 } else null
+    if (validSupportPrice != null && validSupportPrice in (rawMin * 0.85)..(rawMax * 1.15)) {
+        if (validSupportPrice < rawMin) rawMin = validSupportPrice
+    }
+    if (validResistancePrice != null && validResistancePrice in (rawMin * 0.85)..(rawMax * 1.15)) {
+        if (validResistancePrice > rawMax) rawMax = validResistancePrice
     }
     val rawRange = (rawMax - rawMin).coerceAtLeast(rawMax * 0.006).coerceAtLeast(0.01)
     val maxPrice = rawMax + rawRange * 0.09
@@ -570,11 +585,13 @@ fun KlineChart(
                     drawExtremeCallout(troughLocalIdx, troughPrice, isPeak = false)
                 }
 
-                // --- D2. 模拟持仓成本虚线参考位（左侧浮签） ---
+                // --- D2. 持仓成本虚线参考位（支持个人实盘与模拟多账户，左侧浮签） ---
+                var drawnCostY: Float? = null
                 if (validCostPrice != null && validCostPrice in minPrice..maxPrice) {
                     val costY = priceToY(validCostPrice).coerceIn(mainTop + 8.dp.toPx(), mainBottom - 8.dp.toPx())
+                    drawnCostY = costY
                     drawLine(
-                        color = WarningAmber.copy(alpha = 0.78f),
+                        color = costAccentColor.copy(alpha = 0.78f),
                         start = Offset(0f, costY),
                         end = Offset(width, costY),
                         strokeWidth = 0.9.dp.toPx(),
@@ -586,7 +603,7 @@ fun KlineChart(
                     val pillW = costLayout.size.width + padH * 2
                     val pillH = costLayout.size.height + padV * 2
                     drawRoundRect(
-                        color = WarningAmber,
+                        color = costAccentColor,
                         topLeft = Offset(3.dp.toPx(), costY - pillH / 2f),
                         size = Size(pillW, pillH),
                         cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
@@ -595,6 +612,44 @@ fun KlineChart(
                         textLayoutResult = costLayout,
                         topLeft = Offset(3.dp.toPx() + padH, costY - costLayout.size.height / 2f)
                     )
+                }
+
+                // --- D3. K 线图解支撑 / 压力参考虚线（仅开启图解标注时绘制，自动避让成本浮签） ---
+                fun drawStructureGuideLine(price: Double?, prefix: String, guideColor: Color) {
+                    if (price == null || price !in minPrice..maxPrice) return
+                    val gy = priceToY(price).coerceIn(mainTop + 9.dp.toPx(), mainBottom - 9.dp.toPx())
+                    drawLine(
+                        color = guideColor.copy(alpha = 0.68f),
+                        start = Offset(0f, gy),
+                        end = Offset(width, gy),
+                        strokeWidth = 0.85.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 5f), 0f)
+                    )
+                    val layout = textMeasurer.measure("$prefix ${fmtP(price)}", pillLabelStyle)
+                    val padH = 4.dp.toPx()
+                    val padV = 1.5.dp.toPx()
+                    val pillW = layout.size.width + padH * 2
+                    val pillH = layout.size.height + padV * 2
+                    val nearCostLeft = drawnCostY != null && abs(gy - drawnCostY!!) < 16.dp.toPx()
+                    val leftX = if (nearCostLeft) {
+                        (width - pillW - 4.dp.toPx()).coerceAtLeast(3.dp.toPx())
+                    } else {
+                        3.dp.toPx()
+                    }
+                    drawRoundRect(
+                        color = guideColor.copy(alpha = 0.9f),
+                        topLeft = Offset(leftX, gy - pillH / 2f),
+                        size = Size(pillW, pillH),
+                        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                    )
+                    drawText(
+                        textLayoutResult = layout,
+                        topLeft = Offset(leftX + padH, gy - layout.size.height / 2f)
+                    )
+                }
+                if (showStructureOverlay) {
+                    drawStructureGuideLine(validSupportPrice, supportPrefix, MarketTagSz)
+                    drawStructureGuideLine(validResistancePrice, resistancePrefix, AiAccent)
                 }
 
                 // --- E. 最新收盘虚线与右侧价签（仅在最新 K 线可见且未拖查价时显示） ---

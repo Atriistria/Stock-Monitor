@@ -9,7 +9,9 @@ import com.atride.asm.core.model.Stock
 import com.atride.asm.core.model.StockAnnouncementDigest
 import com.atride.asm.core.model.StockAnnouncementItem
 import com.atride.asm.core.model.StockDecision
+import com.atride.asm.core.model.StockHoldingOverlay
 import com.atride.asm.core.model.TrendSeries
+import com.atride.asm.core.model.toHoldingOverlay
 import com.atride.asm.core.mvi.UiState
 
 enum class ChartPeriod(val label: String) {
@@ -22,6 +24,7 @@ enum class ChartPeriod(val label: String) {
 
 enum class DetailBottomSection(val label: String) {
     AI_DECISION("AI 决策"),
+    KLINE_GUIDE("K 线图解"),
     ANNOUNCEMENTS("公告排雷")
 }
 
@@ -32,6 +35,8 @@ data class StockDetailUiState(
     val isLoading: Boolean = true,
     val isWatched: Boolean = false,
     val heldPosition: PaperPosition? = null,
+    val holdingOverlays: List<StockHoldingOverlay> = emptyList(),
+    val selectedHoldingAccountId: String? = null,
     val selectedPeriod: ChartPeriod = ChartPeriod.DAILY,
     val selectedBottomSection: DetailBottomSection = DetailBottomSection.AI_DECISION,
     val isChartLoading: Boolean = false,
@@ -54,4 +59,11 @@ data class StockDetailUiState(
     val isHistoryDialogVisible: Boolean = false,
     val isRerunDialogVisible: Boolean = false,
     val error: String? = null
-) : UiState
+) : UiState {
+    /** 当前激活展示在顶部成本条与 K 线/分时画布上的持仓叠加项（统一兼容实盘与多模拟账户） */
+    val activeHolding: StockHoldingOverlay?
+        get() = holdingOverlays.firstOrNull { it.accountId == selectedHoldingAccountId }
+            ?: holdingOverlays.firstOrNull()
+            ?: heldPosition?.takeIf { it.quantity > 0 && it.averageCost > 0.0 }
+                ?.toHoldingOverlay(accountId = "default", accountName = "")
+}

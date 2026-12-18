@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -35,7 +36,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.atride.asm.core.model.TrendPoint
@@ -47,6 +50,7 @@ import com.atride.asm.ui.i18n.tr
 import com.atride.asm.ui.theme.CodeTextStyle
 import com.atride.asm.ui.theme.FintechTheme
 import com.atride.asm.ui.theme.NumericStyle
+import com.atride.asm.ui.theme.WarningAmber
 import java.util.Locale
 import kotlin.math.abs
 
@@ -62,9 +66,17 @@ fun IntradayChart(
     isFiveDay: Boolean,
     isRedUp: Boolean,
     modifier: Modifier = Modifier,
+    costPrice: Double? = null,
+    costAccentColor: Color = WarningAmber,
+    costLabelPrefix: String? = null,
     onScrubPointChange: (TrendPoint?) -> Unit = {}
 ) {
     val colors = FintechTheme.colors
+    val costPrefix = costLabelPrefix ?: tr("成本", "Cost")
+    val textMeasurer = rememberTextMeasurer()
+    val costPillStyle = remember {
+        CodeTextStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+    }
     val points = series.points
     if (points.isEmpty()) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
@@ -255,6 +267,35 @@ fun IntradayChart(
                     color = priceLineColor,
                     style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
+
+                // 持仓成本参考虚线（仅当成本位于当前分时纵轴区间内时绘制，避免破坏昨收居中比例）
+                val validCostPrice = costPrice?.takeIf { it.isFinite() && it > 0.0 }
+                if (validCostPrice != null && validCostPrice in bottomPrice..topPrice) {
+                    val costY = priceToY(validCostPrice).coerceIn(10.dp.toPx(), mainHeight - 10.dp.toPx())
+                    drawLine(
+                        color = costAccentColor.copy(alpha = 0.78f),
+                        start = Offset(0f, costY),
+                        end = Offset(width, costY),
+                        strokeWidth = 0.85.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 5f), 0f)
+                    )
+                    val costText = "$costPrefix ${String.format(Locale.US, "%.2f", validCostPrice)}"
+                    val costLayout = textMeasurer.measure(costText, costPillStyle)
+                    val padH = 4.dp.toPx()
+                    val padV = 1.5.dp.toPx()
+                    val pillW = costLayout.size.width + padH * 2
+                    val pillH = costLayout.size.height + padV * 2
+                    drawRoundRect(
+                        color = costAccentColor,
+                        topLeft = Offset(3.dp.toPx(), costY - pillH / 2f),
+                        size = Size(pillW, pillH),
+                        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                    )
+                    drawText(
+                        textLayoutResult = costLayout,
+                        topLeft = Offset(3.dp.toPx() + padH, costY - costLayout.size.height / 2f)
+                    )
+                }
 
                 // 底部 22% 成交量副图
                 val maxVol = points.maxOf { it.volume }.coerceAtLeast(1L)

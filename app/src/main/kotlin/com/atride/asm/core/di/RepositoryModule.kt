@@ -4,12 +4,14 @@ import com.atride.asm.data.repository.AnalysisRepository
 import com.atride.asm.data.repository.AnalysisRepositoryImpl
 import com.atride.asm.data.repository.DecisionRepository
 import com.atride.asm.data.repository.DecisionRepositoryImpl
+import com.atride.asm.data.repository.EmptyPersonalPositionProvider
 import com.atride.asm.data.repository.MarketRepository
 import com.atride.asm.data.repository.MarketRepositoryImpl
 import com.atride.asm.data.repository.MonitorTaskRepository
 import com.atride.asm.data.repository.MonitorTaskRepositoryImpl
 import com.atride.asm.data.repository.PaperTradingRepository
 import com.atride.asm.data.repository.PaperTradingRepositoryImpl
+import com.atride.asm.data.repository.PersonalPositionProvider
 import com.atride.asm.data.repository.WatchlistRepository
 import com.atride.asm.data.repository.WatchlistRepositoryImpl
 import org.koin.dsl.module
@@ -21,4 +23,5 @@ val repositoryModule = module {
     single<AnalysisRepository> { AnalysisRepositoryImpl(get(), get(), get()) }
     single<DecisionRepository> { DecisionRepositoryImpl(get(), get()) }
     single<PaperTradingRepository> { PaperTradingRepositoryImpl(get()) }
+    single<PersonalPositionProvider> { EmptyPersonalPositionProvider() }
 }

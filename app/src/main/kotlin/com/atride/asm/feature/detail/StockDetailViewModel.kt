@@ -4,12 +4,17 @@ import androidx.lifecycle.viewModelScope
 import com.atride.asm.core.model.AgentRunStatus
 import com.atride.asm.core.model.AnalysisTriggerType
 import com.atride.asm.core.model.DecisionValidationStatus
+import com.atride.asm.core.model.StockHoldingOverlay
+import com.atride.asm.core.model.orderHoldingOverlays
+import com.atride.asm.core.model.toHoldingOverlay
 import com.atride.asm.core.mvi.BaseViewModel
 import com.atride.asm.core.network.ApiResult
 import com.atride.asm.data.repository.AgentRunExecutionResult
 import com.atride.asm.data.repository.DecisionRepository
+import com.atride.asm.data.repository.EmptyPersonalPositionProvider
 import com.atride.asm.data.repository.MarketRepository
 import com.atride.asm.data.repository.PaperTradingRepository
+import com.atride.asm.data.repository.PersonalPositionProvider
 import com.atride.asm.data.repository.WatchlistRepository
 import com.atride.asm.feature.detail.model.ChartPeriod
 import com.atride.asm.feature.detail.model.StockDetailUiEffect
@@ -17,6 +22,9 @@ import com.atride.asm.feature.detail.model.StockDetailUiIntent
 import com.atride.asm.feature.detail.model.StockDetailUiState
 import com.atride.asm.ui.i18n.trRuntime
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
@@ -25,7 +33,8 @@ class StockDetailViewModel(
     private val marketRepository: MarketRepository,
     private val watchlistRepository: WatchlistRepository,
     private val decisionRepository: DecisionRepository,
-    private val paperTradingRepository: PaperTradingRepository? = null
+    private val paperTradingRepository: PaperTradingRepository? = null,
+    private val personalPositionProvider: PersonalPositionProvider = EmptyPersonalPositionProvider()
 ) : BaseViewModel<StockDetailUiState, StockDetailUiIntent, StockDetailUiEffect>(StockDetailUiState()) {
 
     private var stockJob: Job? = null
@@ -36,10 +45,16 @@ class StockDetailViewModel(
     private var announcementDocJob: Job? = null
     private var heldPositionJob: Job? = null
     private var boundSymbol: String? = null
+    private var boundPreferredPortfolioId: String? = null
 
     override suspend fun handleIntent(intent: StockDetailUiIntent) {
         when (intent) {
-            is StockDetailUiIntent.Load -> bind(intent.symbol)
+            is StockDetailUiIntent.Load -> bind(intent.symbol, intent.preferredPortfolioId)
+            is StockDetailUiIntent.SelectHoldingAccount -> {
+                if (currentState.holdingOverlays.any { it.accountId == intent.accountId }) {
+                    setState { copy(selectedHoldingAccountId = intent.accountId) }
+                }
+            }
             is StockDetailUiIntent.SelectPeriod -> {
                 if (currentState.selectedPeriod == intent.period && hasChartData(intent.period)) return
                 setState { copy(selectedPeriod = intent.period) }
@@ -94,14 +109,21 @@ class StockDetailViewModel(
                 )
                 sendEffect(StockDetailUiEffect.NavigateToAnalysisWithPrompt(sym, prompt))
             }
+            is StockDetailUiIntent.AskAiAboutChartGuide -> {
+                val sym = currentState.symbol
+                if (sym.isNotBlank() && intent.prompt.isNotBlank()) {
+                    sendEffect(StockDetailUiEffect.NavigateToAnalysisWithPrompt(sym, intent.prompt))
+                }
+            }
             StockDetailUiIntent.ToggleWatch -> toggleWatch()
             StockDetailUiIntent.CreateTask ->
                 sendEffect(StockDetailUiEffect.NavigateToCreateTask(currentState.symbol))
             StockDetailUiIntent.AskAi ->
                 sendEffect(StockDetailUiEffect.NavigateToAnalysis(currentState.symbol))
             StockDetailUiIntent.Retry -> {
+                val pref = boundPreferredPortfolioId
                 boundSymbol = null
-                bind(currentState.symbol)
+                bind(currentState.symbol, pref)
             }
             StockDetailUiIntent.RetryChart -> {
                 if (currentState.symbol.isNotBlank()) {
@@ -205,14 +227,22 @@ class StockDetailViewModel(
         ChartPeriod.DAILY, ChartPeriod.WEEKLY, ChartPeriod.MONTHLY -> currentState.candles.isNotEmpty()
     }
 
-    private fun bind(symbol: String) {
+    private fun bind(symbol: String, preferredPortfolioId: String? = null) {
         if (symbol.isBlank()) {
             setState { copy(isLoading = false, error = trRuntime("缺少股票代码", "Missing stock symbol")) }
             return
         }
-        if (boundSymbol == symbol && currentState.stock != null) return
+        val normalizedPref = preferredPortfolioId?.trim()?.takeIf { it.isNotBlank() }
+        if (boundSymbol == symbol && currentState.stock != null) {
+            if (boundPreferredPortfolioId != normalizedPref) {
+                boundPreferredPortfolioId = normalizedPref
+                loadHeldPositionsSilently(symbol, normalizedPref)
+            }
+            return
+        }
 
         boundSymbol = symbol
+        boundPreferredPortfolioId = normalizedPref
         stockJob?.cancel()
         watchJob?.cancel()
         decisionJob?.cancel()
@@ -224,6 +254,8 @@ class StockDetailViewModel(
                 isLoading = true,
                 error = null,
                 heldPosition = null,
+                holdingOverlays = emptyList(),
+                selectedHoldingAccountId = null,
                 selectedBottomSection = com.atride.asm.feature.detail.model.DetailBottomSection.AI_DECISION,
                 trendSeries = null,
                 candles = emptyList(),
@@ -275,22 +307,93 @@ class StockDetailViewModel(
 
         loadChart(symbol, currentState.selectedPeriod)
         loadAnnouncements(symbol, forceRefresh = false)
-        loadHeldPositionSilently(symbol)
+        loadHeldPositionsSilently(symbol, normalizedPref)
     }
 
     /**
-     * 静默查询当前活跃模拟账户是否持有该标的；若后端未启动则静默忽略，不影响行情与 K 线主流程。
+     * 静默聚合个人实盘账户（预留扩展点）与全部活跃模拟策略账户的持仓成本：
+     * - 从模拟盘某账户点入时，优先锁定并展示该账户的持仓成本；
+     * - 从盯盘/自选等无上下文入口进入时，优先个人实盘账户，其次扫描全部活跃模拟账户；
+     * - 后端离线或未启动时静默降级，不阻塞行情与 K 线主流程。
      */
-    private fun loadHeldPositionSilently(symbol: String) {
-        val repo = paperTradingRepository ?: return
+    private fun loadHeldPositionsSilently(symbol: String, preferredPortfolioId: String?) {
         heldPositionJob?.cancel()
         heldPositionJob = viewModelScope.launch {
-            val res = runCatching { repo.loadDashboard(null) }.getOrNull()
-            if (res is ApiResult.Success) {
-                val matched = res.data.positions.firstOrNull { it.symbol == symbol && it.quantity > 0 }
-                if (currentState.symbol == symbol) {
-                    setState { copy(heldPosition = matched) }
+            val collected = mutableListOf<StockHoldingOverlay>()
+
+            // 1. 个人实盘持仓（预留接口，零延迟本地读取）
+            val personalHoldings = runCatching {
+                personalPositionProvider.getHoldingsForSymbol(symbol)
+            }.getOrDefault(emptyList())
+            collected += personalHoldings
+
+            fun publishIfCurrent(primaryPaperPos: com.atride.asm.core.model.PaperPosition? = currentState.heldPosition) {
+                if (currentState.symbol != symbol) return
+                val ordered = orderHoldingOverlays(collected, preferredAccountId = preferredPortfolioId)
+                val keepSelected = currentState.selectedHoldingAccountId?.takeIf { sel ->
+                    ordered.any { it.accountId == sel }
                 }
+                setState {
+                    copy(
+                        heldPosition = primaryPaperPos,
+                        holdingOverlays = ordered,
+                        selectedHoldingAccountId = keepSelected ?: ordered.firstOrNull()?.accountId
+                    )
+                }
+            }
+
+            if (collected.isNotEmpty()) {
+                publishIfCurrent()
+            }
+
+            // 2. 模拟盘多策略账户查询（先查指定/默认账户快速首屏展示，再并发补全其余活跃账户）
+            val repo = paperTradingRepository ?: return@launch
+            val firstRes = runCatching { repo.loadDashboard(preferredPortfolioId) }.getOrNull()
+            if (firstRes !is ApiResult.Success) return@launch
+
+            val firstDashboard = firstRes.data
+            var primaryPaperPos = firstDashboard.positions.firstOrNull {
+                it.symbol == symbol && it.quantity > 0
+            }
+            if (primaryPaperPos != null) {
+                collected += primaryPaperPos.toHoldingOverlay(
+                    accountId = firstDashboard.portfolio.id,
+                    accountName = firstDashboard.portfolio.name
+                )
+                publishIfCurrent(primaryPaperPos)
+            }
+
+            val otherPortfolios = firstDashboard.allActivePortfolios
+                .filter { it.id != firstDashboard.portfolio.id }
+            if (otherPortfolios.isEmpty()) return@launch
+
+            val otherMatches = coroutineScope {
+                otherPortfolios.map { pf ->
+                    async {
+                        val res = runCatching { repo.loadDashboard(pf.id) }.getOrNull()
+                        if (res is ApiResult.Success) {
+                            val pos = res.data.positions.firstOrNull { it.symbol == symbol && it.quantity > 0 }
+                            if (pos != null) {
+                                pos to pos.toHoldingOverlay(
+                                    accountId = res.data.portfolio.id,
+                                    accountName = res.data.portfolio.name
+                                )
+                            } else {
+                                null
+                            }
+                        } else {
+                            null
+                        }
+                    }
+                }.awaitAll().filterNotNull()
+            }
+
+            if (otherMatches.isNotEmpty()) {
+                if (primaryPaperPos == null) {
+                    primaryPaperPos = otherMatches.first().first
+                }
+                collected += otherMatches.map { it.second }
+                publishIfCurrent(primaryPaperPos)
             }
         }
     }

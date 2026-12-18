@@ -70,6 +70,7 @@ import com.atride.asm.core.model.StockAnnouncementItem
 import com.atride.asm.core.model.StockDecision
 import com.atride.asm.core.model.TrendPoint
 import com.atride.asm.feature.detail.StockDetailViewModel
+import com.atride.asm.feature.detail.analysis.KlineStructureAnalyzer
 import com.atride.asm.feature.detail.model.ChartPeriod
 import com.atride.asm.feature.detail.model.DetailBottomSection
 import com.atride.asm.feature.detail.model.StockDetailUiEffect
@@ -118,6 +119,7 @@ import kotlin.math.abs
 @Composable
 fun StockDetailScreen(
     symbol: String,
+    portfolioId: String? = null,
     onBack: () -> Unit,
     onAskAi: (String) -> Unit,
     onCreateTask: (String) -> Unit,
@@ -127,8 +129,8 @@ fun StockDetailScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    LaunchedEffect(symbol) {
-        viewModel.sendIntent(StockDetailUiIntent.Load(symbol))
+    LaunchedEffect(symbol, portfolioId) {
+        viewModel.sendIntent(StockDetailUiIntent.Load(symbol, portfolioId))
     }
 
     LaunchedEffect(viewModel) {
@@ -407,6 +409,12 @@ private fun StockDetailBody(
         isRedUp -> if (isUp) colors.stockUp else colors.stockDown
         else -> if (isUp) colors.stockDown else colors.stockUp
     }
+    var showStructureOverlay by rememberSaveable { mutableStateOf(true) }
+    val klineStructureReport = remember(state.candles) {
+        KlineStructureAnalyzer.analyze(state.candles)
+    }
+    val drawStructureGuidesOnChart =
+        state.selectedBottomSection == DetailBottomSection.KLINE_GUIDE && showStructureOverlay
 
     val chartAndQuoteSection: @Composable () -> Unit = {
         // 1. Hero 报价区（Edge-to-Edge 无边框 34.sp tnum 价格 + 实时联动 HUD）
@@ -499,51 +507,128 @@ private fun StockDetailBody(
         }
         FintechHairline()
 
-        // 2B. 模拟持仓成本联动条（当活跃模拟账户持有该标的时自动浮现）
-        state.heldPosition?.let { pos ->
+        // 2B. 统一持仓成本联动条（兼容个人实盘账户预留与多模拟策略账户，支持多账户一键切换成本线）
+        val activeHolding = state.activeHolding
+        activeHolding?.let { pos ->
+            val accentColor = if (pos.isLive) BrandPrimary else WarningAmber
+            val bannerBg = accentColor.copy(alpha = 0.09f)
             val pnlColor = when {
                 pos.unrealizedPnl > 0.0 -> if (isRedUp) colors.stockUp else colors.stockDown
                 pos.unrealizedPnl < 0.0 -> if (isRedUp) colors.stockDown else colors.stockUp
                 else -> colors.stockFlat
             }
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0x16F5A623))
+                    .background(bannerBg)
                     .padding(horizontal = 16.dp, vertical = 7.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(WarningAmber.copy(alpha = 0.22f))
-                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(accentColor.copy(alpha = 0.22f))
+                                .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                        ) {
+                            Text(
+                                text = if (pos.isLive) {
+                                    tr("实盘持仓", "Live Pos")
+                                } else {
+                                    tr("模拟持仓", "Paper Pos")
+                                },
+                                style = BadgeTextStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                                color = accentColor,
+                                maxLines = 1
+                            )
+                        }
+                        if (pos.accountName.isNotBlank() && state.holdingOverlays.size == 1) {
+                            Text(
+                                text = pos.accountName,
+                                style = CodeTextStyle.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         Text(
-                            text = tr("模拟持仓", "Paper Pos"),
-                            style = BadgeTextStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
-                            color = WarningAmber
+                            text = tr(
+                                "${pos.quantity}股(可卖${pos.availableQuantity}) · 成本 ${String.format(Locale.US, "%.2f", pos.averageCost)}",
+                                "${pos.quantity} sh (${pos.availableQuantity} avail) · Avg ${String.format(Locale.US, "%.2f", pos.averageCost)}"
+                            ),
+                            style = CodeTextStyle.copy(fontSize = 11.sp),
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = tr(
-                            "${pos.quantity}股(可卖${pos.availableQuantity}) · 成本 ${String.format(Locale.US, "%.2f", pos.averageCost)}",
-                            "${pos.quantity} sh (avail ${pos.availableQuantity}) · Avg ${String.format(Locale.US, "%.2f", pos.averageCost)}"
-                        ),
-                        style = CodeTextStyle.copy(fontSize = 11.sp),
-                        color = colors.textPrimary
+                        text = String.format(Locale.US, "%+.2f (%+.2f%%)", pos.unrealizedPnl, pos.unrealizedPnlPct),
+                        style = NumericStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                        color = pnlColor,
+                        maxLines = 1
                     )
                 }
-                Text(
-                    text = String.format(Locale.US, "%+.2f (%+.2f%%)", pos.unrealizedPnl, pos.unrealizedPnlPct),
-                    style = NumericStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                    color = pnlColor
-                )
+
+                // 若该标的被多个账户同时持有（如个人实盘 + 模拟策略，或多个模拟策略），提供极简切换条对比成本线
+                if (state.holdingOverlays.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        state.holdingOverlays.forEach { item ->
+                            val selected = item.accountId == pos.accountId
+                            val chipAccent = if (item.isLive) BrandPrimary else WarningAmber
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (selected) chipAccent.copy(alpha = 0.2f) else colors.bgSurface.copy(alpha = 0.7f))
+                                    .border(
+                                        width = 0.5.dp,
+                                        color = if (selected) chipAccent.copy(alpha = 0.7f) else colors.hairline,
+                                        shape = RoundedCornerShape(4.dp)
+                                    )
+                                    .clickable {
+                                        onIntent(StockDetailUiIntent.SelectHoldingAccount(item.accountId))
+                                    }
+                                    .padding(horizontal = 7.dp, vertical = 2.5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = item.accountName.ifBlank {
+                                        if (item.isLive) tr("个人实盘", "Live") else tr("模拟账户", "Paper")
+                                    },
+                                    style = CodeTextStyle.copy(
+                                        fontSize = 10.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                    ),
+                                    color = if (selected) chipAccent else colors.textSecondary,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = String.format(Locale.US, "%.2f", item.averageCost),
+                                    style = CodeTextStyle.copy(fontSize = 10.sp),
+                                    color = if (selected) colors.textPrimary else colors.textMuted,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
             }
             FintechHairline()
         }
@@ -623,10 +708,15 @@ private fun StockDetailBody(
                     period == ChartPeriod.TIMELINE || period == ChartPeriod.FIVE_DAY -> {
                         val series = state.trendSeries
                         if (series != null) {
+                            val costAccent = if (activeHolding?.isLive == true) BrandPrimary else WarningAmber
+                            val costPrefix = if (activeHolding?.isLive == true) tr("实盘", "Live") else tr("成本", "Cost")
                             IntradayChart(
                                 series = series,
                                 isFiveDay = period == ChartPeriod.FIVE_DAY,
                                 isRedUp = isRedUp,
+                                costPrice = activeHolding?.averageCost,
+                                costAccentColor = costAccent,
+                                costLabelPrefix = costPrefix,
                                 onScrubPointChange = { scrubTrendPoint = it },
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -639,10 +729,17 @@ private fun StockDetailBody(
                         }
                     }
                     else -> {
+                        val costAccent = if (activeHolding?.isLive == true) BrandPrimary else WarningAmber
+                        val costPrefix = if (activeHolding?.isLive == true) tr("实盘成本", "Live") else tr("成本", "Cost")
                         KlineChart(
                             candles = state.candles,
                             isRedUp = isRedUp,
-                            costPrice = state.heldPosition?.averageCost,
+                            costPrice = activeHolding?.averageCost,
+                            costAccentColor = costAccent,
+                            costLabelPrefix = costPrefix,
+                            supportPrice = klineStructureReport?.supportPrice,
+                            resistancePrice = klineStructureReport?.resistancePrice,
+                            showStructureOverlay = drawStructureGuidesOnChart,
                             onScrubCandleChange = { scrubCandle = it },
                             modifier = Modifier.fillMaxSize()
                         )
@@ -703,6 +800,17 @@ private fun StockDetailBody(
                     onManualRerun = { onIntent(StockDetailUiIntent.OpenRerunDialog) },
                     onViewFull = { dec -> onIntent(StockDetailUiIntent.OpenFullAnalysis(dec)) },
                     onViewHistory = { onIntent(StockDetailUiIntent.OpenHistoryDialog) }
+                )
+            }
+            DetailBottomSection.KLINE_GUIDE -> {
+                KlineGuideTerminalSection(
+                    stock = stock,
+                    selectedPeriod = state.selectedPeriod,
+                    report = klineStructureReport,
+                    showStructureOverlay = showStructureOverlay,
+                    onToggleStructureOverlay = { showStructureOverlay = !showStructureOverlay },
+                    onSwitchToDaily = { onIntent(StockDetailUiIntent.SelectPeriod(ChartPeriod.DAILY)) },
+                    onAskAiCoach = { prompt -> onIntent(StockDetailUiIntent.AskAiAboutChartGuide(prompt)) }
                 )
             }
             DetailBottomSection.ANNOUNCEMENTS -> {
@@ -1309,6 +1417,7 @@ private fun DetailBottomSectionTabs(
                     ) {
                         val sectionLabel = when (section) {
                             DetailBottomSection.AI_DECISION -> stringResource(R.string.detail_section_decision)
+                            DetailBottomSection.KLINE_GUIDE -> stringResource(R.string.detail_section_kline_guide)
                             DetailBottomSection.ANNOUNCEMENTS -> stringResource(R.string.detail_section_announcements)
                         }
                         Text(

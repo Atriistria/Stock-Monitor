@@ -103,6 +103,7 @@
     <string name="detail_period_weekly">周K</string>
     <string name="detail_period_monthly">月K</string>
     <string name="detail_section_decision">AI 日线决策</string>
+    <string name="detail_section_kline_guide">K 线图解</string>
     <string name="detail_section_announcements">公告排雷</string>
     <string name="detail_section_indicators">技术指标</string>
     <string name="detail_ask_ai">问 AI 异动</string>
@@ -144,7 +145,7 @@
     <string name="sim_subtab_overview">总览</string>
     <string name="sim_subtab_positions">持仓</string>
     <string name="sim_subtab_orders_fills">委托成交</string>
-    <string name="sim_subtab_review">复盘进化</string>
+    <string name="sim_subtab_review">复盘</string>
     <string name="sim_new_portfolio">新建组合</string>
     <string name="sim_run_arena">同场对照</string>
     <string name="sim_total_equity">总资产</string>

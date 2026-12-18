@@ -103,6 +103,7 @@
     <string name="detail_period_weekly">Weekly</string>
     <string name="detail_period_monthly">Monthly</string>
     <string name="detail_section_decision">AI Decision</string>
+    <string name="detail_section_kline_guide">Chart Coach</string>
     <string name="detail_section_announcements">Filings</string>
     <string name="detail_section_indicators">Indicators</string>
     <string name="detail_ask_ai">Ask AI</string>
