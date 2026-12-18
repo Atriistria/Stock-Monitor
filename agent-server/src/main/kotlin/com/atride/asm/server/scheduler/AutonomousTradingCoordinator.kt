@@ -291,16 +291,41 @@ class AutonomousTradingCoordinator(
     ) {
         val portfolio = paperRepo.getPortfolio(initialCycle.portfolioId)
             ?: paperTradingEngine.getOrCreateActivePortfolio()
+        val resolvedProfile = PromptProfileRegistry.resolve(portfolio.promptProfileId, portfolio.customStrategyDirective)
         val openPositions = paperRepo.listPositions(portfolio.id, includeZero = false)
         val holdingSymbols = openPositions.map { it.symbol }
+        val activeOpenOrders = paperRepo.listOrders(portfolio.id, limit = 100).filter {
+            it.status == PaperOrderStatus.PENDING || it.status == PaperOrderStatus.PARTIALLY_FILLED
+        }
 
         val liveTraces = mutableListOf<com.atride.asm.server.domain.DiscoveryTraceRecord>()
         try {
             // Stage 1: 全市场自主选股发现（早盘持仓风控模式下跳过选股，零 Token 消耗、避免早盘情绪追高）
             val discovery = if (holdingsOnly || maxCandidates <= 0) {
+                val totalAsset = portfolio.totalAsset.coerceAtLeast(portfolio.initialCash).coerceAtLeast(1.0)
+                val posValue = openPositions.sumOf { it.marketValue }
+                val exposurePct = (posValue / totalAsset * 100.0).coerceIn(0.0, 100.0)
+                val holdingNames = openPositions.take(4).joinToString("、") {
+                    it.stockName.ifBlank { it.symbol }
+                }
+                val (morningStance, morningSummary) = when {
+                    openPositions.isEmpty() && activeOpenOrders.isEmpty() -> {
+                        DefensiveStance.DEFENSIVE_CASH to
+                            "【${resolvedProfile.displayName}】早盘空仓防守（可用现金 ¥${AShareTradingRules.formatPrice(portfolio.cashBalance)}，无持仓与在途挂单），等待 14:30 尾盘主力选股窗口。"
+                    }
+                    openPositions.isEmpty() -> {
+                        DefensiveStance.SELECTIVE_CAUTIOUS to
+                            "【${resolvedProfile.displayName}】早盘当前空仓，正在复核 ${activeOpenOrders.size} 笔在途挂单（主力选股留在 14:30 尾盘）。"
+                    }
+                    else -> {
+                        val stance = if (exposurePct >= 50.0) DefensiveStance.BALANCED_ACTIVE else DefensiveStance.SELECTIVE_CAUTIOUS
+                        stance to
+                            "【${resolvedProfile.displayName}】早盘持仓风控巡检：当前 ${openPositions.size} 只持仓（仓位 ${String.format(java.util.Locale.US, "%.1f", exposurePct)}%：$holdingNames），按最新盘中价逐只复核止盈/止损纪律。"
+                    }
+                }
                 com.atride.asm.server.agent.DiscoveryAgentResult(
-                    stance = DefensiveStance.SELECTIVE_CAUTIOUS,
-                    marketRegimeSummary = "早盘持仓风控窗口：仅复核现有持仓与在途挂单，不新增候选开仓（主力选股留在 14:30 尾盘）。",
+                    stance = morningStance,
+                    marketRegimeSummary = morningSummary,
                     candidates = emptyList(),
                     traces = emptyList(),
                     proposedHypothesis = null
@@ -340,9 +365,6 @@ class AutonomousTradingCoordinator(
             // Stage 2: 组装深度研究列表（已有持仓巡检 ∪ 未成交挂单复审 ∪ 新筛候选股）
             data class TargetStock(val symbol: String, val name: String, val secId: String, val kind: String)
 
-            val activeOpenOrders = paperRepo.listOrders(portfolio.id, limit = 100).filter {
-                it.status == PaperOrderStatus.PENDING || it.status == PaperOrderStatus.PARTIALLY_FILLED
-            }
             val targets = buildList {
                 openPositions.forEach { pos ->
                     add(TargetStock(pos.symbol, pos.stockName, pos.secId, kind = "HOLDING"))
@@ -489,12 +511,18 @@ class AutonomousTradingCoordinator(
 
             val summary = buildString {
                 if (holdingsOnly) {
-                    append("早盘持仓风控巡检 · 复核持仓 ${holdingSymbols.size} 只")
+                    val actionDigest = targets.take(4).mapNotNull { t ->
+                        val dec = runIdBySymbol[t.symbol]?.let { decisionByRunId[it] } ?: return@mapNotNull null
+                        val label = t.name.ifBlank { t.symbol }
+                        "$label→${dec.action.name}"
+                    }.joinToString("、")
+                    append("早盘持仓巡检 · 复核 ${targets.size} 只")
+                    if (actionDigest.isNotBlank()) append("（$actionDigest）")
                 } else {
                     append("姿态【${stanceLabel(discovery.stance)}】· ")
                     append("巡检持仓 ${holdingSymbols.size} 只，自主选股 ${enrichedCandidates.size} 只")
+                    append("（完成 $completedRuns/${allRunIds.size}）")
                 }
-                append("（完成 $completedRuns/${allRunIds.size}）")
                 if (ordersCreated > 0) append(" · 生成委托 $ordersCreated 笔")
                 if (ordersRejected > 0) append(" · 风控拦截 $ordersRejected 笔")
                 if (ordersCreated == 0 && ordersRejected == 0) append(" · 本轮保持观望未下单")

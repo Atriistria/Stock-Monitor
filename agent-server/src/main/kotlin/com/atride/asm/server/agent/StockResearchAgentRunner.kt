@@ -120,6 +120,7 @@ class StockResearchAgentRunner(
             portfolioId = request.portfolioId,
             symbol = symbol,
             tradeDate = tradeDate,
+            now = now,
             effectivePromptVersion = effectivePromptVersion,
             effectiveModelId = effectiveModel,
             triggerType = request.triggerType
@@ -182,6 +183,7 @@ class StockResearchAgentRunner(
             portfolioId = request.portfolioId,
             symbol = symbol,
             tradeDate = tradeDate,
+            now = now,
             effectivePromptVersion = effectivePromptVersion,
             effectiveModelId = effectiveModel,
             triggerType = request.triggerType
@@ -559,14 +561,38 @@ class StockResearchAgentRunner(
         return pf?.let { port.getLatestSelfReview(it.id) }
     }
 
-    private fun buildIdempotencyKey(
+    internal fun resolveSessionIdempotencySlot(
+        now: ZonedDateTime,
+        tradeDate: String
+    ): String {
+        val sh = now.withZoneSameInstant(AShareTradingCalendar.ZONE_SHANGHAI)
+        val todayStr = sh.toLocalDate().toString()
+        val latestClosedStr = AShareTradingCalendar.latestClosedTradingDate(sh).toString()
+        val session = AShareTradingCalendar.currentSession(sh)
+        return if (tradeDate == latestClosedStr && (
+                session == AShareTradingCalendar.MarketSession.CONTINUOUS_AM ||
+                    session == AShareTradingCalendar.MarketSession.LUNCH_BREAK ||
+                    session == AShareTradingCalendar.MarketSession.CONTINUOUS_PM
+                )
+        ) {
+            "$todayStr:${session.name}"
+        } else {
+            "$tradeDate:EOD"
+        }
+    }
+
+    internal fun buildIdempotencyKey(
         portfolioId: String?,
         symbol: String,
         tradeDate: String,
+        now: ZonedDateTime,
         effectivePromptVersion: String,
         effectiveModelId: String,
         triggerType: AnalysisTriggerType
-    ): String = "${portfolioId.orEmpty()}:$symbol:$tradeDate:$effectivePromptVersion:$effectiveModelId:${AgentVersions.TOOL_SCHEMA_VERSION}:${triggerType.name}"
+    ): String {
+        val sessionSlot = resolveSessionIdempotencySlot(now = now, tradeDate = tradeDate)
+        return "${portfolioId.orEmpty()}:$symbol:$tradeDate:$sessionSlot:$effectivePromptVersion:$effectiveModelId:${AgentVersions.TOOL_SCHEMA_VERSION}:${triggerType.name}"
+    }
 
     private fun buildInitialAgentPrompt(run: AnalysisRunRecord): String = buildString {
         appendLine("【研究任务元数据】")
