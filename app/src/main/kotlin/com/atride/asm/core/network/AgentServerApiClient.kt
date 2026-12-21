@@ -14,6 +14,8 @@ import com.atride.asm.core.model.DecisionAction
 import com.atride.asm.core.model.DecisionEntryPlan
 import com.atride.asm.core.model.DecisionValidationStatus
 import com.atride.asm.core.model.FeeAndSlippageConfig
+import com.atride.asm.core.model.HithinkIntegrationStatus
+import com.atride.asm.core.model.HithinkTestResult
 import com.atride.asm.core.model.OrderDetailPayload
 import com.atride.asm.core.model.PaperOrder
 import com.atride.asm.core.model.PaperPortfolio
@@ -22,6 +24,7 @@ import com.atride.asm.core.model.PortfolioDashboard
 import com.atride.asm.core.model.PortfolioMode
 import com.atride.asm.core.model.PortfolioSelfReviewItem
 import com.atride.asm.core.model.PromptProfileId
+import com.atride.asm.core.model.QuantStrategyConfig
 import com.atride.asm.core.model.RefreshValuationResult
 import com.atride.asm.core.model.SettleOrdersResult
 import com.atride.asm.core.model.Stock
@@ -235,6 +238,7 @@ data class UpdatePortfolioConfigReqDto(
     val customStrategyDirective: String? = null,
     val llmProfileId: String? = null,
     val clearLlmProfileBinding: Boolean = false,
+    val quantConfig: QuantStrategyConfig? = null,
     val riskConfig: PaperRiskConfig? = null,
     val feeConfig: FeeAndSlippageConfig? = null
 )
@@ -246,7 +250,19 @@ data class CreatePortfolioReqDto(
     val promptProfileId: PromptProfileId = PromptProfileId.AUTONOMOUS_FREE,
     val customStrategyDirective: String = "",
     val llmProfileId: String? = null,
+    val quantConfig: QuantStrategyConfig? = null,
     val mode: PortfolioMode = PortfolioMode.AUTO_SIMULATION
+)
+
+@Serializable
+private data class UpdateHithinkConfigReqDto(
+    val apiKey: String = "",
+    val clearKey: Boolean = false
+)
+
+@Serializable
+private data class TestHithinkConfigReqDto(
+    val apiKey: String = ""
 )
 
 @Serializable
@@ -825,6 +841,63 @@ class AgentServerApiClient(
         val raw = resp.bodyAsText()
         if (!resp.status.isSuccess()) error("删除服务端模型方案失败 (HTTP ${resp.status.value}): $raw")
         runCatching { json.decodeFromString<DeleteLlmProfileRespDto>(raw).fallbackPortfolioIds }.getOrDefault(emptyList())
+    }
+
+    suspend fun getHithinkStatus(): ApiResult<HithinkIntegrationStatus> = runSafe {
+        val baseUrl = configStore.currentConfig().normalizedAgentServerUrl
+        val resp = httpClient.get("$baseUrl/api/v1/integrations/hithink") {
+            timeout {
+                connectTimeoutMillis = 5_000
+                requestTimeoutMillis = 8_000
+            }
+            headers.remove(HttpHeaders.Referrer)
+        }
+        val raw = resp.bodyAsText()
+        if (!resp.status.isSuccess()) error("获取同花顺数据集成状态失败 (HTTP ${resp.status.value})")
+        json.decodeFromString<HithinkIntegrationStatus>(raw)
+    }
+
+    suspend fun updateHithinkApiKey(
+        apiKey: String,
+        clearKey: Boolean = false
+    ): ApiResult<HithinkIntegrationStatus> = runSafe {
+        val baseUrl = configStore.currentConfig().normalizedAgentServerUrl
+        val resp = httpClient.put("$baseUrl/api/v1/integrations/hithink") {
+            timeout {
+                connectTimeoutMillis = 5_000
+                requestTimeoutMillis = 10_000
+            }
+            headers.remove(HttpHeaders.Referrer)
+            setBody(
+                TextContent(
+                    json.encodeToString(UpdateHithinkConfigReqDto(apiKey = apiKey.trim(), clearKey = clearKey)),
+                    ContentType.Application.Json
+                )
+            )
+        }
+        val raw = resp.bodyAsText()
+        if (!resp.status.isSuccess()) error("保存同花顺 Key 失败 (HTTP ${resp.status.value}): $raw")
+        json.decodeFromString<HithinkIntegrationStatus>(raw)
+    }
+
+    suspend fun testHithinkApiKey(apiKey: String = ""): ApiResult<HithinkTestResult> = runSafe {
+        val baseUrl = configStore.currentConfig().normalizedAgentServerUrl
+        val resp = httpClient.post("$baseUrl/api/v1/integrations/hithink/test") {
+            timeout {
+                connectTimeoutMillis = 6_000
+                requestTimeoutMillis = 15_000
+            }
+            headers.remove(HttpHeaders.Referrer)
+            setBody(
+                TextContent(
+                    json.encodeToString(TestHithinkConfigReqDto(apiKey = apiKey.trim())),
+                    ContentType.Application.Json
+                )
+            )
+        }
+        val raw = resp.bodyAsText()
+        if (!resp.status.isSuccess()) error("测试同花顺 Key 失败 (HTTP ${resp.status.value}): $raw")
+        json.decodeFromString<HithinkTestResult>(raw)
     }
 
     private fun ServerRunDetailDto.toDomainPayload(): AgentRunPollPayload {

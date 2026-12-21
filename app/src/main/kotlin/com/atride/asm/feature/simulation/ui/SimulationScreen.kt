@@ -444,8 +444,17 @@ fun SimulationContent(
             onFetchModels = onFetchModels,
             onClearQuickLlmTest = { onIntent(SimulationUiIntent.ClearQuickLlmTestState) },
             onDismiss = { onIntent(SimulationUiIntent.CloseCreatePortfolioDialog) },
-            onCreate = { name, cash, profile, directive, llmProfileId ->
-                onIntent(SimulationUiIntent.CreateExperimentPortfolio(name, cash, profile, directive, llmProfileId))
+            onCreate = { name, cash, profile, directive, llmProfileId, quantConfig ->
+                onIntent(
+                    SimulationUiIntent.CreateExperimentPortfolio(
+                        name = name,
+                        initialCash = cash,
+                        promptProfileId = profile,
+                        customDirective = directive,
+                        llmProfileId = llmProfileId,
+                        quantConfig = quantConfig
+                    )
+                )
             }
         )
     }
@@ -466,7 +475,7 @@ fun SimulationContent(
             onFetchModels = onFetchModels,
             onClearQuickLlmTest = { onIntent(SimulationUiIntent.ClearQuickLlmTestState) },
             onDismiss = { onIntent(SimulationUiIntent.CloseSettingsDialog) },
-            onSave = { name, mode, profile, directive, llmProfileId, risk, fee ->
+            onSave = { name, mode, profile, directive, llmProfileId, quantConfig, risk, fee ->
                 onIntent(
                     SimulationUiIntent.SavePortfolioSettings(
                         name = name,
@@ -474,6 +483,7 @@ fun SimulationContent(
                         promptProfileId = profile,
                         customDirective = directive,
                         llmProfileId = llmProfileId,
+                        quantConfig = quantConfig,
                         riskConfig = risk,
                         feeConfig = fee
                     )
@@ -897,7 +907,15 @@ private fun ModeAndActionsSection(
                     color = colors.textPrimary
                 )
                 Text(
-                    text = portfolio.promptProfileId.localizedDesc(),
+                    text = if (portfolio.promptProfileId.isQuantRuleBased) {
+                        val q = portfolio.quantConfig
+                        tr(
+                            "${q.preset.localizedLabel()} · 止损-${String.format(Locale.US, "%.1f", q.stopLossPct)}% · 持满${q.minHoldTradingDays}日 · 分差${q.rotationScoreGap.toInt()} · 0 Token",
+                            "${q.preset.localizedLabel()} · SL -${String.format(Locale.US, "%.1f", q.stopLossPct)}% · Hold ${q.minHoldTradingDays}d · Gap ${q.rotationScoreGap.toInt()} · 0 Token"
+                        )
+                    } else {
+                        portfolio.promptProfileId.localizedDesc()
+                    },
                     style = CodeTextStyle.copy(fontSize = 11.sp),
                     color = colors.textMuted,
                     maxLines = 1,

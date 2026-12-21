@@ -4,6 +4,7 @@ import com.atride.asm.core.model.FeeAndSlippageConfig
 import com.atride.asm.core.model.PaperRiskConfig
 import com.atride.asm.core.model.PortfolioMode
 import com.atride.asm.core.model.PromptProfileId
+import com.atride.asm.core.model.QuantStrategyConfig
 import com.atride.asm.core.mvi.UiIntent
 import com.atride.asm.data.ai.LlmProviderProfile
 
@@ -31,7 +32,8 @@ sealed interface SimulationUiIntent : UiIntent {
         val initialCash: Double,
         val promptProfileId: PromptProfileId,
         val customDirective: String,
-        val llmProfileId: String? = null
+        val llmProfileId: String? = null,
+        val quantConfig: QuantStrategyConfig? = null
     ) : SimulationUiIntent
 
     data object OpenSettingsDialog : SimulationUiIntent
@@ -42,6 +44,7 @@ sealed interface SimulationUiIntent : UiIntent {
         val promptProfileId: PromptProfileId,
         val customDirective: String,
         val llmProfileId: String? = null,
+        val quantConfig: QuantStrategyConfig? = null,
         val riskConfig: PaperRiskConfig,
         val feeConfig: FeeAndSlippageConfig
     ) : SimulationUiIntent

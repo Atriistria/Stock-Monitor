@@ -1,6 +1,7 @@
 package com.atride.asm.feature.profile.model
 
 import androidx.compose.runtime.Immutable
+import com.atride.asm.core.model.HithinkIntegrationStatus
 import com.atride.asm.core.model.PersonalLedgerSummary
 import com.atride.asm.core.mvi.UiState
 import com.atride.asm.data.ai.AiProviderConfig
@@ -46,5 +47,9 @@ data class ProfileUiState(
     val isServerDialogVisible: Boolean = false,
     val isTestingProfile: Boolean = false,
     val profileTestMessage: String? = null,
-    val profileTestSuccess: Boolean? = null
+    val profileTestSuccess: Boolean? = null,
+    val hithinkStatus: HithinkIntegrationStatus = HithinkIntegrationStatus(),
+    val isTestingHithink: Boolean = false,
+    val hithinkTestMessage: String? = null,
+    val hithinkTestSuccess: Boolean? = null
 ) : UiState

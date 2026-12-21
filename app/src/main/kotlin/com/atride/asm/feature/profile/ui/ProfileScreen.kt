@@ -317,9 +317,16 @@ fun ProfileContent(
             isChecking = state.isCheckingServer,
             testMessage = state.serverTestMessage,
             testSuccess = state.serverTestSuccess,
+            hithinkStatus = state.hithinkStatus,
+            isTestingHithink = state.isTestingHithink,
+            hithinkTestMessage = state.hithinkTestMessage,
+            hithinkTestSuccess = state.hithinkTestSuccess,
             onDismiss = { onIntent(ProfileUiIntent.CloseServerDialog) },
             onTest = { onIntent(ProfileUiIntent.TestAgentServer(it)) },
-            onSave = { onIntent(ProfileUiIntent.UpdateAgentServerUrl(it)) }
+            onSave = { onIntent(ProfileUiIntent.UpdateAgentServerUrl(it)) },
+            onSaveHithinkKey = { onIntent(ProfileUiIntent.SaveHithinkApiKey(it)) },
+            onClearHithinkKey = { onIntent(ProfileUiIntent.ClearHithinkApiKey) },
+            onTestHithinkKey = { onIntent(ProfileUiIntent.TestHithinkApiKey(it)) }
         )
     }
 }

@@ -11,6 +11,7 @@ import com.atride.asm.core.model.PortfolioDashboard
 import com.atride.asm.core.model.PortfolioMode
 import com.atride.asm.core.model.PortfolioSelfReviewItem
 import com.atride.asm.core.model.PromptProfileId
+import com.atride.asm.core.model.QuantStrategyConfig
 import com.atride.asm.core.model.RefreshValuationResult
 import com.atride.asm.core.model.SettleOrdersResult
 import com.atride.asm.core.model.Stock
@@ -33,7 +34,8 @@ interface PaperTradingRepository {
         initialCash: Double,
         promptProfileId: PromptProfileId,
         customStrategyDirective: String = "",
-        llmProfileId: String? = null
+        llmProfileId: String? = null,
+        quantConfig: QuantStrategyConfig? = null
     ): ApiResult<PaperPortfolio>
 
     suspend fun updateConfig(
@@ -44,6 +46,7 @@ interface PaperTradingRepository {
         customStrategyDirective: String? = null,
         llmProfileId: String? = null,
         clearLlmProfileBinding: Boolean = false,
+        quantConfig: QuantStrategyConfig? = null,
         riskConfig: PaperRiskConfig? = null,
         feeConfig: FeeAndSlippageConfig? = null
     ): ApiResult<PaperPortfolio>
@@ -86,14 +89,16 @@ class PaperTradingRepositoryImpl(
         initialCash: Double,
         promptProfileId: PromptProfileId,
         customStrategyDirective: String,
-        llmProfileId: String?
+        llmProfileId: String?,
+        quantConfig: QuantStrategyConfig?
     ): ApiResult<PaperPortfolio> = agentServerApiClient.createPortfolio(
         CreatePortfolioReqDto(
             name = name,
             initialCash = initialCash,
             promptProfileId = promptProfileId,
             customStrategyDirective = customStrategyDirective,
-            llmProfileId = llmProfileId
+            llmProfileId = llmProfileId,
+            quantConfig = quantConfig
         )
     )
 
@@ -105,6 +110,7 @@ class PaperTradingRepositoryImpl(
         customStrategyDirective: String?,
         llmProfileId: String?,
         clearLlmProfileBinding: Boolean,
+        quantConfig: QuantStrategyConfig?,
         riskConfig: PaperRiskConfig?,
         feeConfig: FeeAndSlippageConfig?
     ): ApiResult<PaperPortfolio> = agentServerApiClient.updatePortfolioConfig(
@@ -116,6 +122,7 @@ class PaperTradingRepositoryImpl(
             customStrategyDirective = customStrategyDirective,
             llmProfileId = llmProfileId,
             clearLlmProfileBinding = clearLlmProfileBinding,
+            quantConfig = quantConfig,
             riskConfig = riskConfig,
             feeConfig = feeConfig
         )

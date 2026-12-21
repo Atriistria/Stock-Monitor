@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.atride.asm.R
+import com.atride.asm.core.model.HithinkIntegrationStatus
 import com.atride.asm.data.ai.AiProviderConfig
 import com.atride.asm.data.ai.LlmProviderDialect
 import com.atride.asm.data.ai.LlmProviderPresets
@@ -1004,7 +1005,7 @@ fun LlmProfilesManagerDialog(
 }
 
 /**
- * Agent Server 连接配置与实时健康检测弹窗。
+ * Agent Server 连接配置、健康检测与同花顺数据增强 Key 可选配置弹窗。
  */
 @Composable
 fun AgentServerConfigDialog(
@@ -1012,12 +1013,20 @@ fun AgentServerConfigDialog(
     isChecking: Boolean,
     testMessage: String?,
     testSuccess: Boolean?,
+    hithinkStatus: HithinkIntegrationStatus = HithinkIntegrationStatus(),
+    isTestingHithink: Boolean = false,
+    hithinkTestMessage: String? = null,
+    hithinkTestSuccess: Boolean? = null,
     onDismiss: () -> Unit,
     onTest: (String) -> Unit,
-    onSave: (String) -> Unit
+    onSave: (String) -> Unit,
+    onSaveHithinkKey: (String) -> Unit = {},
+    onClearHithinkKey: () -> Unit = {},
+    onTestHithinkKey: (String) -> Unit = {}
 ) {
     val colors = FintechTheme.colors
     var urlInput by rememberSaveable(currentUrl) { mutableStateOf(currentUrl) }
+    var hithinkKeyInput by rememberSaveable { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1058,6 +1067,113 @@ fun AgentServerConfigDialog(
                         color = statusColor
                     )
                 }
+
+                FintechHairline()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = tr("同花顺数据增强（可选）", "Hithink Financial API (Optional)"),
+                        style = StockNameStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                        color = colors.textPrimary
+                    )
+                    val badgeText = when {
+                        hithinkStatus.dailyLimited -> tr("今日已限流", "Daily Limited")
+                        hithinkStatus.configured -> "${tr("已配置", "Active")} ${hithinkStatus.maskedKey}"
+                        else -> tr("未配置", "Off")
+                    }
+                    val badgeColor = when {
+                        hithinkStatus.dailyLimited -> WarningAmber
+                        hithinkStatus.configured -> colors.statusOk
+                        else -> colors.textMuted
+                    }
+                    Text(
+                        text = badgeText,
+                        style = CodeTextStyle.copy(fontSize = 10.5.sp),
+                        color = badgeColor,
+                        maxLines = 1
+                    )
+                }
+
+                Text(
+                    text = tr(
+                        "填入 fuyao.aicubes.cn 免费 API Key 后，量化与 AI 投研将自动补充财报、标准估值、热榜与炸板过滤；不填默认走免费行情源。",
+                        "Optional free key from fuyao.aicubes.cn enriches Quant & AI with financials, PE/PB/PCF, hot list & limit-break filtering."
+                    ),
+                    style = CodeTextStyle.copy(fontSize = 10.5.sp, lineHeight = 15.sp),
+                    color = colors.textSecondary
+                )
+
+                OutlinedTextField(
+                    value = hithinkKeyInput,
+                    onValueChange = { hithinkKeyInput = it },
+                    label = { Text(tr("同花顺 API Key", "Hithink API Key")) },
+                    placeholder = {
+                        Text(
+                            if (hithinkStatus.configured) {
+                                tr("留空保持现有 Key，输入新值可覆盖", "Leave blank to keep current key")
+                            } else {
+                                "X-api-key"
+                            }
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (hithinkStatus.configured) {
+                        TextButton(
+                            enabled = !isTestingHithink,
+                            onClick = {
+                                hithinkKeyInput = ""
+                                onClearHithinkKey()
+                            }
+                        ) {
+                            Text(tr("清除", "Clear"), color = colors.statusError, fontSize = 12.sp)
+                        }
+                    }
+                    TextButton(
+                        enabled = !isTestingHithink && (hithinkKeyInput.isNotBlank() || hithinkStatus.configured),
+                        onClick = { onTestHithinkKey(hithinkKeyInput) }
+                    ) {
+                        Text(
+                            text = if (isTestingHithink) tr("验证中…", "Testing…") else tr("测试 Key", "Test Key"),
+                            color = BrandPrimary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    TextButton(
+                        enabled = !isTestingHithink && hithinkKeyInput.isNotBlank(),
+                        onClick = {
+                            val toSave = hithinkKeyInput.trim()
+                            hithinkKeyInput = ""
+                            onSaveHithinkKey(toSave)
+                        }
+                    ) {
+                        Text(tr("保存 Key", "Save Key"), color = BrandPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                if (hithinkTestMessage != null) {
+                    val hColor = when (hithinkTestSuccess) {
+                        true -> colors.statusOk
+                        false -> colors.statusError
+                        null -> colors.textSecondary
+                    }
+                    Text(
+                        text = hithinkTestMessage,
+                        style = CodeTextStyle.copy(fontSize = 11.sp),
+                        color = hColor
+                    )
+                }
             }
         },
         confirmButton = {
@@ -1074,7 +1190,13 @@ fun AgentServerConfigDialog(
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = BrandPrimary),
                     shape = RoundedCornerShape(6.dp),
-                    onClick = { onSave(urlInput) }
+                    onClick = {
+                        val pendingKey = hithinkKeyInput.trim()
+                        if (pendingKey.isNotBlank()) {
+                            onSaveHithinkKey(pendingKey)
+                        }
+                        onSave(urlInput)
+                    }
                 ) {
                     Text(stringResource(R.string.common_save))
                 }

@@ -26,6 +26,7 @@ import com.atride.asm.core.model.PaperOrderStatus
 import com.atride.asm.core.model.PortfolioMode
 import com.atride.asm.core.model.PortfolioStatus
 import com.atride.asm.core.model.PromptProfileId
+import com.atride.asm.core.model.QuantStrategyPreset
 import com.atride.asm.core.model.RuleCheckTrigger
 import com.atride.asm.core.model.RuleIndicator
 import com.atride.asm.core.model.RuleLogic
@@ -158,6 +159,7 @@ fun PromptProfileId.localizedLabel(): String = when (this) {
     PromptProfileId.AUTONOMOUS_FREE -> tr("自主探索型", "Autonomous Free")
     PromptProfileId.DEFENSIVE_CONSERVATIVE -> tr("保守防守型", "Defensive")
     PromptProfileId.STRUCTURED_BALANCED -> tr("结构化均衡型", "Balanced")
+    PromptProfileId.QUANT_MULTIFACTOR -> tr("量化多因子型", "Quant Multi-Factor")
 }
 
 @Composable
@@ -175,6 +177,18 @@ fun PromptProfileId.localizedDesc(): String = when (this) {
         "对照组：明确趋势/动量/量价分析框架与轻仓试探纪律",
         "Control group: structured trend/momentum/volume framework with scaled entry discipline."
     )
+    PromptProfileId.QUANT_MULTIFACTOR -> tr(
+        "纯规则数学打分（0 Token），大盘控仓 + 多因子排名 + 止损止盈，参数随时可调",
+        "Deterministic 0-token multi-factor quant baseline with regime exposure control and adjustable stops."
+    )
+}
+
+@Composable
+@ReadOnlyComposable
+fun QuantStrategyPreset.localizedLabel(): String = when (this) {
+    QuantStrategyPreset.CONSERVATIVE -> tr("稳健低换手", "Conservative")
+    QuantStrategyPreset.BALANCED -> tr("均衡默认", "Balanced")
+    QuantStrategyPreset.RESPONSIVE -> tr("灵敏趋势", "Responsive")
 }
 
 @Composable

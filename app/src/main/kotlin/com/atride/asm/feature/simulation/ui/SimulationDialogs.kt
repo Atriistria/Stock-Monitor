@@ -48,6 +48,8 @@ import com.atride.asm.core.model.PaperPortfolio
 import com.atride.asm.core.model.PaperRiskConfig
 import com.atride.asm.core.model.PortfolioMode
 import com.atride.asm.core.model.PromptProfileId
+import com.atride.asm.core.model.QuantStrategyConfig
+import com.atride.asm.core.model.QuantStrategyPreset
 import com.atride.asm.data.ai.LlmProviderDialect
 import com.atride.asm.data.ai.LlmProviderPresets
 import com.atride.asm.data.ai.LlmProviderProfile
@@ -92,24 +94,45 @@ fun CreatePortfolioDialog(
         initialCash: Double,
         promptProfileId: PromptProfileId,
         customDirective: String,
-        llmProfileId: String?
+        llmProfileId: String?,
+        quantConfig: QuantStrategyConfig?
     ) -> Unit
 ) {
     val colors = FintechTheme.colors
     val isChinese = isChineseUi()
     var selectedProfile by rememberSaveable { mutableStateOf(PromptProfileId.AUTONOMOUS_FREE) }
     var selectedLlmProfileId by rememberSaveable { mutableStateOf<String?>(null) }
+    var quantPreset by rememberSaveable { mutableStateOf(QuantStrategyPreset.BALANCED) }
+    var quantStopLoss by rememberSaveable { mutableStateOf("7.5") }
+    var quantTrailTrigger by rememberSaveable { mutableStateOf("12.0") }
+    var quantTrailDrawdown by rememberSaveable { mutableStateOf("6.0") }
+    var quantMinHoldDays by rememberSaveable { mutableStateOf("5") }
+    var quantRotationGap by rememberSaveable { mutableStateOf("15.0") }
     val initialAutoName = tr("对照实验 - ${PromptProfileId.AUTONOMOUS_FREE.localizedLabel()}", "Arena - ${PromptProfileId.AUTONOMOUS_FREE.localizedLabel()}")
     var name by rememberSaveable { mutableStateOf(initialAutoName) }
     var cashText by rememberSaveable { mutableStateOf("50000") }
     var customDirective by rememberSaveable { mutableStateOf("") }
     var quickAddDraft by remember { mutableStateOf<LlmProviderProfile?>(null) }
 
+    fun applyQuantPreset(preset: QuantStrategyPreset) {
+        val cfg = QuantStrategyConfig.forPreset(preset)
+        quantPreset = preset
+        quantStopLoss = fmtClean(cfg.stopLossPct)
+        quantTrailTrigger = fmtClean(cfg.trailingTriggerPct)
+        quantTrailDrawdown = fmtClean(cfg.trailingDrawdownPct)
+        quantMinHoldDays = cfg.minHoldTradingDays.toString()
+        quantRotationGap = fmtClean(cfg.rotationScoreGap)
+    }
+
     fun autoPortfolioName(prompt: PromptProfileId, llmId: String?): String {
         val promptName = if (isChinese) prompt.uiLabel else when (prompt) {
             PromptProfileId.AUTONOMOUS_FREE -> "Autonomous Free"
             PromptProfileId.DEFENSIVE_CONSERVATIVE -> "Defensive"
             PromptProfileId.STRUCTURED_BALANCED -> "Balanced"
+            PromptProfileId.QUANT_MULTIFACTOR -> "Quant Multi-Factor"
+        }
+        if (prompt.isQuantRuleBased) {
+            return if (isChinese) "量化对照 - $promptName" else "Arena - $promptName"
         }
         val llmName = llmId?.let { id -> availableLlmProfiles.firstOrNull { it.id == id }?.name }
         return if (!llmName.isNullOrBlank()) {
@@ -154,7 +177,7 @@ fun CreatePortfolioDialog(
                 )
 
                 PromptProfileDropdown(
-                    title = tr("1. Prompt 策略版本", "1. Strategy Prompt"),
+                    title = tr("1. 策略类型", "1. Strategy Engine"),
                     selected = selectedProfile,
                     onSelect = { profile ->
                         selectedProfile = profile
@@ -162,20 +185,37 @@ fun CreatePortfolioDialog(
                     }
                 )
 
-                LlmProfileBindingDropdown(
-                    title = tr("2. 绑定 AI 模型方案", "2. Bound AI Model"),
-                    selectedLlmProfileId = selectedLlmProfileId,
-                    availableLlmProfiles = availableLlmProfiles,
-                    defaultLlmLabel = defaultLlmLabel,
-                    onSelect = { nextId ->
-                        selectedLlmProfileId = nextId
-                        name = autoPortfolioName(selectedProfile, nextId)
-                    },
-                    onRequestAddProfile = {
-                        onClearQuickLlmTest()
-                        quickAddDraft = buildDefaultNewProfileDraft(availableLlmProfiles)
-                    }
-                )
+                if (selectedProfile.isQuantRuleBased) {
+                    QuantConfigEditorSection(
+                        preset = quantPreset,
+                        stopLossText = quantStopLoss,
+                        trailTriggerText = quantTrailTrigger,
+                        trailDrawdownText = quantTrailDrawdown,
+                        minHoldDaysText = quantMinHoldDays,
+                        rotationGapText = quantRotationGap,
+                        onSelectPreset = ::applyQuantPreset,
+                        onStopLossChange = { quantStopLoss = it },
+                        onTrailTriggerChange = { quantTrailTrigger = it },
+                        onTrailDrawdownChange = { quantTrailDrawdown = it },
+                        onMinHoldDaysChange = { quantMinHoldDays = it },
+                        onRotationGapChange = { quantRotationGap = it }
+                    )
+                } else {
+                    LlmProfileBindingDropdown(
+                        title = tr("2. 绑定 AI 模型方案", "2. Bound AI Model"),
+                        selectedLlmProfileId = selectedLlmProfileId,
+                        availableLlmProfiles = availableLlmProfiles,
+                        defaultLlmLabel = defaultLlmLabel,
+                        onSelect = { nextId ->
+                            selectedLlmProfileId = nextId
+                            name = autoPortfolioName(selectedProfile, nextId)
+                        },
+                        onRequestAddProfile = {
+                            onClearQuickLlmTest()
+                            quickAddDraft = buildDefaultNewProfileDraft(availableLlmProfiles)
+                        }
+                    )
+                }
 
                 OutlinedTextField(
                     value = name,
@@ -192,14 +232,16 @@ fun CreatePortfolioDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = customDirective,
-                    onValueChange = { customDirective = it },
-                    label = { Text(tr("可选补充实验指令（留空用标准模板）", "Optional Custom Directive")) },
-                    minLines = 2,
-                    maxLines = 3,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (!selectedProfile.isQuantRuleBased) {
+                    OutlinedTextField(
+                        value = customDirective,
+                        onValueChange = { customDirective = it },
+                        label = { Text(tr("可选补充实验指令（留空用标准模板）", "Optional Custom Directive")) },
+                        minLines = 2,
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         },
         confirmButton = {
@@ -209,7 +251,24 @@ fun CreatePortfolioDialog(
                 shape = RoundedCornerShape(6.dp),
                 onClick = {
                     val cash = (cashText.toDoubleOrNull() ?: 50_000.0).coerceIn(1_000.0, 10_000_000.0)
-                    onCreate(name.trim(), cash, selectedProfile, customDirective.trim(), selectedLlmProfileId)
+                    val quantCfg = if (selectedProfile.isQuantRuleBased) {
+                        buildQuantConfig(
+                            preset = quantPreset,
+                            stopLossText = quantStopLoss,
+                            trailTriggerText = quantTrailTrigger,
+                            trailDrawdownText = quantTrailDrawdown,
+                            minHoldDaysText = quantMinHoldDays,
+                            rotationGapText = quantRotationGap
+                        )
+                    } else null
+                    onCreate(
+                        name.trim(),
+                        cash,
+                        selectedProfile,
+                        if (selectedProfile.isQuantRuleBased) "" else customDirective.trim(),
+                        if (selectedProfile.isQuantRuleBased) null else selectedLlmProfileId,
+                        quantCfg
+                    )
                 }
             ) {
                 Text(tr("创建实验账户", "Create"))
@@ -260,6 +319,7 @@ fun PortfolioSettingsDialog(
         PromptProfileId,
         String,
         String?,
+        QuantStrategyConfig?,
         PaperRiskConfig,
         FeeAndSlippageConfig
     ) -> Unit,
@@ -271,7 +331,23 @@ fun PortfolioSettingsDialog(
     var promptProfileId by rememberSaveable(portfolio.id) { mutableStateOf(portfolio.promptProfileId) }
     var customDirective by rememberSaveable(portfolio.id) { mutableStateOf(portfolio.customStrategyDirective) }
     var selectedLlmProfileId by rememberSaveable(portfolio.id) { mutableStateOf(portfolio.llmProfileId) }
+    var quantPreset by rememberSaveable(portfolio.id) { mutableStateOf(portfolio.quantConfig.preset) }
+    var quantStopLoss by rememberSaveable(portfolio.id) { mutableStateOf(fmtClean(portfolio.quantConfig.stopLossPct)) }
+    var quantTrailTrigger by rememberSaveable(portfolio.id) { mutableStateOf(fmtClean(portfolio.quantConfig.trailingTriggerPct)) }
+    var quantTrailDrawdown by rememberSaveable(portfolio.id) { mutableStateOf(fmtClean(portfolio.quantConfig.trailingDrawdownPct)) }
+    var quantMinHoldDays by rememberSaveable(portfolio.id) { mutableStateOf(portfolio.quantConfig.minHoldTradingDays.toString()) }
+    var quantRotationGap by rememberSaveable(portfolio.id) { mutableStateOf(fmtClean(portfolio.quantConfig.rotationScoreGap)) }
     var quickAddDraft by remember { mutableStateOf<LlmProviderProfile?>(null) }
+
+    fun applyQuantPreset(preset: QuantStrategyPreset) {
+        val cfg = QuantStrategyConfig.forPreset(preset)
+        quantPreset = preset
+        quantStopLoss = fmtClean(cfg.stopLossPct)
+        quantTrailTrigger = fmtClean(cfg.trailingTriggerPct)
+        quantTrailDrawdown = fmtClean(cfg.trailingDrawdownPct)
+        quantMinHoldDays = cfg.minHoldTradingDays.toString()
+        quantRotationGap = fmtClean(cfg.rotationScoreGap)
+    }
 
     LaunchedEffect(lastCreatedProfileId, availableLlmProfiles) {
         if (!lastCreatedProfileId.isNullOrBlank() && availableLlmProfiles.any { it.id == lastCreatedProfileId }) {
@@ -371,30 +447,47 @@ fun PortfolioSettingsDialog(
 
                 FintechHairline()
                 PromptProfileDropdown(
-                    title = tr("AI Prompt 策略版本", "AI Strategy Prompt"),
+                    title = tr("策略版本", "Strategy Engine"),
                     selected = promptProfileId,
                     onSelect = { promptProfileId = it }
                 )
-                OutlinedTextField(
-                    value = customDirective,
-                    onValueChange = { customDirective = it },
-                    label = { Text(tr("自定义补充指令（可选）", "Custom Directive (Optional)")) },
-                    minLines = 2,
-                    maxLines = 3,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (promptProfileId.isQuantRuleBased) {
+                    QuantConfigEditorSection(
+                        preset = quantPreset,
+                        stopLossText = quantStopLoss,
+                        trailTriggerText = quantTrailTrigger,
+                        trailDrawdownText = quantTrailDrawdown,
+                        minHoldDaysText = quantMinHoldDays,
+                        rotationGapText = quantRotationGap,
+                        onSelectPreset = ::applyQuantPreset,
+                        onStopLossChange = { quantStopLoss = it },
+                        onTrailTriggerChange = { quantTrailTrigger = it },
+                        onTrailDrawdownChange = { quantTrailDrawdown = it },
+                        onMinHoldDaysChange = { quantMinHoldDays = it },
+                        onRotationGapChange = { quantRotationGap = it }
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = customDirective,
+                        onValueChange = { customDirective = it },
+                        label = { Text(tr("自定义补充指令（可选）", "Custom Directive (Optional)")) },
+                        minLines = 2,
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
-                LlmProfileBindingDropdown(
-                    title = tr("绑定 AI 模型方案（可独立于全局）", "Bound AI Model (Independent)"),
-                    selectedLlmProfileId = selectedLlmProfileId,
-                    availableLlmProfiles = availableLlmProfiles,
-                    defaultLlmLabel = defaultLlmLabel,
-                    onSelect = { selectedLlmProfileId = it },
-                    onRequestAddProfile = {
-                        onClearQuickLlmTest()
-                        quickAddDraft = buildDefaultNewProfileDraft(availableLlmProfiles)
-                    }
-                )
+                    LlmProfileBindingDropdown(
+                        title = tr("绑定 AI 模型方案（可独立于全局）", "Bound AI Model (Independent)"),
+                        selectedLlmProfileId = selectedLlmProfileId,
+                        availableLlmProfiles = availableLlmProfiles,
+                        defaultLlmLabel = defaultLlmLabel,
+                        onSelect = { selectedLlmProfileId = it },
+                        onRequestAddProfile = {
+                            onClearQuickLlmTest()
+                            quickAddDraft = buildDefaultNewProfileDraft(availableLlmProfiles)
+                        }
+                    )
+                }
 
                 FintechHairline()
                 Text(
@@ -463,12 +556,24 @@ fun PortfolioSettingsDialog(
                     val stamp = ((stampPct.toDoubleOrNull() ?: 0.05) / 100.0).coerceIn(0.0, 0.01)
                     val participation = ((participationPct.toDoubleOrNull() ?: 5.0) / 100.0).coerceIn(0.001, 0.50)
 
+                    val quantCfg = if (promptProfileId.isQuantRuleBased) {
+                        buildQuantConfig(
+                            preset = quantPreset,
+                            stopLossText = quantStopLoss,
+                            trailTriggerText = quantTrailTrigger,
+                            trailDrawdownText = quantTrailDrawdown,
+                            minHoldDaysText = quantMinHoldDays,
+                            rotationGapText = quantRotationGap
+                        )
+                    } else null
+
                     onSave(
                         name.trim().ifBlank { portfolio.name },
                         mode,
                         promptProfileId,
-                        customDirective.trim(),
-                        selectedLlmProfileId,
+                        if (promptProfileId.isQuantRuleBased) "" else customDirective.trim(),
+                        if (promptProfileId.isQuantRuleBased) null else selectedLlmProfileId,
+                        quantCfg,
                         portfolio.riskConfig.copy(
                             maxSingleStockRatio = single,
                             maxTotalPositionRatio = total,
@@ -990,13 +1095,94 @@ private fun NumberField(
 
 private fun fmt2(v: Double): String = String.format(Locale.US, "%.2f", v)
 
+private fun fmtClean(v: Double): String =
+    if (v % 1.0 == 0.0) v.toInt().toString() else String.format(Locale.US, "%.1f", v)
+
+private fun buildQuantConfig(
+    preset: QuantStrategyPreset,
+    stopLossText: String,
+    trailTriggerText: String,
+    trailDrawdownText: String,
+    minHoldDaysText: String,
+    rotationGapText: String
+): QuantStrategyConfig = QuantStrategyConfig(
+    preset = preset,
+    stopLossPct = (stopLossText.toDoubleOrNull() ?: 7.5).coerceIn(3.0, 20.0),
+    trailingTriggerPct = (trailTriggerText.toDoubleOrNull() ?: 12.0).coerceIn(5.0, 40.0),
+    trailingDrawdownPct = (trailDrawdownText.toDoubleOrNull() ?: 6.0).coerceIn(2.0, 15.0),
+    minHoldTradingDays = (minHoldDaysText.toIntOrNull() ?: 5).coerceIn(1, 20),
+    rotationScoreGap = (rotationGapText.toDoubleOrNull() ?: 15.0).coerceIn(5.0, 35.0),
+    enableTrendExit = true
+)
+
+@Composable
+private fun QuantConfigEditorSection(
+    preset: QuantStrategyPreset,
+    stopLossText: String,
+    trailTriggerText: String,
+    trailDrawdownText: String,
+    minHoldDaysText: String,
+    rotationGapText: String,
+    onSelectPreset: (QuantStrategyPreset) -> Unit,
+    onStopLossChange: (String) -> Unit,
+    onTrailTriggerChange: (String) -> Unit,
+    onTrailDrawdownChange: (String) -> Unit,
+    onMinHoldDaysChange: (String) -> Unit,
+    onRotationGapChange: (String) -> Unit
+) {
+    val colors = FintechTheme.colors
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = tr("量化风格与可调参数（随时可改，0 Token）", "Quant Preset & Parameters (0 Token)"),
+            style = CodeTextStyle.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+            color = colors.textPrimary
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            QuantStrategyPreset.entries.forEach { p ->
+                val active = p == preset
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (active) colors.bgInteractive else colors.bgCanvas)
+                        .border(0.5.dp, if (active) BrandPrimary else colors.hairline, RoundedCornerShape(6.dp))
+                        .clickable { onSelectPreset(p) }
+                ) {
+                    Text(
+                        text = p.localizedLabel(),
+                        style = NumericStyle.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                        ),
+                        color = if (active) BrandPrimary else colors.textSecondary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NumberField(tr("硬止损(%)", "Stop Loss (%)"), stopLossText, onStopLossChange, Modifier.weight(1f))
+            NumberField(tr("最少持股日", "Min Hold Days"), minHoldDaysText, onMinHoldDaysChange, Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NumberField(tr("止盈激活(%)", "Trail Trigger (%)"), trailTriggerText, onTrailTriggerChange, Modifier.weight(1f))
+            NumberField(tr("高点回撤(%)", "Trail Drop (%)"), trailDrawdownText, onTrailDrawdownChange, Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NumberField(tr("换股分差门槛", "Rotation Gap"), rotationGapText, onRotationGapChange, Modifier.weight(1f))
+        }
+    }
+}
+
 @ComponentThemePreviews
 @Composable
 private fun CreatePortfolioDialogPreview() {
     StockMonitorAdaptiveThemePreview {
         CreatePortfolioDialog(
             onDismiss = {},
-            onCreate = { _, _, _, _, _ -> }
+            onCreate = { _, _, _, _, _, _ -> }
         )
     }
 }
@@ -1008,7 +1194,7 @@ private fun PortfolioSettingsDialogPreview() {
         PortfolioSettingsDialog(
             portfolio = PreviewFixtures.samplePortfolio,
             onDismiss = {},
-            onSave = { _, _, _, _, _, _, _ -> },
+            onSave = { _, _, _, _, _, _, _, _ -> },
             onOpenReset = {}
         )
     }

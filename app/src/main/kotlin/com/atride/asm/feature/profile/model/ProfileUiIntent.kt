@@ -17,4 +17,7 @@ sealed interface ProfileUiIntent : UiIntent {
     data object ClearProfileTestMessage : ProfileUiIntent
     data class UpdateAgentServerUrl(val url: String) : ProfileUiIntent
     data class TestAgentServer(val url: String) : ProfileUiIntent
+    data class SaveHithinkApiKey(val apiKey: String) : ProfileUiIntent
+    data object ClearHithinkApiKey : ProfileUiIntent
+    data class TestHithinkApiKey(val apiKey: String) : ProfileUiIntent
 }

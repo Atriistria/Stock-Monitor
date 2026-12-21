@@ -432,7 +432,8 @@ class SimulationViewModel(
                 initialCash = intent.initialCash,
                 promptProfileId = intent.promptProfileId,
                 customStrategyDirective = intent.customDirective,
-                llmProfileId = intent.llmProfileId
+                llmProfileId = intent.llmProfileId,
+                quantConfig = intent.quantConfig
             )
         ) {
             is ApiResult.Success -> {
@@ -475,6 +476,7 @@ class SimulationViewModel(
                 customStrategyDirective = intent.customDirective,
                 llmProfileId = intent.llmProfileId,
                 clearLlmProfileBinding = intent.llmProfileId == null,
+                quantConfig = intent.quantConfig,
                 riskConfig = intent.riskConfig,
                 feeConfig = intent.feeConfig
             )

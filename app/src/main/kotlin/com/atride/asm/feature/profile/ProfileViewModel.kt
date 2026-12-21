@@ -84,12 +84,17 @@ class ProfileViewModel(
                 refreshRemoteTelemetry()
             }
             ProfileUiIntent.CloseModelsDialog -> setState { copy(isModelsDialogVisible = false) }
-            ProfileUiIntent.OpenServerDialog -> setState {
-                copy(
-                    isServerDialogVisible = true,
-                    serverTestMessage = null,
-                    serverTestSuccess = null
-                )
+            ProfileUiIntent.OpenServerDialog -> {
+                setState {
+                    copy(
+                        isServerDialogVisible = true,
+                        serverTestMessage = null,
+                        serverTestSuccess = null,
+                        hithinkTestMessage = null,
+                        hithinkTestSuccess = null
+                    )
+                }
+                refreshHithinkStatus()
             }
             ProfileUiIntent.CloseServerDialog -> setState { copy(isServerDialogVisible = false) }
             is ProfileUiIntent.SelectActiveProfile -> selectActiveProfile(intent.profileId)
@@ -101,6 +106,9 @@ class ProfileViewModel(
             }
             is ProfileUiIntent.UpdateAgentServerUrl -> updateAgentServerUrl(intent.url)
             is ProfileUiIntent.TestAgentServer -> testAgentServer(intent.url)
+            is ProfileUiIntent.SaveHithinkApiKey -> saveHithinkApiKey(intent.apiKey)
+            ProfileUiIntent.ClearHithinkApiKey -> clearHithinkApiKey()
+            is ProfileUiIntent.TestHithinkApiKey -> testHithinkApiKey(intent.apiKey)
         }
     }
 
@@ -128,6 +136,7 @@ class ProfileViewModel(
                         )
                     }
                     loadPaperSummary()
+                    refreshHithinkStatus()
                 }
                 is ApiResult.Error -> {
                     setState {
@@ -299,6 +308,7 @@ class ProfileViewModel(
                         )
                     }
                     loadPaperSummary()
+                    refreshHithinkStatus()
                 }
                 is ApiResult.Error -> {
                     setState {
@@ -307,6 +317,101 @@ class ProfileViewModel(
                             isCheckingServer = false,
                             serverTestMessage = res.message,
                             serverTestSuccess = false
+                        )
+                    }
+                }
+                is ApiResult.Loading -> Unit
+            }
+        }
+    }
+
+    private fun refreshHithinkStatus() {
+        viewModelScope.launch {
+            when (val res = agentServerApiClient.getHithinkStatus()) {
+                is ApiResult.Success -> setState { copy(hithinkStatus = res.data) }
+                is ApiResult.Error, is ApiResult.Loading -> Unit
+            }
+        }
+    }
+
+    private fun saveHithinkApiKey(apiKey: String) {
+        val clean = apiKey.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch {
+            setState { copy(isTestingHithink = true, hithinkTestMessage = null, hithinkTestSuccess = null) }
+            when (val res = agentServerApiClient.updateHithinkApiKey(apiKey = clean, clearKey = false)) {
+                is ApiResult.Success -> {
+                    setState {
+                        copy(
+                            hithinkStatus = res.data,
+                            isTestingHithink = false,
+                            hithinkTestMessage = "已保存（${res.data.maskedKey}），量化与 AI 投研将自动启用增强",
+                            hithinkTestSuccess = true
+                        )
+                    }
+                }
+                is ApiResult.Error -> {
+                    setState {
+                        copy(
+                            isTestingHithink = false,
+                            hithinkTestMessage = res.message,
+                            hithinkTestSuccess = false
+                        )
+                    }
+                }
+                is ApiResult.Loading -> Unit
+            }
+        }
+    }
+
+    private fun clearHithinkApiKey() {
+        viewModelScope.launch {
+            setState { copy(isTestingHithink = true, hithinkTestMessage = null, hithinkTestSuccess = null) }
+            when (val res = agentServerApiClient.updateHithinkApiKey(apiKey = "", clearKey = true)) {
+                is ApiResult.Success -> {
+                    setState {
+                        copy(
+                            hithinkStatus = res.data,
+                            isTestingHithink = false,
+                            hithinkTestMessage = "已清除同花顺 Key，已切回免费基础数据源",
+                            hithinkTestSuccess = true
+                        )
+                    }
+                }
+                is ApiResult.Error -> {
+                    setState {
+                        copy(
+                            isTestingHithink = false,
+                            hithinkTestMessage = res.message,
+                            hithinkTestSuccess = false
+                        )
+                    }
+                }
+                is ApiResult.Loading -> Unit
+            }
+        }
+    }
+
+    private fun testHithinkApiKey(apiKey: String) {
+        viewModelScope.launch {
+            setState { copy(isTestingHithink = true, hithinkTestMessage = null, hithinkTestSuccess = null) }
+            when (val res = agentServerApiClient.testHithinkApiKey(apiKey)) {
+                is ApiResult.Success -> {
+                    setState {
+                        copy(
+                            isTestingHithink = false,
+                            hithinkTestMessage = res.data.message,
+                            hithinkTestSuccess = res.data.ok
+                        )
+                    }
+                    refreshHithinkStatus()
+                }
+                is ApiResult.Error -> {
+                    setState {
+                        copy(
+                            isTestingHithink = false,
+                            hithinkTestMessage = res.message,
+                            hithinkTestSuccess = false
                         )
                     }
                 }

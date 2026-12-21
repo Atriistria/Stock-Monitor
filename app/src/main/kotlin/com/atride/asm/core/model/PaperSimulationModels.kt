@@ -32,8 +32,76 @@ enum class PromptProfileId(val uiLabel: String, val shortDesc: String) {
     STRUCTURED_BALANCED(
         "结构化均衡型",
         "对照组：明确趋势/动量/量价分析框架与轻仓试探纪律"
-    )
+    ),
+    QUANT_MULTIFACTOR(
+        "量化多因子型",
+        "纯规则数学打分（0 Token），大盘仓位状态机 + 多因子排序 + 硬止损/移动止盈，支持同花顺数据增强"
+    );
+
+    val isQuantRuleBased: Boolean
+        get() = this == QUANT_MULTIFACTOR
 }
+
+@Serializable
+enum class QuantStrategyPreset(val uiLabel: String) {
+    CONSERVATIVE("稳健低换手"),
+    BALANCED("均衡默认"),
+    RESPONSIVE("灵敏趋势")
+}
+
+@Serializable
+data class QuantStrategyConfig(
+    val preset: QuantStrategyPreset = QuantStrategyPreset.BALANCED,
+    val stopLossPct: Double = 7.5,
+    val trailingTriggerPct: Double = 12.0,
+    val trailingDrawdownPct: Double = 6.0,
+    val minHoldTradingDays: Int = 5,
+    val rotationScoreGap: Double = 15.0,
+    val enableTrendExit: Boolean = true
+) {
+    companion object {
+        fun forPreset(preset: QuantStrategyPreset): QuantStrategyConfig = when (preset) {
+            QuantStrategyPreset.CONSERVATIVE -> QuantStrategyConfig(
+                preset = preset,
+                stopLossPct = 6.0,
+                trailingTriggerPct = 10.0,
+                trailingDrawdownPct = 5.0,
+                minHoldTradingDays = 8,
+                rotationScoreGap = 20.0,
+                enableTrendExit = true
+            )
+            QuantStrategyPreset.BALANCED -> QuantStrategyConfig(preset = preset)
+            QuantStrategyPreset.RESPONSIVE -> QuantStrategyConfig(
+                preset = preset,
+                stopLossPct = 8.5,
+                trailingTriggerPct = 10.0,
+                trailingDrawdownPct = 5.0,
+                minHoldTradingDays = 3,
+                rotationScoreGap = 10.0,
+                enableTrendExit = true
+            )
+        }
+    }
+}
+
+@Serializable
+data class HithinkIntegrationStatus(
+    val configured: Boolean = false,
+    val maskedKey: String = "",
+    val keySource: String = "NONE",
+    val dailyLimited: Boolean = false,
+    val dailyLimitedUntil: String? = null,
+    val lastVerifiedAt: String? = null,
+    val lastError: String? = null
+)
+
+@Serializable
+data class HithinkTestResult(
+    val ok: Boolean = false,
+    val message: String = "",
+    val latencyMs: Long = 0L,
+    val dailyLimited: Boolean = false
+)
 
 @Serializable
 data class PaperRiskConfig(
@@ -79,6 +147,7 @@ data class PaperPortfolio(
     val promptProfileId: PromptProfileId = PromptProfileId.AUTONOMOUS_FREE,
     val customStrategyDirective: String = "",
     val llmProfileId: String? = null,
+    val quantConfig: QuantStrategyConfig = QuantStrategyConfig(),
     val riskConfig: PaperRiskConfig = PaperRiskConfig(),
     val feeConfig: FeeAndSlippageConfig = FeeAndSlippageConfig(),
     val tradingRuleVersion: String = "CN_A_2026_07",
