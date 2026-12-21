@@ -21,6 +21,7 @@ import com.atride.asm.server.domain.LlmProviderDialect
 import com.atride.asm.server.market.AnnouncementRadarService
 import com.atride.asm.server.market.MarketDataGateway
 import com.atride.asm.server.market.RunScopedMarketCache
+import com.atride.asm.server.market.hithink.HithinkEnrichmentService
 import com.atride.asm.server.storage.AgentRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -92,6 +93,7 @@ class StockResearchAgentRunner(
     private val strategyVersion: String = AgentVersions.STRATEGY_VERSION,
     private val portfolioReadPort: PaperPortfolioReadPort? = null,
     private val announcementService: AnnouncementRadarService? = null,
+    private val hithinkService: HithinkEnrichmentService? = null,
     private val onValidatedDecision: (suspend (com.atride.asm.server.domain.StockDecisionRecord, String?) -> Unit)? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -332,7 +334,8 @@ class StockResearchAgentRunner(
             marketGateway = cachedGateway,
             repository = repository,
             portfolioReadPort = portfolioReadPort,
-            announcementService = announcementService
+            announcementService = announcementService,
+            hithinkService = hithinkService
         )
 
         val llmCalls = AtomicInteger(0)

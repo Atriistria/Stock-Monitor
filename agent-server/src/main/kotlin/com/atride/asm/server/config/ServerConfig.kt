@@ -19,7 +19,9 @@ data class ServerConfig(
     val toolTimeoutMs: Long = 15_000L,
     val maxConcurrentRuns: Int = 2,
     val maxTotalTokens: Int = 128_000,
-    val schedulerEnabled: Boolean = true
+    val schedulerEnabled: Boolean = true,
+    val hithinkApiKey: String = "",
+    val hithinkBaseUrl: String = "https://fuyao.aicubes.cn"
 ) {
     companion object {
         fun load(): ServerConfig {
@@ -52,7 +54,9 @@ data class ServerConfig(
                     ?: 15_000L,
                 maxConcurrentRuns = prop("AGENT_MAX_CONCURRENCY", "2").toIntOrNull()?.coerceIn(1, 8) ?: 2,
                 maxTotalTokens = prop("AGENT_MAX_TOKENS", "128000").toIntOrNull()?.coerceIn(4_000, 512_000) ?: 128_000,
-                schedulerEnabled = prop("AGENT_SCHEDULER_ENABLED", "true").equals("true", ignoreCase = true)
+                schedulerEnabled = prop("AGENT_SCHEDULER_ENABLED", "true").equals("true", ignoreCase = true),
+                hithinkApiKey = prop("HITHINK_FINANCE_API_KEY", ""),
+                hithinkBaseUrl = prop("HITHINK_FINANCE_BASE_URL", "https://fuyao.aicubes.cn").trimEnd('/')
             )
         }
 

@@ -26,6 +26,7 @@ import com.atride.asm.server.domain.PortfolioMode
 import com.atride.asm.server.domain.PortfolioSelfReviewRecord
 import com.atride.asm.server.domain.PortfolioStatus
 import com.atride.asm.server.domain.PromptProfileId
+import com.atride.asm.server.domain.QuantStrategyConfig
 import com.atride.asm.server.domain.StrategyHypothesisRecord
 import com.atride.asm.server.domain.WatchlistStockRecord
 import com.atride.asm.server.trading.AShareTradingRules
@@ -117,6 +118,7 @@ class PaperTradingRepository(
             st.execute("ALTER TABLE paper_portfolios ADD COLUMN IF NOT EXISTS prompt_profile_id VARCHAR(64) NOT NULL DEFAULT 'AUTONOMOUS_FREE';")
             st.execute("ALTER TABLE paper_portfolios ADD COLUMN IF NOT EXISTS custom_strategy_directive VARCHAR NOT NULL DEFAULT '';")
             st.execute("ALTER TABLE paper_portfolios ADD COLUMN IF NOT EXISTS llm_profile_id VARCHAR(128);")
+            st.execute("ALTER TABLE paper_portfolios ADD COLUMN IF NOT EXISTS quant_config_json VARCHAR;")
 
             st.execute(
                 """
@@ -574,6 +576,7 @@ class PaperTradingRepository(
         promptProfileId: PromptProfileId = PromptProfileId.AUTONOMOUS_FREE,
         customStrategyDirective: String = "",
         llmProfileId: String? = null,
+        quantConfig: QuantStrategyConfig? = null,
         mode: PortfolioMode = PortfolioMode.AUTO_SIMULATION,
         riskConfig: PaperRiskConfig = PaperRiskConfig(),
         feeConfig: FeeAndSlippageConfig = FeeAndSlippageConfig(),
@@ -592,7 +595,8 @@ class PaperTradingRepository(
             status = PortfolioStatus.ACTIVE,
             promptProfileId = promptProfileId,
             customStrategyDirective = customStrategyDirective.trim(),
-            llmProfileId = llmProfileId?.trim()?.takeIf { it.isNotBlank() },
+            llmProfileId = if (promptProfileId.isQuantRuleBased) null else llmProfileId?.trim()?.takeIf { it.isNotBlank() },
+            quantConfig = (quantConfig ?: QuantStrategyConfig()).normalized(),
             riskConfig = riskConfig,
             feeConfig = feeConfig,
             tradingRuleVersion = AShareTradingRules.RULE_VERSION,
@@ -664,6 +668,7 @@ class PaperTradingRepository(
             promptProfileId = old?.promptProfileId ?: PromptProfileId.AUTONOMOUS_FREE,
             customStrategyDirective = old?.customStrategyDirective.orEmpty(),
             llmProfileId = old?.llmProfileId,
+            quantConfig = old?.quantConfig ?: QuantStrategyConfig(),
             riskConfig = old?.riskConfig ?: PaperRiskConfig(),
             feeConfig = old?.feeConfig ?: FeeAndSlippageConfig(),
             tradingRuleVersion = AShareTradingRules.RULE_VERSION,
@@ -1278,9 +1283,9 @@ class PaperTradingRepository(
             MERGE INTO paper_portfolios (
                 id, name, base_currency, initial_cash, cash_balance, frozen_cash,
                 position_market_value, total_asset, realized_pnl, unrealized_pnl, total_fees_paid,
-                mode, status, prompt_profile_id, custom_strategy_directive, llm_profile_id, risk_config_json,
-                fee_config_json, trading_rule_version, created_at, updated_at, reset_at
-            ) KEY (id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                mode, status, prompt_profile_id, custom_strategy_directive, llm_profile_id, quant_config_json,
+                risk_config_json, fee_config_json, trading_rule_version, created_at, updated_at, reset_at
+            ) KEY (id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent()
         ).use { ps ->
             ps.setString(1, p.id)
@@ -1299,12 +1304,13 @@ class PaperTradingRepository(
             ps.setString(14, p.promptProfileId.name)
             ps.setString(15, p.customStrategyDirective)
             ps.setString(16, p.llmProfileId?.trim()?.takeIf { it.isNotBlank() })
-            ps.setString(17, json.encodeToString(p.riskConfig))
-            ps.setString(18, json.encodeToString(p.feeConfig))
-            ps.setString(19, p.tradingRuleVersion)
-            ps.setString(20, p.createdAt)
-            ps.setString(21, p.updatedAt)
-            ps.setString(22, p.resetAt)
+            ps.setString(17, json.encodeToString(p.quantConfig.normalized()))
+            ps.setString(18, json.encodeToString(p.riskConfig))
+            ps.setString(19, json.encodeToString(p.feeConfig))
+            ps.setString(20, p.tradingRuleVersion)
+            ps.setString(21, p.createdAt)
+            ps.setString(22, p.updatedAt)
+            ps.setString(23, p.resetAt)
             ps.executeUpdate()
         }
     }
@@ -1534,6 +1540,9 @@ class PaperTradingRepository(
             ?: PromptProfileId.AUTONOMOUS_FREE,
         customStrategyDirective = getString("custom_strategy_directive").orEmpty(),
         llmProfileId = getString("llm_profile_id")?.trim()?.takeIf { it.isNotBlank() },
+        quantConfig = runCatching {
+            getString("quant_config_json")?.takeIf { it.isNotBlank() }?.let { json.decodeFromString<QuantStrategyConfig>(it) }
+        }.getOrNull()?.normalized() ?: QuantStrategyConfig(),
         riskConfig = runCatching { json.decodeFromString<PaperRiskConfig>(getString("risk_config_json")) }
             .getOrDefault(PaperRiskConfig()),
         feeConfig = runCatching { json.decodeFromString<FeeAndSlippageConfig>(getString("fee_config_json")) }

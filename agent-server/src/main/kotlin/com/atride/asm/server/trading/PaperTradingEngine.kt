@@ -52,16 +52,19 @@ class PaperTradingEngine(
         val existing = tx.getPortfolio(portfolioId)
             ?: throw IllegalArgumentException("未找到模拟账户 $portfolioId")
         val now = nowIso()
+        val nextProfile = req.promptProfileId ?: existing.promptProfileId
         val updated = existing.copy(
             name = req.name?.trim()?.takeIf { it.isNotBlank() } ?: existing.name,
             mode = req.mode ?: existing.mode,
-            promptProfileId = req.promptProfileId ?: existing.promptProfileId,
+            promptProfileId = nextProfile,
             customStrategyDirective = req.customStrategyDirective?.trim() ?: existing.customStrategyDirective,
             llmProfileId = when {
+                nextProfile.isQuantRuleBased -> null
                 req.clearLlmProfileBinding -> null
                 req.llmProfileId != null -> req.llmProfileId.trim().takeIf { it.isNotBlank() }
                 else -> existing.llmProfileId
             },
+            quantConfig = req.quantConfig?.normalized() ?: existing.quantConfig,
             riskConfig = req.riskConfig?.let {
                 if (it.configVersion == "RISK_V1_2026_12") it.copy(configVersion = "RISK_CUSTOM") else it
             } ?: existing.riskConfig,

@@ -52,6 +52,15 @@ object PromptProfileRegistry {
                 discoverySystemPrompt = STRUCTURED_BALANCED_DISCOVERY_PROMPT + customBlock,
                 researchSystemPrompt = STRUCTURED_BALANCED_RESEARCH_PROMPT + customBlock
             )
+
+            PromptProfileId.QUANT_MULTIFACTOR -> ResolvedPromptProfile(
+                id = PromptProfileId.QUANT_MULTIFACTOR,
+                displayName = "量化多因子型（纯规则）",
+                promptVersion = "QUANT_MF_V1_2026_12",
+                strategyVersion = "STRATEGY_QUANT_MF_V1",
+                discoverySystemPrompt = "",
+                researchSystemPrompt = ""
+            )
         }
     }
 

@@ -23,6 +23,8 @@ import com.atride.asm.server.domain.HistoricalReplayRequest
 import com.atride.asm.server.domain.HistoricalReplayResponse
 import com.atride.asm.server.domain.PaperOrderStatus
 import com.atride.asm.server.domain.StrategyHypothesisRecord
+import com.atride.asm.server.quant.QuantMultiFactorEngine
+import com.atride.asm.server.quant.QuantPortfolioRunner
 import com.atride.asm.server.storage.AgentRepository
 import com.atride.asm.server.storage.PaperTradingRepository
 import com.atride.asm.server.trading.AShareTradingRules
@@ -52,6 +54,7 @@ class AutonomousTradingCoordinator(
     private val researchRunner: StockResearchAgentRunner,
     private val paperTradingEngine: PaperTradingEngine,
     private val selfReviewAgent: PortfolioSelfReviewAgent? = null,
+    private val quantRunner: QuantPortfolioRunner? = null,
     private val clockProvider: () -> ZonedDateTime = { AShareTradingCalendar.nowShanghai() }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -73,7 +76,11 @@ class AutonomousTradingCoordinator(
             ?: paperTradingEngine.getOrCreateActivePortfolio()
         val resolvedProfile = PromptProfileRegistry.resolve(portfolio.promptProfileId, portfolio.customStrategyDirective)
         val effectiveOverride = llmProfileResolver.resolveOverrideForPortfolio(portfolio, override)
-        val effectiveModel = effectiveOverride.modelId?.trim()?.takeIf { it.isNotBlank() } ?: config.deepSeekModel
+        val effectiveModel = if (portfolio.promptProfileId.isQuantRuleBased) {
+            QuantMultiFactorEngine.MODEL_ID_BASE
+        } else {
+            effectiveOverride.modelId?.trim()?.takeIf { it.isNotBlank() } ?: config.deepSeekModel
+        }
         val cycleId = "auto_${portfolio.id.takeLast(6)}_${tradeDate}_${UUID.randomUUID().toString().take(6)}"
 
         val initial = AutonomousCycleRecord(
@@ -86,10 +93,15 @@ class AutonomousTradingCoordinator(
             promptVersion = resolvedProfile.promptVersion,
             strategyVersion = resolvedProfile.strategyVersion,
             startedAt = now.format(isoFmt),
-            summaryMessage = if (request.holdingsOnly) {
-                "【${resolvedProfile.displayName} · $effectiveModel】早盘持仓风控巡检中（仅检查已有持仓与在途挂单，不开新仓）..."
-            } else {
-                "【${resolvedProfile.displayName} · $effectiveModel】正在自主研究大盘、历史反馈与全市场活跃 A 股..."
+            summaryMessage = when {
+                portfolio.promptProfileId.isQuantRuleBased && request.holdingsOnly ->
+                    "【量化多因子 · 0 Token】正在执行早盘持仓止损与风控巡检..."
+                portfolio.promptProfileId.isQuantRuleBased ->
+                    "【量化多因子 · ${portfolio.quantConfig.preset.displayName} · 0 Token】正在扫描全市场活跃股并计算多因子得分..."
+                request.holdingsOnly ->
+                    "【${resolvedProfile.displayName} · $effectiveModel】早盘持仓风控巡检中（仅检查已有持仓与在途挂单，不开新仓）..."
+                else ->
+                    "【${resolvedProfile.displayName} · $effectiveModel】正在自主研究大盘、历史反馈与全市场活跃 A 股..."
             }
         )
         paperRepo.saveAutonomousCycle(initial)
@@ -181,20 +193,28 @@ class AutonomousTradingCoordinator(
             for (date in orderedDates) {
                 // 1. 先结算此前挂单在今日开盘的成交（NEXT_SESSION_OPEN）
                 paperTradingEngine.settlePendingOrders(pf.id, date)
-                // 2. 在今日收盘视角（仅可见 <= date 数据）对固定股票池逐只运行该账户 Prompt 的 Agent
-                for (sym in validSymbols) {
-                    val runRes = researchRunner.executeSyncForTest(
-                        request = CreateAnalysisRunRequest(
-                            symbol = sym,
-                            stockName = sym,
-                            tradeDate = date.toString(),
-                            triggerType = AnalysisTriggerType.USER_MANUAL,
-                            rerunReason = "多策略历史日期对照回放",
-                            portfolioId = pf.id
-                        ),
-                        override = effectiveOverride
+                // 2. 在今日收盘视角（仅可见 <= date 数据）对固定股票池逐只运行该账户策略
+                if (pf.promptProfileId.isQuantRuleBased && quantRunner != null) {
+                    decisionsCount += quantRunner.evaluatePoolForHistoricalReplay(
+                        portfolio = pf,
+                        symbols = validSymbols,
+                        tradeDate = date
                     )
-                    if (runRes.decision != null) decisionsCount++
+                } else {
+                    for (sym in validSymbols) {
+                        val runRes = researchRunner.executeSyncForTest(
+                            request = CreateAnalysisRunRequest(
+                                symbol = sym,
+                                stockName = sym,
+                                tradeDate = date.toString(),
+                                triggerType = AnalysisTriggerType.USER_MANUAL,
+                                rerunReason = "多策略历史日期对照回放",
+                                portfolioId = pf.id
+                            ),
+                            override = effectiveOverride
+                        )
+                        if (runRes.decision != null) decisionsCount++
+                    }
                 }
                 // 3. 当日收盘后按 <= date 真实收盘价估值并记录快照
                 analyticsService.refreshValuationAndSnapshot(pf.id, date)
@@ -291,6 +311,29 @@ class AutonomousTradingCoordinator(
     ) {
         val portfolio = paperRepo.getPortfolio(initialCycle.portfolioId)
             ?: paperTradingEngine.getOrCreateActivePortfolio()
+
+        // 纯规则量化多因子账户直接分流至 0 Token 确定性量化引擎，不调用任何大模型
+        if (portfolio.promptProfileId.isQuantRuleBased) {
+            val runner = quantRunner
+            if (runner == null) {
+                paperRepo.saveAutonomousCycle(
+                    initialCycle.copy(
+                        status = AutonomousCycleStatus.FAILED,
+                        completedAt = nowIso(),
+                        errorMessage = "量化执行引擎未初始化",
+                        summaryMessage = "量化多因子引擎未初始化"
+                    )
+                )
+            } else {
+                runner.runCycle(
+                    initialCycle = initialCycle,
+                    portfolio = portfolio,
+                    holdingsOnly = holdingsOnly
+                )
+            }
+            return
+        }
+
         val resolvedProfile = PromptProfileRegistry.resolve(portfolio.promptProfileId, portfolio.customStrategyDirective)
         val openPositions = paperRepo.listPositions(portfolio.id, includeZero = false)
         val holdingSymbols = openPositions.map { it.symbol }

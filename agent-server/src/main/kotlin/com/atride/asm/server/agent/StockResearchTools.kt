@@ -18,6 +18,7 @@ import com.atride.asm.server.domain.TechnicalIndicatorSnapshot
 import com.atride.asm.server.domain.ToolTraceStatus
 import com.atride.asm.server.market.AnnouncementRadarService
 import com.atride.asm.server.market.MarketDataGateway
+import com.atride.asm.server.market.hithink.HithinkEnrichmentService
 import com.atride.asm.server.storage.AgentRepository
 import com.atride.asm.server.trading.AShareTradingRules
 import kotlinx.coroutines.TimeoutCancellationException
@@ -302,7 +303,8 @@ object StockResearchToolFactory {
         marketGateway: MarketDataGateway,
         repository: AgentRepository,
         portfolioReadPort: PaperPortfolioReadPort? = null,
-        announcementService: AnnouncementRadarService? = null
+        announcementService: AnnouncementRadarService? = null,
+        hithinkService: HithinkEnrichmentService? = null
     ): ToolRegistry = ToolRegistry {
         tool(GetMarketSnapshotTool(context, marketGateway))
         tool(GetDailyBarsTool(context, marketGateway))
@@ -314,6 +316,9 @@ object StockResearchToolFactory {
         tool(GetPortfolioSummaryTool(context, portfolioReadPort))
         tool(GetPerformanceFeedbackTool(context, portfolioReadPort))
         tool(GetAnnouncementsTool(context, announcementService))
+        if (hithinkService?.isEnabled() == true) {
+            tool(GetHithinkFundamentalsTool(context, hithinkService))
+        }
     }
 
     private fun validateSymbolMatchesTask(requested: String, expected: String): String? {
@@ -1204,6 +1209,59 @@ object StockResearchToolFactory {
                     status = ToolTraceStatus.SUCCESS,
                     dataAsOf = "${digest.tradeDate} 23:59:59+08:00",
                     dataSource = digest.sourceUsed.ifBlank { "巨潮资讯/东方财富公告" }
+                )
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Tool 11 (可选增强): get_hithink_fundamentals（仅配置同花顺 API Key 后注册）
+    // -------------------------------------------------------------------------
+
+    @Serializable
+    data class HithinkFundamentalsArgs(
+        @property:LLMDescription("6位A股股票代码，例如 600519")
+        val symbol: String
+    )
+
+    class GetHithinkFundamentalsTool(
+        private val ctx: ToolExecutionContext,
+        private val hithinkService: HithinkEnrichmentService
+    ) : SimpleTool<HithinkFundamentalsArgs>(
+        argsType = typeToken<HithinkFundamentalsArgs>(),
+        name = "get_hithink_fundamentals",
+        description = "通过同花顺金融数据 API 获取目标 A 股的最新标准估值（PE_TTM/PB_MRQ/PS_TTM/PCF_TTM）、最新季报核心财务指标（ROE/净利润同比/营收同比/毛利率/资产负债率）、近期个股异动原因与官方公告列表。空值代表未披露，不补零。"
+    ) {
+        override suspend fun execute(args: HithinkFundamentalsArgs): String {
+            val inputSummary = """{"symbol":"${args.symbol.trim()}"}"""
+            return ctx.executeTraced("get_hithink_fundamentals", inputSummary) {
+                validateSymbolMatchesTask(args.symbol, ctx.targetSymbol)?.let { err ->
+                    return@executeTraced ToolExecutionContext.ToolOutcome(
+                        payloadJson = """{"ok":false,"error":"INVALID_ARGS","message":"$err"}""",
+                        outputSummaryJson = """{"error":"INVALID_ARGS"}""",
+                        status = ToolTraceStatus.REJECTED,
+                        errorCode = "INVALID_ARGS"
+                    )
+                }
+                val asOf = runCatching { LocalDate.parse(ctx.targetTradeDate) }.getOrElse { LocalDate.now() }
+                val data = hithinkService.getStockFundamentals(ctx.targetSymbol, asOfDate = asOf)
+                if (data == null) {
+                    return@executeTraced ToolExecutionContext.ToolOutcome(
+                        payloadJson = """{"ok":false,"message":"同花顺基本面数据暂不可用或当日额度已耗尽"}""",
+                        outputSummaryJson = """{"available":false}""",
+                        status = ToolTraceStatus.SUCCESS,
+                        dataSource = "同花顺金融数据 API (Unavailable)"
+                    )
+                }
+                ctx.recordSourceUsed("hithink-financial-api")
+                val pe = data.valuation?.peTtm?.toString() ?: "null"
+                val roe = (data.financial?.roeDeductPct ?: data.financial?.roeWeightedPct)?.toString() ?: "null"
+                ToolExecutionContext.ToolOutcome(
+                    payloadJson = ctx.json.encodeToString(data),
+                    outputSummaryJson = """{"peTtm":$pe,"roe":$roe,"report":"${data.financial?.report.orEmpty()}","anomalies":${data.anomalies.size},"notices":${data.recentNotices.size}}""",
+                    status = ToolTraceStatus.SUCCESS,
+                    dataAsOf = ctx.targetTradeDate,
+                    dataSource = "同花顺金融数据 API"
                 )
             }
         }

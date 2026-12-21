@@ -104,7 +104,61 @@ enum class PortfolioStatus {
 enum class PromptProfileId(val displayName: String) {
     AUTONOMOUS_FREE("自主探索型（目标与边界）"),
     DEFENSIVE_CONSERVATIVE("保守防守型（低回撤对照）"),
-    STRUCTURED_BALANCED("结构化均衡型（规则对照）")
+    STRUCTURED_BALANCED("结构化均衡型（规则对照）"),
+    QUANT_MULTIFACTOR("量化多因子型（纯规则 · 0 Token）");
+
+    val isQuantRuleBased: Boolean
+        get() = this == QUANT_MULTIFACTOR
+}
+
+@Serializable
+enum class QuantStrategyPreset(val displayName: String) {
+    CONSERVATIVE("稳健低换手"),
+    BALANCED("均衡默认"),
+    RESPONSIVE("灵敏趋势")
+}
+
+@Serializable
+data class QuantStrategyConfig(
+    val preset: QuantStrategyPreset = QuantStrategyPreset.BALANCED,
+    val stopLossPct: Double = 7.5,
+    val trailingTriggerPct: Double = 12.0,
+    val trailingDrawdownPct: Double = 6.0,
+    val minHoldTradingDays: Int = 5,
+    val rotationScoreGap: Double = 15.0,
+    val enableTrendExit: Boolean = true
+) {
+    fun normalized(): QuantStrategyConfig = copy(
+        stopLossPct = stopLossPct.coerceIn(3.0, 20.0),
+        trailingTriggerPct = trailingTriggerPct.coerceIn(5.0, 40.0),
+        trailingDrawdownPct = trailingDrawdownPct.coerceIn(2.0, 15.0),
+        minHoldTradingDays = minHoldTradingDays.coerceIn(1, 20),
+        rotationScoreGap = rotationScoreGap.coerceIn(5.0, 35.0)
+    )
+
+    companion object {
+        fun forPreset(preset: QuantStrategyPreset): QuantStrategyConfig = when (preset) {
+            QuantStrategyPreset.CONSERVATIVE -> QuantStrategyConfig(
+                preset = preset,
+                stopLossPct = 6.0,
+                trailingTriggerPct = 10.0,
+                trailingDrawdownPct = 5.0,
+                minHoldTradingDays = 8,
+                rotationScoreGap = 20.0,
+                enableTrendExit = true
+            )
+            QuantStrategyPreset.BALANCED -> QuantStrategyConfig(preset = preset)
+            QuantStrategyPreset.RESPONSIVE -> QuantStrategyConfig(
+                preset = preset,
+                stopLossPct = 8.5,
+                trailingTriggerPct = 10.0,
+                trailingDrawdownPct = 5.0,
+                minHoldTradingDays = 3,
+                rotationScoreGap = 10.0,
+                enableTrendExit = true
+            )
+        }
+    }
 }
 
 @Serializable
@@ -151,6 +205,7 @@ data class PaperPortfolioRecord(
     val promptProfileId: PromptProfileId = PromptProfileId.AUTONOMOUS_FREE,
     val customStrategyDirective: String = "",
     val llmProfileId: String? = null,
+    val quantConfig: QuantStrategyConfig = QuantStrategyConfig(),
     val riskConfig: PaperRiskConfig = PaperRiskConfig(),
     val feeConfig: FeeAndSlippageConfig = FeeAndSlippageConfig(),
     val tradingRuleVersion: String = AgentVersions.TRADING_RULE_VERSION,
@@ -409,6 +464,7 @@ data class UpdatePortfolioConfigRequest(
     val customStrategyDirective: String? = null,
     val llmProfileId: String? = null,
     val clearLlmProfileBinding: Boolean = false,
+    val quantConfig: QuantStrategyConfig? = null,
     val riskConfig: PaperRiskConfig? = null,
     val feeConfig: FeeAndSlippageConfig? = null
 )
@@ -420,6 +476,7 @@ data class CreatePortfolioRequest(
     val promptProfileId: PromptProfileId = PromptProfileId.AUTONOMOUS_FREE,
     val customStrategyDirective: String = "",
     val llmProfileId: String? = null,
+    val quantConfig: QuantStrategyConfig? = null,
     val mode: PortfolioMode = PortfolioMode.AUTO_SIMULATION
 )
 

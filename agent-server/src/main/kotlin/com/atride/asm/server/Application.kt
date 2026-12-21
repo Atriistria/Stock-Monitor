@@ -49,8 +49,15 @@ import com.atride.asm.server.domain.UpdatePortfolioConfigRequest
 import com.atride.asm.server.domain.WatchlistResponse
 import com.atride.asm.server.market.AnnouncementRadarService
 import com.atride.asm.server.market.EastmoneyMarketGateway
+import com.atride.asm.server.market.hithink.HithinkEnrichmentService
+import com.atride.asm.server.market.hithink.HithinkIntegrationStatus
+import com.atride.asm.server.market.hithink.TestHithinkConfigRequest
+import com.atride.asm.server.market.hithink.TestHithinkConfigResponse
+import com.atride.asm.server.market.hithink.UpdateHithinkConfigRequest
+import com.atride.asm.server.quant.QuantPortfolioRunner
 import com.atride.asm.server.scheduler.AutonomousTradingCoordinator
 import com.atride.asm.server.scheduler.DailyMarketScheduler
+import com.atride.asm.server.storage.MarketBarCacheStore
 import com.atride.asm.server.storage.PaperTradingRepository
 import com.atride.asm.server.storage.SqliteAgentRepository
 import com.atride.asm.server.trading.AShareTradingRules
@@ -91,6 +98,8 @@ fun main() {
     val repository = SqliteAgentRepository(config.dbPath)
     val paperRepo = PaperTradingRepository(repository)
     val marketGateway = EastmoneyMarketGateway()
+    val barCacheStore = MarketBarCacheStore(repository)
+    val hithinkService = HithinkEnrichmentService(config = config, paperRepo = paperRepo)
     val announcementRadarService = AnnouncementRadarService()
     val paperTradingEngine = PaperTradingEngine(
         paperRepo = paperRepo,
@@ -225,6 +234,7 @@ fun main() {
         repository = repository,
         portfolioReadPort = portfolioReadPort,
         announcementService = announcementRadarService,
+        hithinkService = hithinkService,
         onValidatedDecision = { decision, pfId ->
             paperTradingEngine.onDecisionGeneratedAndAutoExecute(decision, pfId)
         }
@@ -241,7 +251,18 @@ fun main() {
         marketGateway = marketGateway,
         portfolioReadPort = portfolioReadPort,
         regimeAndHealthService = regimeAndHealthService,
-        announcementService = announcementRadarService
+        announcementService = announcementRadarService,
+        hithinkService = hithinkService
+    )
+    val quantRunner = QuantPortfolioRunner(
+        marketGateway = marketGateway,
+        barCacheStore = barCacheStore,
+        agentRepo = repository,
+        paperRepo = paperRepo,
+        paperTradingEngine = paperTradingEngine,
+        regimeService = regimeAndHealthService,
+        announcementService = announcementRadarService,
+        hithinkService = hithinkService
     )
     val autonomousCoordinator = AutonomousTradingCoordinator(
         config = config,
@@ -250,7 +271,8 @@ fun main() {
         discoveryAgent = discoveryAgent,
         researchRunner = runner,
         paperTradingEngine = paperTradingEngine,
-        selfReviewAgent = selfReviewAgent
+        selfReviewAgent = selfReviewAgent,
+        quantRunner = quantRunner
     )
 
     val scheduler = DailyMarketScheduler(
@@ -283,7 +305,8 @@ fun main() {
             autonomousCoordinator = autonomousCoordinator,
             regimeAndHealthService = regimeAndHealthService,
             announcementRadarService = announcementRadarService,
-            selfReviewAgent = selfReviewAgent
+            selfReviewAgent = selfReviewAgent,
+            hithinkService = hithinkService
         )
     }.start(wait = true)
 }
@@ -299,7 +322,8 @@ fun Application.configureAgentServer(
     autonomousCoordinator: AutonomousTradingCoordinator,
     regimeAndHealthService: MarketRegimeAndHealthService? = null,
     announcementRadarService: AnnouncementRadarService? = null,
-    selfReviewAgent: PortfolioSelfReviewAgent? = null
+    selfReviewAgent: PortfolioSelfReviewAgent? = null,
+    hithinkService: HithinkEnrichmentService? = null
 ) {
     val isoFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ssXXX")
     val llmProfileResolver = LlmProfileResolver(config, paperRepo)
@@ -396,7 +420,8 @@ fun Application.configureAgentServer(
             val (boundProfileId, boundProfileName, boundModelLabel) = llmProfileResolver.resolveBoundProfileDisplay(
                 portfolio = pf,
                 allProfilesById = profilesById,
-                defaultProfile = defaultProfile
+                defaultProfile = defaultProfile,
+                hithinkEnabled = hithinkService?.isEnabled() == true
             )
             ArenaPortfolioComparisonItem(
                 portfolioId = pf.id,
@@ -485,7 +510,8 @@ fun Application.configureAgentServer(
         val (curProfileId, curProfileName, curBoundModel) = llmProfileResolver.resolveBoundProfileDisplay(
             portfolio = pf,
             allProfilesById = profilesById,
-            defaultProfile = defaultProfile
+            defaultProfile = defaultProfile,
+            hithinkEnabled = hithinkService?.isEnabled() == true
         )
         val currentArenaItem = ArenaPortfolioComparisonItem(
             portfolioId = pf.id,
@@ -644,6 +670,32 @@ fun Application.configureAgentServer(
         }
 
         // =====================================================================
+        // 同花顺 Financial-API 可选增强集成（状态查询、Key 落库/清除、最小探针测试）
+        // =====================================================================
+
+        get("/api/v1/integrations/hithink") {
+            call.respond(hithinkService?.getStatus() ?: HithinkIntegrationStatus())
+        }
+
+        put("/api/v1/integrations/hithink") {
+            val req = call.receive<UpdateHithinkConfigRequest>()
+            val status = hithinkService?.updateApiKey(req) ?: HithinkIntegrationStatus()
+            call.respond(HttpStatusCode.OK, status)
+        }
+
+        post("/api/v1/integrations/hithink/test") {
+            val req = runCatching { call.receive<TestHithinkConfigRequest>() }
+                .getOrDefault(TestHithinkConfigRequest())
+            val svc = hithinkService
+            if (svc == null) {
+                call.respond(HttpStatusCode.OK, TestHithinkConfigResponse(ok = false, message = "服务端未启用同花顺集成模块"))
+                return@post
+            }
+            val res = withContext(Dispatchers.IO) { svc.testApiKey(req.apiKey) }
+            call.respond(HttpStatusCode.OK, res)
+        }
+
+        // =====================================================================
         // Phase 1: 单股异步 Agent 分析任务与决策同步
         // =====================================================================
 
@@ -753,6 +805,7 @@ fun Application.configureAgentServer(
                 promptProfileId = req.promptProfileId,
                 customStrategyDirective = req.customStrategyDirective,
                 llmProfileId = req.llmProfileId,
+                quantConfig = req.quantConfig,
                 mode = req.mode,
                 nowIso = nowStr
             )

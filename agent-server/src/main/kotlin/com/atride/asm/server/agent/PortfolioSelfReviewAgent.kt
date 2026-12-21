@@ -96,6 +96,14 @@ class PortfolioSelfReviewAgent(
         force: Boolean,
         throwOnError: Boolean
     ): PortfolioSelfReviewRecord? {
+        val portfolio = paperRepo.getPortfolio(portfolioId) ?: run {
+            if (throwOnError) throw IllegalArgumentException("未找到模拟账户 $portfolioId")
+            return null
+        }
+        if (portfolio.promptProfileId.isQuantRuleBased) {
+            if (throwOnError) throw IllegalArgumentException("量化多因子账户由确定性数学规则驱动，无需大模型复盘")
+            return null
+        }
         val effectiveApiKey = if (config.allowClientKeyOverride) {
             override.apiKey?.trim()?.takeIf { it.isNotBlank() } ?: config.deepSeekApiKey
         } else {
@@ -103,11 +111,6 @@ class PortfolioSelfReviewAgent(
         }
         if (effectiveApiKey.isBlank()) {
             if (throwOnError) throw IllegalArgumentException("未配置 DeepSeek API Key，请在「AI 投研」右上角设置中填写 API Key")
-            return null
-        }
-
-        val portfolio = paperRepo.getPortfolio(portfolioId) ?: run {
-            if (throwOnError) throw IllegalArgumentException("未找到模拟账户 $portfolioId")
             return null
         }
         val positions = paperRepo.listPositions(portfolio.id, includeZero = false)
@@ -168,6 +171,7 @@ class PortfolioSelfReviewAgent(
                 PromptProfileId.AUTONOMOUS_FREE -> "方法论完全自主探索，在硬边界内追求长期风险调整正收益"
                 PromptProfileId.DEFENSIVE_CONSERVATIVE -> "强调低回撤与本金安全，偏好确定性与严格防守"
                 PromptProfileId.STRUCTURED_BALANCED -> "按结构化规则均衡平衡收益与回撤"
+                PromptProfileId.QUANT_MULTIFACTOR -> "纯规则量化多因子模型"
             }
 
             val ledgerPrompt = buildLedgerDossierPrompt(

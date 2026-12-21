@@ -274,17 +274,24 @@ class DailyMarketScheduler(
             }
         }
 
-        // 2.5 早盘 10:00–11:25 持仓风控巡检（仅复核已有持仓与在途挂单，不在早盘情绪高点冲动开新仓）
+        // 2.5 早盘 10:00–11:25 持仓风控巡检（仅复核已有持仓与在途挂单；量化账户即使未配大模型 Key 也会 0 Token 运行）
         if (!time.isBefore(MORNING_PATROL_START) && time.isBefore(MORNING_PATROL_END) &&
             !hasRanToday(KV_SCHED_MORNING_PATROL, lastMorningPatrolDate, todayStr)
         ) {
             val unattendedOverride = resolveUnattendedLlmOverride()
-            if (hasEffectiveApiKey() && autonomousCoordinator != null) {
+            val hasLlmKey = hasEffectiveApiKey()
+            val targetIds = if (hasLlmKey) {
+                emptyList()
+            } else {
+                activePortfolios.filter { it.promptProfileId.isQuantRuleBased }.map { it.id }
+            }
+            if ((hasLlmKey || targetIds.isNotEmpty()) && autonomousCoordinator != null) {
                 val closedDateStr = AShareTradingCalendar.latestClosedTradingDate(now).toString()
                 val arenaRes = autonomousCoordinator.runArenaAllPortfoliosAsync(
                     request = com.atride.asm.server.domain.ArenaRunAllRequest(
                         maxCandidates = 0,
                         tradeDate = closedDateStr,
+                        portfolioIds = targetIds,
                         holdingsOnly = true
                     ),
                     override = unattendedOverride ?: LlmRuntimeOverride(),
@@ -297,17 +304,24 @@ class DailyMarketScheduler(
             }
         }
 
-        // 2.6 尾盘 14:30–14:55 主力选股与调仓窗口（全天趋势量能基本明朗，盘中实时价直接撮合，次日 T+1 即解锁）
+        // 2.6 尾盘 14:30–14:55 主力选股与调仓窗口（量化账户 0 Token 自动运行，AI 账户需有效 LLM Key）
         if (!time.isBefore(AFTERNOON_PATROL_START) && time.isBefore(AFTERNOON_PATROL_END) &&
             !hasRanToday(KV_SCHED_AFTERNOON_PATROL, lastAfternoonPatrolDate, todayStr)
         ) {
             val unattendedOverride = resolveUnattendedLlmOverride()
-            if (hasEffectiveApiKey() && autonomousCoordinator != null) {
+            val hasLlmKey = hasEffectiveApiKey()
+            val targetIds = if (hasLlmKey) {
+                emptyList()
+            } else {
+                activePortfolios.filter { it.promptProfileId.isQuantRuleBased }.map { it.id }
+            }
+            if ((hasLlmKey || targetIds.isNotEmpty()) && autonomousCoordinator != null) {
                 val closedDateStr = AShareTradingCalendar.latestClosedTradingDate(now).toString()
                 val arenaRes = autonomousCoordinator.runArenaAllPortfoliosAsync(
                     request = com.atride.asm.server.domain.ArenaRunAllRequest(
                         maxCandidates = 4,
                         tradeDate = closedDateStr,
+                        portfolioIds = targetIds,
                         holdingsOnly = false
                     ),
                     override = unattendedOverride ?: LlmRuntimeOverride(),
@@ -357,6 +371,7 @@ class DailyMarketScheduler(
                 if (hasEffectiveApiKey() && selfReviewAgent != null) {
                     var reviewedCount = 0
                     for (pf in activePortfolios) {
+                        if (pf.promptProfileId.isQuantRuleBased) continue
                         val pfOverride = llmProfileResolver.resolveOverrideForPortfolio(
                             portfolio = pf,
                             fallbackOverride = unattendedOverride ?: LlmRuntimeOverride()
@@ -385,14 +400,20 @@ class DailyMarketScheduler(
                     markRanToday(KV_SCHED_POST_CLOSE_BATCH, todayStr)
                     lastSchedulerNote = "$todayStr 15:10 盘后估值与每日复盘已完成（14:30 尾盘主力选股已执行，不重复选股）"
                     logger.info(lastSchedulerNote)
-                } else if (unattendedOverride != null && autonomousCoordinator != null) {
+                } else if (autonomousCoordinator != null && (unattendedOverride != null || activePortfolios.any { it.promptProfileId.isQuantRuleBased })) {
+                    val targetIds = if (unattendedOverride != null) {
+                        emptyList()
+                    } else {
+                        activePortfolios.filter { it.promptProfileId.isQuantRuleBased }.map { it.id }
+                    }
                     val arenaRes = autonomousCoordinator.runArenaAllPortfoliosAsync(
                         request = com.atride.asm.server.domain.ArenaRunAllRequest(
                             maxCandidates = 4,
                             tradeDate = todayStr,
+                            portfolioIds = targetIds,
                             holdingsOnly = false
                         ),
-                        override = unattendedOverride,
+                        override = unattendedOverride ?: LlmRuntimeOverride(),
                         triggerType = AnalysisTriggerType.DAILY_AUTO
                     )
                     lastPostCloseBatchDate = todayStr

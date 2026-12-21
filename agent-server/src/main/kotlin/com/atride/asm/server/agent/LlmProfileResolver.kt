@@ -68,8 +68,17 @@ class LlmProfileResolver(
     fun resolveBoundProfileDisplay(
         portfolio: PaperPortfolioRecord,
         allProfilesById: Map<String, LlmProviderProfileRecord>,
-        defaultProfile: LlmProviderProfileRecord?
+        defaultProfile: LlmProviderProfileRecord?,
+        hithinkEnabled: Boolean = false
     ): Triple<String?, String, String> {
+        if (portfolio.promptProfileId.isQuantRuleBased) {
+            val tag = if (hithinkEnabled) {
+                "${portfolio.quantConfig.preset.displayName} · 同花顺增强"
+            } else {
+                "${portfolio.quantConfig.preset.displayName} · 0 Token"
+            }
+            return Triple(null, "量化规则引擎", tag)
+        }
         val bound = portfolio.llmProfileId?.let { allProfilesById[it] }
         if (bound != null) {
             return Triple(bound.id, bound.name, bound.displayModelTag)

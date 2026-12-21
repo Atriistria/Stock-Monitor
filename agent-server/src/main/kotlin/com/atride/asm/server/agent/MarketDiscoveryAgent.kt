@@ -20,6 +20,7 @@ import com.atride.asm.server.market.MarketCandidateStock
 import com.atride.asm.server.market.MarketDataGateway
 import com.atride.asm.server.market.MarketScreenSort
 import com.atride.asm.server.market.MarketUniverseScreener
+import com.atride.asm.server.market.hithink.HithinkEnrichmentService
 import com.atride.asm.server.trading.AShareTradingRules
 import java.time.LocalDate
 import kotlinx.coroutines.withTimeout
@@ -64,7 +65,8 @@ class MarketDiscoveryAgent(
     private val llmClientFactory: LlmClientFactory = DeepSeekKoogLLMClient.defaultFactory(),
     private val portfolioReadPort: PaperPortfolioReadPort? = null,
     private val regimeAndHealthService: com.atride.asm.server.analytics.MarketRegimeAndHealthService? = null,
-    private val announcementService: AnnouncementRadarService? = null
+    private val announcementService: AnnouncementRadarService? = null,
+    private val hithinkService: HithinkEnrichmentService? = null
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -394,6 +396,35 @@ class MarketDiscoveryAgent(
                         }
                     }
             })
+
+            // Tool 6 (可选增强): 仅配置同花顺 API Key 后注册，提供热榜/飙升榜/涨停连板与炸板情绪
+            if (hithinkService?.isEnabled() == true) {
+                tool(object : SimpleTool<EmptyNoteArgs>(
+                    argsType = typeToken<EmptyNoteArgs>(),
+                    name = "get_hithink_market_pulse",
+                    description = "获取同花顺金融数据 API 的当日市场情绪脉冲：A股热股榜Top20、飙升榜Top15、涨停家数与高连板主线题材，以及炸板风险名单，帮助识别市场热点并避开炸板陷阱。"
+                ) {
+                    override suspend fun execute(args: EmptyNoteArgs): String =
+                        traced("get_hithink_market_pulse", "{}") {
+                            val pulse = hithinkService.getMarketPulse()
+                            if (pulse == null) {
+                                """{"ok":false,"message":"同花顺市场脉冲暂不可用"}""" to "脉冲暂不可用"
+                            } else {
+                                val compact = mapOf(
+                                    "dataSource" to pulse.dataSource,
+                                    "fetchedAt" to pulse.fetchedAt,
+                                    "limitUpTotal" to pulse.limitUpTotal,
+                                    "limitBreakCount" to pulse.limitBreakSymbols.size,
+                                    "hotTop20" to pulse.hotStocks.take(20).map { "${it.rank}.${it.symbol}(${it.name},${it.rankTrend})" }.joinToString("; "),
+                                    "skyrocketTop15" to pulse.skyrocketStocks.take(15).map { "${it.rank}.${it.symbol}(${it.name})" }.joinToString("; "),
+                                    "limitUpLeaders" to pulse.limitUpTop.take(12).map { "${it.symbol}(${it.name},${it.continueDayCnt ?: 1}板,${it.reason.orEmpty().take(18)})" }.joinToString("; "),
+                                    "limitBreakSample" to pulse.limitBreakSymbols.take(20).joinToString(",")
+                                )
+                                json.encodeToString(compact) to "热榜${pulse.hotStocks.size}只 · 涨停${pulse.limitUpTotal}只 · 炸板${pulse.limitBreakSymbols.size}只"
+                            }
+                        }
+                })
+            }
         }
 
         val resolvedProfile = PromptProfileRegistry.resolve(
