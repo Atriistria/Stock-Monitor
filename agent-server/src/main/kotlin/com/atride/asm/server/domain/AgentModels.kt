@@ -168,7 +168,12 @@ data class AnalysisRunRecord(
     val errorCode: String? = null,
     val errorMessage: String? = null,
     val idempotencyKey: String,
-    val rerunReason: String? = null
+    val rerunReason: String? = null,
+    val enableThinking: Boolean? = null,
+    val reasoningEffort: String? = null,
+    val resolvedModelId: String? = null,
+    val experimentGroupId: String? = null,
+    val experimentArm: String? = null
 )
 
 /**
@@ -262,7 +267,12 @@ data class StockDecisionRecord(
     val dataSourcesUsed: List<String> = emptyList(),
     val unavailableSources: List<String> = AgentVersions.PHASE1_UNAVAILABLE_SOURCES,
     val analysisScope: String = AgentVersions.PHASE1_ANALYSIS_SCOPE,
-    val completionStatus: String = "COMPLETED"
+    val completionStatus: String = "COMPLETED",
+    val enableThinking: Boolean? = null,
+    val reasoningEffort: String? = null,
+    val resolvedModelId: String? = null,
+    val experimentGroupId: String? = null,
+    val experimentArm: String? = null
 ) {
     val isValidForSimulation: Boolean
         get() = validationStatus == DecisionValidationStatus.VALID &&
@@ -278,6 +288,8 @@ object AgentVersions {
     const val TRADING_RULE_VERSION = "CN_A_2026_07"
     const val PHASE1_ANALYSIS_SCOPE = "TECHNICAL_ONLY"
     const val PHASE2_ANALYSIS_SCOPE_WITH_ANNOUNCEMENTS = "TECH_AND_ANNOUNCEMENTS"
+    const val PHASE2_ANALYSIS_SCOPE_WITH_FUNDAMENTALS = "TECH_AND_FUNDAMENTALS"
+    const val PHASE2_ANALYSIS_SCOPE_FULL = "TECH_ANNOUNCEMENTS_AND_FUNDAMENTALS"
     val PHASE1_UNAVAILABLE_SOURCES = listOf("fundamentals", "announcements", "news")
 }
 

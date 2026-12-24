@@ -9,9 +9,11 @@ import com.atride.asm.server.domain.DataQualityStatus
 import com.atride.asm.server.domain.DecisionAction
 import com.atride.asm.server.domain.DecisionEvaluationRecord
 import com.atride.asm.server.domain.DecisionEvaluationStatus
+import com.atride.asm.server.domain.ExperimentArmConfig
 import com.atride.asm.server.domain.FeeAndSlippageConfig
 import com.atride.asm.server.domain.LlmProviderDialect
 import com.atride.asm.server.domain.LlmProviderProfileRecord
+import com.atride.asm.server.domain.OrderCancelReason
 import com.atride.asm.server.domain.OrderSide
 import com.atride.asm.server.domain.OrderType
 import com.atride.asm.server.domain.PaperFillRecord
@@ -119,6 +121,10 @@ class PaperTradingRepository(
             st.execute("ALTER TABLE paper_portfolios ADD COLUMN IF NOT EXISTS custom_strategy_directive VARCHAR NOT NULL DEFAULT '';")
             st.execute("ALTER TABLE paper_portfolios ADD COLUMN IF NOT EXISTS llm_profile_id VARCHAR(128);")
             st.execute("ALTER TABLE paper_portfolios ADD COLUMN IF NOT EXISTS quant_config_json VARCHAR;")
+            st.execute("ALTER TABLE paper_portfolios ADD COLUMN IF NOT EXISTS is_experiment_shadow INTEGER NOT NULL DEFAULT 0;")
+            st.execute("ALTER TABLE paper_portfolios ADD COLUMN IF NOT EXISTS experiment_group_id VARCHAR(128);")
+            st.execute("ALTER TABLE paper_portfolios ADD COLUMN IF NOT EXISTS experiment_config_json VARCHAR;")
+            st.execute("CREATE INDEX IF NOT EXISTS idx_portfolios_experiment ON paper_portfolios (is_experiment_shadow, experiment_group_id, status);")
 
             st.execute(
                 """
@@ -207,9 +213,12 @@ class PaperTradingRepository(
             )
             st.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_idempotency ON paper_orders (idempotency_key);")
             st.execute("CREATE INDEX IF NOT EXISTS idx_orders_portfolio_status ON paper_orders (portfolio_id, status);")
-            // 兼容老版本 Termux H2 库升级：幂等补齐限价与部分成交日期列
+            // 兼容老版本 Termux H2 库升级：幂等补齐限价、部分成交日期、AI原限价与结构化撤单码列
             st.execute("ALTER TABLE paper_orders ADD COLUMN IF NOT EXISTS limit_price DOUBLE PRECISION;")
             st.execute("ALTER TABLE paper_orders ADD COLUMN IF NOT EXISTS last_fill_trade_date VARCHAR(32);")
+            st.execute("ALTER TABLE paper_orders ADD COLUMN IF NOT EXISTS ai_requested_limit_price DOUBLE PRECISION;")
+            st.execute("ALTER TABLE paper_orders ADD COLUMN IF NOT EXISTS limit_adjustment_note VARCHAR;")
+            st.execute("ALTER TABLE paper_orders ADD COLUMN IF NOT EXISTS cancel_reason_code VARCHAR(64);")
 
             st.execute(
                 """
@@ -312,6 +321,21 @@ class PaperTradingRepository(
                 """.trimIndent()
             )
             st.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_eval_decision_horizon ON decision_evaluations (decision_id, horizon_trading_days);")
+            st.execute("ALTER TABLE decision_evaluations ADD COLUMN IF NOT EXISTS portfolio_id VARCHAR(128);")
+            st.execute("CREATE INDEX IF NOT EXISTS idx_eval_portfolio_date ON decision_evaluations (portfolio_id, decision_date, horizon_trading_days);")
+            // 幂等回填历史 decision_evaluations.portfolio_id，根除跨账户决策评估串台污染
+            st.execute(
+                """
+                UPDATE decision_evaluations e
+                SET portfolio_id = COALESCE(
+                    (SELECT d.portfolio_id FROM stock_decisions d WHERE d.id = e.decision_id),
+                    (SELECT r.portfolio_id FROM analysis_runs r
+                     INNER JOIN stock_decisions d2 ON d2.analysis_run_id = r.id
+                     WHERE d2.id = e.decision_id)
+                )
+                WHERE e.portfolio_id IS NULL OR e.portfolio_id = '';
+                """.trimIndent()
+            )
 
             st.execute(
                 """
@@ -560,12 +584,46 @@ class PaperTradingRepository(
         fresh
     }
 
-    fun listActivePortfolios(): List<PaperPortfolioRecord> = baseRepo.withConnection { conn ->
+    fun listActivePortfolios(includeExperiments: Boolean = false): List<PaperPortfolioRecord> = baseRepo.withConnection { conn ->
         val list = mutableListOf<PaperPortfolioRecord>()
-        conn.prepareStatement(
-            "SELECT * FROM paper_portfolios WHERE status = 'ACTIVE' ORDER BY created_at ASC"
-        ).use { ps ->
+        val sql = if (includeExperiments) {
+            "SELECT * FROM paper_portfolios WHERE status = 'ACTIVE' ORDER BY is_experiment_shadow ASC, created_at ASC"
+        } else {
+            "SELECT * FROM paper_portfolios WHERE status = 'ACTIVE' AND is_experiment_shadow = 0 ORDER BY created_at ASC"
+        }
+        conn.prepareStatement(sql).use { ps ->
             ps.executeQuery().use { rs -> while (rs.next()) list += rs.toPortfolio() }
+        }
+        list
+    }
+
+    fun listExperimentPortfolios(groupId: String? = null, activeOnly: Boolean = true): List<PaperPortfolioRecord> =
+        baseRepo.withConnection { conn ->
+            val list = mutableListOf<PaperPortfolioRecord>()
+            val sql = buildString {
+                append("SELECT * FROM paper_portfolios WHERE is_experiment_shadow = 1")
+                if (activeOnly) append(" AND status = 'ACTIVE'")
+                if (!groupId.isNullOrBlank()) append(" AND experiment_group_id = ?")
+                append(" ORDER BY created_at ASC")
+            }
+            conn.prepareStatement(sql).use { ps ->
+                if (!groupId.isNullOrBlank()) ps.setString(1, groupId.trim())
+                ps.executeQuery().use { rs -> while (rs.next()) list += rs.toPortfolio() }
+            }
+            list
+        }
+
+    fun listExperimentGroupIds(activeOnly: Boolean = true): List<String> = baseRepo.withConnection { conn ->
+        val list = mutableListOf<String>()
+        val sql = if (activeOnly) {
+            "SELECT DISTINCT experiment_group_id FROM paper_portfolios WHERE is_experiment_shadow = 1 AND status = 'ACTIVE' AND experiment_group_id IS NOT NULL ORDER BY experiment_group_id DESC"
+        } else {
+            "SELECT DISTINCT experiment_group_id FROM paper_portfolios WHERE is_experiment_shadow = 1 AND experiment_group_id IS NOT NULL ORDER BY experiment_group_id DESC"
+        }
+        conn.prepareStatement(sql).use { ps ->
+            ps.executeQuery().use { rs ->
+                while (rs.next()) rs.getString(1)?.takeIf { it.isNotBlank() }?.let { list += it }
+            }
         }
         list
     }
@@ -580,11 +638,15 @@ class PaperTradingRepository(
         mode: PortfolioMode = PortfolioMode.AUTO_SIMULATION,
         riskConfig: PaperRiskConfig = PaperRiskConfig(),
         feeConfig: FeeAndSlippageConfig = FeeAndSlippageConfig(),
+        isExperimentShadow: Boolean = false,
+        experimentGroupId: String? = null,
+        experimentConfig: ExperimentArmConfig? = null,
         nowIso: String = AShareTradingCalendar.nowShanghai().format(isoFmt)
     ): PaperPortfolioRecord = baseRepo.withTransaction { conn ->
         val cleanCash = AShareTradingRules.round2(initialCash.coerceIn(1_000.0, 10_000_000.0))
+        val idPrefix = if (isExperimentShadow) "exp_" else "pf_"
         val created = PaperPortfolioRecord(
-            id = "pf_${UUID.randomUUID().toString().take(8)}",
+            id = "$idPrefix${UUID.randomUUID().toString().take(8)}",
             name = name.trim().ifBlank { promptProfileId.displayName },
             initialCash = cleanCash,
             cashBalance = cleanCash,
@@ -595,13 +657,16 @@ class PaperTradingRepository(
             status = PortfolioStatus.ACTIVE,
             promptProfileId = promptProfileId,
             customStrategyDirective = customStrategyDirective.trim(),
-            llmProfileId = if (promptProfileId.isQuantRuleBased) null else llmProfileId?.trim()?.takeIf { it.isNotBlank() },
+            llmProfileId = if (promptProfileId.isQuantRuleBased || experimentConfig?.isCashBenchmark == true) null else llmProfileId?.trim()?.takeIf { it.isNotBlank() },
             quantConfig = (quantConfig ?: QuantStrategyConfig()).normalized(),
             riskConfig = riskConfig,
             feeConfig = feeConfig,
             tradingRuleVersion = AShareTradingRules.RULE_VERSION,
             createdAt = nowIso,
-            updatedAt = nowIso
+            updatedAt = nowIso,
+            isExperimentShadow = isExperimentShadow,
+            experimentGroupId = experimentGroupId?.trim()?.takeIf { it.isNotBlank() },
+            experimentConfig = experimentConfig
         )
         upsertPortfolioConn(conn, created)
         created
@@ -629,6 +694,7 @@ class PaperTradingRepository(
                 val cancelled = ord.copy(
                     status = PaperOrderStatus.CANCELLED,
                     rejectReason = "用户显式重置模拟账户，自动撤销未成交委托",
+                    cancelReasonCode = OrderCancelReason.PORTFOLIO_RESET,
                     frozenCashAmount = 0.0,
                     updatedAt = nowIso
                 )
@@ -843,33 +909,34 @@ class PaperTradingRepository(
         conn.prepareStatement(
             """
             MERGE INTO decision_evaluations (
-                id, decision_id, symbol, stock_name, decision_date, decision_action,
+                id, decision_id, portfolio_id, symbol, stock_name, decision_date, decision_action,
                 model_id, prompt_version, strategy_version, horizon_trading_days, target_date,
                 reference_price, evaluated_price, return_rate_pct, max_favorable_excursion_pct,
                 max_adverse_excursion_pct, evaluation_status, data_as_of, evaluated_at
             ) KEY (decision_id, horizon_trading_days)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent()
         ).use { ps ->
             ps.setString(1, eval.id)
             ps.setString(2, eval.decisionId)
-            ps.setString(3, eval.symbol)
-            ps.setString(4, eval.stockName)
-            ps.setString(5, eval.decisionDate)
-            ps.setString(6, eval.decisionAction.name)
-            ps.setString(7, eval.modelId)
-            ps.setString(8, eval.promptVersion)
-            ps.setString(9, eval.strategyVersion)
-            ps.setInt(10, eval.horizonTradingDays)
-            ps.setString(11, eval.targetDate)
-            ps.setDouble(12, eval.referencePrice)
-            if (eval.evaluatedPrice != null) ps.setDouble(13, eval.evaluatedPrice) else ps.setNull(13, java.sql.Types.DOUBLE)
-            if (eval.returnRatePct != null) ps.setDouble(14, eval.returnRatePct) else ps.setNull(14, java.sql.Types.DOUBLE)
-            if (eval.maxFavorableExcursionPct != null) ps.setDouble(15, eval.maxFavorableExcursionPct) else ps.setNull(15, java.sql.Types.DOUBLE)
-            if (eval.maxAdverseExcursionPct != null) ps.setDouble(16, eval.maxAdverseExcursionPct) else ps.setNull(16, java.sql.Types.DOUBLE)
-            ps.setString(17, eval.evaluationStatus.name)
-            ps.setString(18, eval.dataAsOf)
-            ps.setString(19, eval.evaluatedAt)
+            ps.setString(3, eval.portfolioId)
+            ps.setString(4, eval.symbol)
+            ps.setString(5, eval.stockName)
+            ps.setString(6, eval.decisionDate)
+            ps.setString(7, eval.decisionAction.name)
+            ps.setString(8, eval.modelId)
+            ps.setString(9, eval.promptVersion)
+            ps.setString(10, eval.strategyVersion)
+            ps.setInt(11, eval.horizonTradingDays)
+            ps.setString(12, eval.targetDate)
+            ps.setDouble(13, eval.referencePrice)
+            if (eval.evaluatedPrice != null) ps.setDouble(14, eval.evaluatedPrice) else ps.setNull(14, java.sql.Types.DOUBLE)
+            if (eval.returnRatePct != null) ps.setDouble(15, eval.returnRatePct) else ps.setNull(15, java.sql.Types.DOUBLE)
+            if (eval.maxFavorableExcursionPct != null) ps.setDouble(16, eval.maxFavorableExcursionPct) else ps.setNull(16, java.sql.Types.DOUBLE)
+            if (eval.maxAdverseExcursionPct != null) ps.setDouble(17, eval.maxAdverseExcursionPct) else ps.setNull(17, java.sql.Types.DOUBLE)
+            ps.setString(18, eval.evaluationStatus.name)
+            ps.setString(19, eval.dataAsOf)
+            ps.setString(20, eval.evaluatedAt)
             ps.executeUpdate()
         }
         Unit
@@ -882,35 +949,51 @@ class PaperTradingRepository(
         ).use { ps ->
             ps.setInt(1, limit.coerceIn(1, 500))
             ps.executeQuery().use { rs ->
-                while (rs.next()) {
-                    list += DecisionEvaluationRecord(
-                        id = rs.getString("id"),
-                        decisionId = rs.getString("decision_id"),
-                        symbol = rs.getString("symbol"),
-                        stockName = rs.getString("stock_name"),
-                        decisionDate = rs.getString("decision_date"),
-                        decisionAction = DecisionAction.entries.firstOrNull { it.name == rs.getString("decision_action") }
-                            ?: DecisionAction.WATCH,
-                        modelId = rs.getString("model_id"),
-                        promptVersion = rs.getString("prompt_version"),
-                        strategyVersion = rs.getString("strategy_version"),
-                        horizonTradingDays = rs.getInt("horizon_trading_days"),
-                        targetDate = rs.getString("target_date"),
-                        referencePrice = rs.getDouble("reference_price"),
-                        evaluatedPrice = rs.getObject("evaluated_price")?.let { (it as Number).toDouble() },
-                        returnRatePct = rs.getObject("return_rate_pct")?.let { (it as Number).toDouble() },
-                        maxFavorableExcursionPct = rs.getObject("max_favorable_excursion_pct")?.let { (it as Number).toDouble() },
-                        maxAdverseExcursionPct = rs.getObject("max_adverse_excursion_pct")?.let { (it as Number).toDouble() },
-                        evaluationStatus = DecisionEvaluationStatus.entries.firstOrNull { it.name == rs.getString("evaluation_status") }
-                            ?: DecisionEvaluationStatus.PENDING,
-                        dataAsOf = rs.getString("data_as_of"),
-                        evaluatedAt = rs.getString("evaluated_at")
-                    )
-                }
+                while (rs.next()) list += rs.toDecisionEvaluation()
             }
         }
         list
     }
+
+    fun listDecisionEvaluationsForPortfolio(portfolioId: String, limit: Int = 200): List<DecisionEvaluationRecord> =
+        baseRepo.withConnection { conn ->
+            val list = mutableListOf<DecisionEvaluationRecord>()
+            conn.prepareStatement(
+                "SELECT * FROM decision_evaluations WHERE portfolio_id = ? ORDER BY decision_date DESC, horizon_trading_days ASC LIMIT ?"
+            ).use { ps ->
+                ps.setString(1, portfolioId)
+                ps.setInt(2, limit.coerceIn(1, 500))
+                ps.executeQuery().use { rs ->
+                    while (rs.next()) list += rs.toDecisionEvaluation()
+                }
+            }
+            list
+        }
+
+    private fun ResultSet.toDecisionEvaluation(): DecisionEvaluationRecord = DecisionEvaluationRecord(
+        id = getString("id"),
+        decisionId = getString("decision_id"),
+        portfolioId = runCatching { getString("portfolio_id") }.getOrNull()?.takeIf { it.isNotBlank() },
+        symbol = getString("symbol"),
+        stockName = getString("stock_name"),
+        decisionDate = getString("decision_date"),
+        decisionAction = DecisionAction.entries.firstOrNull { it.name == getString("decision_action") }
+            ?: DecisionAction.WATCH,
+        modelId = getString("model_id"),
+        promptVersion = getString("prompt_version"),
+        strategyVersion = getString("strategy_version"),
+        horizonTradingDays = getInt("horizon_trading_days"),
+        targetDate = getString("target_date"),
+        referencePrice = getDouble("reference_price"),
+        evaluatedPrice = getObject("evaluated_price")?.let { (it as Number).toDouble() },
+        returnRatePct = getObject("return_rate_pct")?.let { (it as Number).toDouble() },
+        maxFavorableExcursionPct = getObject("max_favorable_excursion_pct")?.let { (it as Number).toDouble() },
+        maxAdverseExcursionPct = getObject("max_adverse_excursion_pct")?.let { (it as Number).toDouble() },
+        evaluationStatus = DecisionEvaluationStatus.entries.firstOrNull { it.name == getString("evaluation_status") }
+            ?: DecisionEvaluationStatus.PENDING,
+        dataAsOf = getString("data_as_of"),
+        evaluatedAt = getString("evaluated_at")
+    )
 
     // -------------------------------------------------------------------------
     // Autonomous Discovery Cycles
@@ -1263,14 +1346,14 @@ class PaperTradingRepository(
     // -------------------------------------------------------------------------
 
     private fun findActivePortfolioConn(conn: Connection): PaperPortfolioRecord? {
-        // 默认活跃账户优先选择非量化主 AI 账户，避免新建纯规则量化对照账户后把单股 AI 研究误路由至量化账户
+        // 默认活跃账户优先选择非量化、非影子实验的主 AI 账户
         conn.prepareStatement(
-            "SELECT * FROM paper_portfolios WHERE status = 'ACTIVE' AND prompt_profile_id <> 'QUANT_MULTIFACTOR' ORDER BY created_at ASC LIMIT 1"
+            "SELECT * FROM paper_portfolios WHERE status = 'ACTIVE' AND is_experiment_shadow = 0 AND prompt_profile_id <> 'QUANT_MULTIFACTOR' ORDER BY created_at ASC LIMIT 1"
         ).use { ps ->
             ps.executeQuery().use { rs -> if (rs.next()) return rs.toPortfolio() }
         }
         conn.prepareStatement(
-            "SELECT * FROM paper_portfolios WHERE status = 'ACTIVE' ORDER BY created_at DESC LIMIT 1"
+            "SELECT * FROM paper_portfolios WHERE status = 'ACTIVE' AND is_experiment_shadow = 0 ORDER BY created_at DESC LIMIT 1"
         ).use { ps ->
             ps.executeQuery().use { rs -> return if (rs.next()) rs.toPortfolio() else null }
         }
@@ -1290,8 +1373,9 @@ class PaperTradingRepository(
                 id, name, base_currency, initial_cash, cash_balance, frozen_cash,
                 position_market_value, total_asset, realized_pnl, unrealized_pnl, total_fees_paid,
                 mode, status, prompt_profile_id, custom_strategy_directive, llm_profile_id, quant_config_json,
-                risk_config_json, fee_config_json, trading_rule_version, created_at, updated_at, reset_at
-            ) KEY (id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                risk_config_json, fee_config_json, trading_rule_version, created_at, updated_at, reset_at,
+                is_experiment_shadow, experiment_group_id, experiment_config_json
+            ) KEY (id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent()
         ).use { ps ->
             ps.setString(1, p.id)
@@ -1317,6 +1401,9 @@ class PaperTradingRepository(
             ps.setString(21, p.createdAt)
             ps.setString(22, p.updatedAt)
             ps.setString(23, p.resetAt)
+            ps.setInt(24, if (p.isExperimentShadow) 1 else 0)
+            ps.setString(25, p.experimentGroupId)
+            ps.setString(26, p.experimentConfig?.let { json.encodeToString(it) })
             ps.executeUpdate()
         }
     }
@@ -1421,10 +1508,11 @@ class PaperTradingRepository(
                 id, portfolio_id, decision_id, analysis_run_id, symbol, stock_name, side, order_type,
                 decision_action, decision_date, effective_trade_date, expire_date,
                 requested_quantity, filled_quantity, remaining_quantity, reference_price,
-                expected_price, limit_price, executed_price, frozen_cash_amount, last_fill_trade_date,
-                status, reject_reason, idempotency_key, created_at, updated_at, execution_rule_version,
+                expected_price, limit_price, ai_requested_limit_price, limit_adjustment_note,
+                executed_price, frozen_cash_amount, last_fill_trade_date,
+                status, reject_reason, cancel_reason_code, idempotency_key, created_at, updated_at, execution_rule_version,
                 fee_config_version, slippage_config_version, model_id, prompt_version, strategy_version
-            ) KEY (id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ) KEY (id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """.trimIndent()
         ).use { ps ->
             ps.setString(1, o.id)
@@ -1445,20 +1533,23 @@ class PaperTradingRepository(
             ps.setDouble(16, o.referencePrice)
             ps.setDouble(17, o.expectedPrice)
             if (o.limitPrice != null) ps.setDouble(18, o.limitPrice) else ps.setNull(18, java.sql.Types.DOUBLE)
-            if (o.executedPrice != null) ps.setDouble(19, o.executedPrice) else ps.setNull(19, java.sql.Types.DOUBLE)
-            ps.setDouble(20, o.frozenCashAmount)
-            ps.setString(21, o.lastFillTradeDate)
-            ps.setString(22, o.status.name)
-            ps.setString(23, o.rejectReason)
-            ps.setString(24, o.idempotencyKey)
-            ps.setString(25, o.createdAt)
-            ps.setString(26, o.updatedAt)
-            ps.setString(27, o.executionRuleVersion)
-            ps.setString(28, o.feeConfigVersion)
-            ps.setString(29, o.slippageConfigVersion)
-            ps.setString(30, o.modelId)
-            ps.setString(31, o.promptVersion)
-            ps.setString(32, o.strategyVersion)
+            if (o.aiRequestedLimitPrice != null) ps.setDouble(19, o.aiRequestedLimitPrice) else ps.setNull(19, java.sql.Types.DOUBLE)
+            ps.setString(20, o.limitAdjustmentNote)
+            if (o.executedPrice != null) ps.setDouble(21, o.executedPrice) else ps.setNull(21, java.sql.Types.DOUBLE)
+            ps.setDouble(22, o.frozenCashAmount)
+            ps.setString(23, o.lastFillTradeDate)
+            ps.setString(24, o.status.name)
+            ps.setString(25, o.rejectReason)
+            ps.setString(26, o.cancelReasonCode?.name)
+            ps.setString(27, o.idempotencyKey)
+            ps.setString(28, o.createdAt)
+            ps.setString(29, o.updatedAt)
+            ps.setString(30, o.executionRuleVersion)
+            ps.setString(31, o.feeConfigVersion)
+            ps.setString(32, o.slippageConfigVersion)
+            ps.setString(33, o.modelId)
+            ps.setString(34, o.promptVersion)
+            ps.setString(35, o.strategyVersion)
             ps.executeUpdate()
         }
     }
@@ -1556,7 +1647,12 @@ class PaperTradingRepository(
         tradingRuleVersion = getString("trading_rule_version"),
         createdAt = getString("created_at"),
         updatedAt = getString("updated_at"),
-        resetAt = getString("reset_at")
+        resetAt = getString("reset_at"),
+        isExperimentShadow = runCatching { getInt("is_experiment_shadow") == 1 }.getOrDefault(false),
+        experimentGroupId = runCatching { getString("experiment_group_id") }.getOrNull()?.takeIf { it.isNotBlank() },
+        experimentConfig = runCatching {
+            getString("experiment_config_json")?.takeIf { it.isNotBlank() }?.let { json.decodeFromString<ExperimentArmConfig>(it) }
+        }.getOrNull()
     )
 
     private fun ResultSet.toPosition(): PaperPositionRecord = PaperPositionRecord(
@@ -1605,11 +1701,16 @@ class PaperTradingRepository(
         referencePrice = getDouble("reference_price"),
         expectedPrice = getDouble("expected_price"),
         limitPrice = getObject("limit_price")?.let { (it as Number).toDouble() },
+        aiRequestedLimitPrice = runCatching { getObject("ai_requested_limit_price")?.let { (it as Number).toDouble() } }.getOrNull(),
+        limitAdjustmentNote = runCatching { getString("limit_adjustment_note") }.getOrNull(),
         executedPrice = getObject("executed_price")?.let { (it as Number).toDouble() },
         frozenCashAmount = getDouble("frozen_cash_amount"),
         lastFillTradeDate = getString("last_fill_trade_date"),
         status = PaperOrderStatus.entries.firstOrNull { it.name == getString("status") } ?: PaperOrderStatus.PENDING,
         rejectReason = getString("reject_reason"),
+        cancelReasonCode = runCatching {
+            getString("cancel_reason_code")?.let { s -> OrderCancelReason.entries.firstOrNull { it.name == s } }
+        }.getOrNull(),
         idempotencyKey = getString("idempotency_key"),
         createdAt = getString("created_at"),
         updatedAt = getString("updated_at"),

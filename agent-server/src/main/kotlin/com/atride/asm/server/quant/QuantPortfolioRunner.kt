@@ -408,8 +408,20 @@ class QuantPortfolioRunner(
         val regimeBudget = QuantMultiFactorEngine.resolveRegimeBudget(regimeSnap?.regime ?: MarketRegimeLevel.UNKNOWN)
 
         val inputs = symbols.mapNotNull { sym ->
-            val qfqBars = marketGateway.getDailyBars(sym, limit = 140, fqt = 1).filter { it.date <= dateStr }
-            val rawBars = marketGateway.getDailyBars(sym, limit = 140, fqt = 0).filter { it.date <= dateStr }
+            val qfqBars = barCacheStore.getClosedDailyBars(
+                symbol = sym,
+                targetClosedDate = dateStr,
+                limit = 140,
+                fqt = 1,
+                gateway = marketGateway
+            ).bars
+            val rawBars = barCacheStore.getClosedDailyBars(
+                symbol = sym,
+                targetClosedDate = dateStr,
+                limit = 140,
+                fqt = 0,
+                gateway = marketGateway
+            ).bars
             val rawClose = rawBars.lastOrNull()?.close ?: qfqBars.lastOrNull()?.close ?: return@mapNotNull null
             if (qfqBars.size < 25) return@mapNotNull null
             QuantFactorInput(

@@ -15,15 +15,18 @@ import com.atride.asm.server.agent.PromptProfileRegistry
 import com.atride.asm.server.agent.SelfReviewMemoryItem
 import com.atride.asm.server.agent.StockResearchAgentRunner
 import com.atride.asm.server.agent.StockResearchToolFactory
+import com.atride.asm.server.analytics.ExperimentMetricsService
 import com.atride.asm.server.analytics.MarketRegimeAndHealthService
 import com.atride.asm.server.analytics.PortfolioAnalyticsService
 import com.atride.asm.server.config.ServerConfig
 import com.atride.asm.server.domain.AShareTradingCalendar
+import com.atride.asm.server.domain.AbHistoricalReplayRequest
 import com.atride.asm.server.domain.ArenaPortfolioComparisonItem
 import com.atride.asm.server.domain.ArenaRunAllRequest
 import com.atride.asm.server.domain.CreateAnalysisRunRequest
 import com.atride.asm.server.domain.CreateAutonomousCycleRequest
 import com.atride.asm.server.domain.CreateBatchAnalysisRequest
+import com.atride.asm.server.domain.CreateExperimentCohortRequest
 import com.atride.asm.server.domain.CreatePortfolioRequest
 import com.atride.asm.server.domain.DecisionEvaluationStatus
 import com.atride.asm.server.domain.DeleteLlmProfileResponse
@@ -39,6 +42,7 @@ import com.atride.asm.server.domain.PaperPortfolioRecord
 import com.atride.asm.server.domain.PaperPositionRecord
 import com.atride.asm.server.domain.PortfolioDashboardResponse
 import com.atride.asm.server.domain.ResetPortfolioRequest
+import com.atride.asm.server.domain.RunExperimentCohortRequest
 import com.atride.asm.server.domain.SymbolDecisionsResponse
 import com.atride.asm.server.domain.SyncLlmProfilesRequest
 import com.atride.asm.server.domain.SyncLlmProfilesResponse
@@ -112,7 +116,14 @@ fun main() {
     val analyticsService = PortfolioAnalyticsService(
         agentRepo = repository,
         paperRepo = paperRepo,
-        marketGateway = marketGateway
+        marketGateway = marketGateway,
+        barCacheStore = barCacheStore
+    )
+    val experimentMetricsService = ExperimentMetricsService(
+        agentRepo = repository,
+        paperRepo = paperRepo,
+        marketGateway = marketGateway,
+        barCacheStore = barCacheStore
     )
     val regimeAndHealthService = MarketRegimeAndHealthService(
         marketGateway = marketGateway
@@ -136,8 +147,8 @@ fun main() {
             val positions = paperRepo.listPositions(pf.id, includeZero = false)
             val fills = paperRepo.listFills(pf.id, limit = 100)
             val snaps = paperRepo.listDailySnapshots(pf.id)
-            val decisions = repository.listRecentDecisions(limit = 120).filter { it.portfolioId == pf.id || it.portfolioId == null }
-            val evals = paperRepo.listDecisionEvaluations(limit = 120)
+            val decisions = repository.listDecisionsForPortfolio(pf.id, limit = 120)
+            val evals = paperRepo.listDecisionEvaluationsForPortfolio(pf.id, limit = 120)
             val review = analyticsService.buildPerformanceReview(pf, positions, fills, snaps, decisions, evals)
             val closedFills = fills.filter { it.side == OrderSide.SELL }.take(8).map { f ->
                 ClosedFillFeedbackItem(
@@ -172,14 +183,18 @@ fun main() {
                     expectedValidationSignal = h.expectedValidationSignal
                 )
             }
-            val recentSelfReviews = paperRepo.listSelfReviews(pf.id, limit = 2).map { sr ->
-                SelfReviewMemoryItem(
-                    tradeDate = sr.tradeDate,
-                    selfScore = sr.selfScore,
-                    headline = sr.headline,
-                    mistakesAndBlindSpots = sr.mistakesAndBlindSpots,
-                    nextSessionRules = sr.nextSessionRules
-                )
+            val recentSelfReviews = if (pf.experimentConfig?.disableSelfReviewInjection == true) {
+                emptyList()
+            } else {
+                paperRepo.listSelfReviews(pf.id, limit = 2).map { sr ->
+                    SelfReviewMemoryItem(
+                        tradeDate = sr.tradeDate,
+                        selfScore = sr.selfScore,
+                        headline = sr.headline,
+                        mistakesAndBlindSpots = sr.mistakesAndBlindSpots,
+                        nextSessionRules = sr.nextSessionRules
+                    )
+                }
             }
             return PerformanceFeedbackSnapshot(
                 portfolioId = pf.id,
@@ -196,8 +211,10 @@ fun main() {
                 recentSelfReviews = recentSelfReviews
             )
         }
-        override fun getLatestSelfReview(portfolioId: String): SelfReviewMemoryItem? =
-            paperRepo.listSelfReviews(portfolioId, limit = 1).firstOrNull()?.let { sr ->
+        override fun getLatestSelfReview(portfolioId: String): SelfReviewMemoryItem? {
+            val pf = paperRepo.getPortfolio(portfolioId)
+            if (pf?.experimentConfig?.disableSelfReviewInjection == true) return null
+            return paperRepo.listSelfReviews(portfolioId, limit = 1).firstOrNull()?.let { sr ->
                 SelfReviewMemoryItem(
                     tradeDate = sr.tradeDate,
                     selfScore = sr.selfScore,
@@ -206,13 +223,14 @@ fun main() {
                     nextSessionRules = sr.nextSessionRules
                 )
             }
+        }
         override fun getPortfolioHealth(portfolioId: String): com.atride.asm.server.domain.PortfolioHealthReport? {
             val pf = paperRepo.getPortfolio(portfolioId) ?: return null
             val positions = paperRepo.listPositions(pf.id, includeZero = false)
             val fills = paperRepo.listFills(pf.id, limit = 200)
             val snaps = paperRepo.listDailySnapshots(pf.id)
-            val decisions = repository.listRecentDecisions(limit = 120).filter { it.portfolioId == pf.id || it.portfolioId == null }
-            val evals = paperRepo.listDecisionEvaluations(limit = 120)
+            val decisions = repository.listDecisionsForPortfolio(pf.id, limit = 120)
+            val evals = paperRepo.listDecisionEvaluationsForPortfolio(pf.id, limit = 120)
             val review = analyticsService.buildPerformanceReview(pf, positions, fills, snaps, decisions, evals)
             val cachedAnnouncements = positions.mapNotNull { pos ->
                 announcementRadarService.getCachedDigestOrNull(pos.symbol)?.let { pos.symbol to it }
@@ -235,9 +253,13 @@ fun main() {
         portfolioReadPort = portfolioReadPort,
         announcementService = announcementRadarService,
         hithinkService = hithinkService,
+        barCacheStore = barCacheStore,
         onValidatedDecision = { decision, pfId ->
             val targetPf = if (!pfId.isNullOrBlank()) paperRepo.getPortfolio(pfId) else paperTradingEngine.getOrCreateActivePortfolio()
-            if (targetPf != null && !targetPf.promptProfileId.isQuantRuleBased) {
+            if (targetPf != null &&
+                !targetPf.promptProfileId.isQuantRuleBased &&
+                targetPf.experimentConfig?.isCashBenchmark != true
+            ) {
                 paperTradingEngine.onDecisionGeneratedAndAutoExecute(decision, targetPf.id)
             }
         }
@@ -309,7 +331,8 @@ fun main() {
             regimeAndHealthService = regimeAndHealthService,
             announcementRadarService = announcementRadarService,
             selfReviewAgent = selfReviewAgent,
-            hithinkService = hithinkService
+            hithinkService = hithinkService,
+            experimentMetricsService = experimentMetricsService
         )
     }.start(wait = true)
 }
@@ -326,7 +349,8 @@ fun Application.configureAgentServer(
     regimeAndHealthService: MarketRegimeAndHealthService? = null,
     announcementRadarService: AnnouncementRadarService? = null,
     selfReviewAgent: PortfolioSelfReviewAgent? = null,
-    hithinkService: HithinkEnrichmentService? = null
+    hithinkService: HithinkEnrichmentService? = null,
+    experimentMetricsService: ExperimentMetricsService? = null
 ) {
     val isoFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ssXXX")
     val llmProfileResolver = LlmProfileResolver(config, paperRepo)
@@ -417,7 +441,9 @@ fun Application.configureAgentServer(
             val fills = paperRepo.listFills(pf.id, limit = 200)
             val snaps = paperRepo.listDailySnapshots(pf.id)
             val hyps = paperRepo.listStrategyHypotheses(pf.id, limit = 50)
-            val review = analyticsService.buildPerformanceReview(pf, pos, fills, snaps, allDecisions, allEvaluations)
+            val pfDecisions = repository.listDecisionsForPortfolio(pf.id, limit = 200)
+            val pfEvaluations = paperRepo.listDecisionEvaluationsForPortfolio(pf.id, limit = 200)
+            val review = analyticsService.buildPerformanceReview(pf, pos, fills, snaps, pfDecisions, pfEvaluations)
             val resolved = PromptProfileRegistry.resolve(pf.promptProfileId, pf.customStrategyDirective)
             val posRatio = if (pf.totalAsset > 0.0) AShareTradingRules.round2((pf.positionMarketValue / pf.totalAsset) * 100.0) else 0.0
             val (boundProfileId, boundProfileName, boundModelLabel) = llmProfileResolver.resolveBoundProfileDisplay(
@@ -466,8 +492,8 @@ fun Application.configureAgentServer(
         val orders = paperRepo.listOrders(pf.id, limit = 150)
         val fills = paperRepo.listFills(pf.id, limit = 200)
         val snapshots = paperRepo.listDailySnapshots(pf.id)
-        val decisions = repository.listRecentDecisions(limit = 200)
-        val evaluations = paperRepo.listDecisionEvaluations(limit = 200)
+        val decisions = repository.listDecisionsForPortfolio(pf.id, limit = 200)
+        val evaluations = paperRepo.listDecisionEvaluationsForPortfolio(pf.id, limit = 200)
         val hypotheses = paperRepo.listStrategyHypotheses(pf.id, limit = 50)
         val selfReviews = paperRepo.listSelfReviews(pf.id, limit = 10)
         val review = analyticsService.buildPerformanceReview(
@@ -942,6 +968,76 @@ fun Application.configureAgentServer(
         post("/api/v1/experiments/historical-replay") {
             val req = call.receive<HistoricalReplayRequest>()
             val res = autonomousCoordinator.runHistoricalPoolReplay(req, analyticsService, extractLlmOverride(call))
+            call.respond(HttpStatusCode.OK, res)
+        }
+
+        // =====================================================================
+        // A/B/C 正交对照实验框架（在线独立影子组 + 离线固定池回放 + 16 项全链路报告）
+        // =====================================================================
+
+        post("/api/v1/experiments/cohorts") {
+            val req = runCatching { call.receive<CreateExperimentCohortRequest>() }
+                .getOrDefault(CreateExperimentCohortRequest())
+            val created = autonomousCoordinator.createExperimentCohort(req)
+            call.respond(HttpStatusCode.Created, created)
+        }
+
+        get("/api/v1/experiments/cohorts") {
+            val svc = experimentMetricsService
+            if (svc == null) {
+                call.respond(HttpStatusCode.ServiceUnavailable, ApiErrorResponse("METRICS_UNAVAILABLE", "实验评估模块未初始化"))
+                return@get
+            }
+            val activeOnly = call.request.queryParameters["activeOnly"].equals("true", ignoreCase = true)
+            call.respond(HttpStatusCode.OK, svc.listCohortSummaries(activeOnly = activeOnly))
+        }
+
+        post("/api/v1/experiments/cohorts/{groupId}/run") {
+            val groupId = call.parameters["groupId"].orEmpty().trim()
+            val req = runCatching { call.receive<RunExperimentCohortRequest>() }
+                .getOrDefault(RunExperimentCohortRequest())
+            val res = autonomousCoordinator.runExperimentCohortAsync(
+                groupId = groupId,
+                request = req,
+                analyticsService = analyticsService,
+                override = extractLlmOverride(call)
+            )
+            call.respond(HttpStatusCode.Accepted, res)
+        }
+
+        get("/api/v1/experiments/cohorts/{groupId}/report") {
+            val svc = experimentMetricsService
+            if (svc == null) {
+                call.respond(HttpStatusCode.ServiceUnavailable, ApiErrorResponse("METRICS_UNAVAILABLE", "实验评估模块未初始化"))
+                return@get
+            }
+            val groupId = call.parameters["groupId"].orEmpty().trim()
+            val includeARaw = !call.request.queryParameters["includeARaw"].equals("false", ignoreCase = true)
+            val report = withContext(Dispatchers.IO) {
+                svc.buildCohortReport(
+                    groupId = groupId,
+                    includePaused = true,
+                    includeARawReference = includeARaw
+                )
+            }
+            call.respond(HttpStatusCode.OK, report)
+        }
+
+        post("/api/v1/experiments/ab-replay") {
+            val svc = experimentMetricsService
+            if (svc == null) {
+                call.respond(HttpStatusCode.ServiceUnavailable, ApiErrorResponse("METRICS_UNAVAILABLE", "实验评估模块未初始化"))
+                return@post
+            }
+            val req = call.receive<AbHistoricalReplayRequest>()
+            val res = withContext(Dispatchers.IO) {
+                autonomousCoordinator.runAbHistoricalReplay(
+                    request = req,
+                    analyticsService = analyticsService,
+                    metricsService = svc,
+                    override = extractLlmOverride(call)
+                )
+            }
             call.respond(HttpStatusCode.OK, res)
         }
 

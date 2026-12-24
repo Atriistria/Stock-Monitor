@@ -53,7 +53,10 @@ class ToolExecutionContext(
     val toolTimeoutMs: Long,
     private val repository: AgentRepository,
     val targetPortfolioId: String? = null,
-    val clockProvider: () -> ZonedDateTime = { AShareTradingCalendar.nowShanghai() }
+    val clockProvider: () -> ZonedDateTime = { AShareTradingCalendar.nowShanghai() },
+    val objectiveMarketToolsOnly: Boolean = false,
+    val disableSelfReviewInjection: Boolean = false,
+    val isExperimentShadow: Boolean = false
 ) {
     private val seqCounter = AtomicInteger(0)
     private val traceRecords = CopyOnWriteArrayList<AgentToolTraceRecord>()
@@ -77,6 +80,10 @@ class ToolExecutionContext(
 
     @Volatile
     var observedAnnouncements: StockAnnouncementDigest? = null
+        private set
+
+    @Volatile
+    var observedHithinkFundamentals: Boolean = false
         private set
 
     @Volatile
@@ -116,6 +123,11 @@ class ToolExecutionContext(
     fun recordObservedAnnouncements(digest: StockAnnouncementDigest) {
         observedAnnouncements = digest
         sourcesUsed += "announcements-${digest.sourceUsed.ifBlank { "cninfo" }}"
+    }
+
+    fun recordObservedHithinkFundamentals() {
+        observedHithinkFundamentals = true
+        sourcesUsed += "hithink-financial-api"
     }
 
     fun recordSourceUsed(tag: String) {
@@ -311,7 +323,14 @@ object StockResearchToolFactory {
         tool(GetTechnicalIndicatorsTool(context, marketGateway))
         tool(GetBenchmarkContextTool(context, marketGateway))
         tool(GetDecisionHistoryTool(context, repository))
-        tool(GetStrategyConfigTool(context, portfolioReadPort))
+        tool(
+            GetStrategyConfigTool(
+                ctx = context,
+                portfolioReadPort = portfolioReadPort,
+                hasAnnouncementTool = announcementService != null,
+                hasHithinkFundamentalsTool = hithinkService?.isEnabled() == true
+            )
+        )
         tool(GetPaperPositionTool(context, portfolioReadPort))
         tool(GetPortfolioSummaryTool(context, portfolioReadPort))
         tool(GetPerformanceFeedbackTool(context, portfolioReadPort))
@@ -691,27 +710,44 @@ object StockResearchToolFactory {
                     )
                 }
 
-                val regimeEval = com.atride.asm.server.analytics.MarketRegimeEngine.evaluate(
-                    barsBySecId = mapOf("1.000300" to benchBars),
-                    asOfDate = effectiveDate
-                )
-                val bench = BenchmarkContextData(
-                    tradeDate = last.date,
-                    close = last.close,
-                    changeRatePct = last.changeRatePct,
-                    return5dPct = ind.return5dPct,
-                    return20dPct = ind.return20dPct,
-                    ma20 = ind.ma20,
-                    ma60 = ind.ma60,
-                    dataAsOf = "${last.date} 15:00:00+08:00",
-                    regime = regimeEval.regime.name,
-                    regimeLabel = regimeEval.regimeLabel,
-                    trendScore = regimeEval.trendScore,
-                    suggestedMaxPositionPct = regimeEval.suggestedMaxPositionPct,
-                    regimeGuidance = regimeEval.actionGuidance
-                )
+                val bench = if (ctx.objectiveMarketToolsOnly) {
+                    BenchmarkContextData(
+                        tradeDate = last.date,
+                        close = last.close,
+                        changeRatePct = last.changeRatePct,
+                        return5dPct = ind.return5dPct,
+                        return20dPct = ind.return20dPct,
+                        ma20 = ind.ma20,
+                        ma60 = ind.ma60,
+                        dataAsOf = "${last.date} 15:00:00+08:00"
+                    )
+                } else {
+                    val regimeEval = com.atride.asm.server.analytics.MarketRegimeEngine.evaluate(
+                        barsBySecId = mapOf("1.000300" to benchBars),
+                        asOfDate = effectiveDate
+                    )
+                    BenchmarkContextData(
+                        tradeDate = last.date,
+                        close = last.close,
+                        changeRatePct = last.changeRatePct,
+                        return5dPct = ind.return5dPct,
+                        return20dPct = ind.return20dPct,
+                        ma20 = ind.ma20,
+                        ma60 = ind.ma60,
+                        dataAsOf = "${last.date} 15:00:00+08:00",
+                        regime = regimeEval.regime.name,
+                        regimeLabel = regimeEval.regimeLabel,
+                        trendScore = regimeEval.trendScore,
+                        suggestedMaxPositionPct = regimeEval.suggestedMaxPositionPct,
+                        regimeGuidance = regimeEval.actionGuidance
+                    )
+                }
                 ctx.recordObservedBenchmark(bench)
-                val summary = """{"tradeDate":"${bench.tradeDate}","close":${bench.close},"ret5d":${bench.return5dPct},"ret20d":${bench.return20dPct},"regime":"${regimeEval.regime.name}","trendScore":${regimeEval.trendScore}}"""
+                val summary = if (ctx.objectiveMarketToolsOnly) {
+                    """{"tradeDate":"${bench.tradeDate}","close":${bench.close},"ret5d":${bench.return5dPct},"ret20d":${bench.return20dPct},"ma20":${bench.ma20},"ma60":${bench.ma60}}"""
+                } else {
+                    """{"tradeDate":"${bench.tradeDate}","close":${bench.close},"ret5d":${bench.return5dPct},"ret20d":${bench.return20dPct},"regime":"${bench.regime}","trendScore":${bench.trendScore}}"""
+                }
                 ToolExecutionContext.ToolOutcome(
                     payloadJson = ctx.json.encodeToString(bench),
                     outputSummaryJson = summary,
@@ -774,8 +810,14 @@ object StockResearchToolFactory {
                     )
                 }
 
-                val rows = repository.listDecisionsForSymbol(ctx.targetSymbol, safeLimit)
-                    .filter { it.decisionDate <= ctx.targetTradeDate }
+                val rows = if (ctx.isExperimentShadow && !ctx.targetPortfolioId.isNullOrBlank()) {
+                    repository.listDecisionsForPortfolio(ctx.targetPortfolioId, limit = 100)
+                        .filter { it.symbol == ctx.targetSymbol && it.decisionDate <= ctx.targetTradeDate }
+                        .take(safeLimit)
+                } else {
+                    repository.listDecisionsForSymbol(ctx.targetSymbol, safeLimit)
+                        .filter { it.decisionDate <= ctx.targetTradeDate }
+                }
                 ctx.recordSourceUsed("decision-history-sqlite")
 
                 val payload = DecisionHistoryPayload(
@@ -830,21 +872,52 @@ object StockResearchToolFactory {
 
     class GetStrategyConfigTool(
         private val ctx: ToolExecutionContext,
-        private val portfolioReadPort: PaperPortfolioReadPort? = null
+        private val portfolioReadPort: PaperPortfolioReadPort? = null,
+        private val hasAnnouncementTool: Boolean = true,
+        private val hasHithinkFundamentalsTool: Boolean = false
     ) : SimpleTool<EmptyArgs>(
         argsType = typeToken<EmptyArgs>(),
         name = "get_strategy_config",
-        description = "查询当前实验账户的策略版本、资金风控边界（单股/总仓/最低现金）及数据范围说明（TECHNICAL_ONLY）。"
+        description = "查询当前实验账户的策略版本、资金风控边界（单股/总仓/最低现金）及实际可用数据源范围。"
     ) {
         override suspend fun execute(args: EmptyArgs): String {
             return ctx.executeTraced("get_strategy_config", "{}") {
                 ctx.recordSourceUsed("strategy-config")
                 val pf = resolvePortfolio(portfolioReadPort, ctx.targetPortfolioId)
                 val risk = pf?.riskConfig
+                val scope = when {
+                    hasAnnouncementTool && hasHithinkFundamentalsTool -> AgentVersions.PHASE2_ANALYSIS_SCOPE_FULL
+                    hasHithinkFundamentalsTool -> AgentVersions.PHASE2_ANALYSIS_SCOPE_WITH_FUNDAMENTALS
+                    hasAnnouncementTool -> AgentVersions.PHASE2_ANALYSIS_SCOPE_WITH_ANNOUNCEMENTS
+                    else -> AgentVersions.PHASE1_ANALYSIS_SCOPE
+                }
+                val unavailable = buildList {
+                    if (!hasHithinkFundamentalsTool) add("fundamentals")
+                    if (!hasAnnouncementTool) add("announcements")
+                    add("news")
+                }
+                val scopeText = when (scope) {
+                    AgentVersions.PHASE2_ANALYSIS_SCOPE_FULL ->
+                        "当前已接入日K技术面、公司公告排雷及同花顺估值/季报基本面数据，未接入实时新闻资讯。"
+                    AgentVersions.PHASE2_ANALYSIS_SCOPE_WITH_FUNDAMENTALS ->
+                        "当前已接入日K技术面及同花顺估值/季报基本面数据，未接入公司公告与实时新闻资讯。"
+                    AgentVersions.PHASE2_ANALYSIS_SCOPE_WITH_ANNOUNCEMENTS ->
+                        "当前已接入日K技术面与近30日公司公告排雷，未接入财务基本面与实时新闻资讯。"
+                    else ->
+                        "当前阶段为纯技术面分析(TECHNICAL_ONLY)，未接入基本面、公告与新闻源。"
+                }
+                val noteText = if (ctx.objectiveMarketToolsOnly) {
+                    scopeText
+                } else {
+                    "${scopeText}空仓观望(WATCH)完全合法。"
+                }
                 val cfg = StrategyConfigPayload(
+                    analysisScope = scope,
                     maxSingleStockPositionRatio = risk?.maxSingleStockRatio ?: 0.20,
                     maxTotalPositionRatio = risk?.maxTotalPositionRatio ?: 0.90,
-                    minCashReserveRatio = risk?.minCashReserveRatio ?: 0.10
+                    minCashReserveRatio = risk?.minCashReserveRatio ?: 0.10,
+                    unavailableSources = unavailable,
+                    note = noteText
                 )
                 ToolExecutionContext.ToolOutcome(
                     payloadJson = ctx.json.encodeToString(cfg),
@@ -1031,7 +1104,7 @@ object StockResearchToolFactory {
                     } else {
                         "1x 虚拟现金账户（严禁杠杆与透支）；仓位大小与股数完全由你自主决定。"
                     }
-                    val health = portfolioReadPort.getPortfolioHealth(pf.id)
+                    val health = if (ctx.objectiveMarketToolsOnly) null else portfolioReadPort.getPortfolioHealth(pf.id)
                     PortfolioSummaryPayload(
                         portfolioId = pf.id,
                         mode = pf.mode.name,
@@ -1253,7 +1326,11 @@ object StockResearchToolFactory {
                         dataSource = "同花顺金融数据 API (Unavailable)"
                     )
                 }
-                ctx.recordSourceUsed("hithink-financial-api")
+                if (data.valuation != null || data.financial != null) {
+                    ctx.recordObservedHithinkFundamentals()
+                } else {
+                    ctx.recordSourceUsed("hithink-financial-api")
+                }
                 val pe = data.valuation?.peTtm?.toString() ?: "null"
                 val roe = (data.financial?.roeDeductPct ?: data.financial?.roeWeightedPct)?.toString() ?: "null"
                 ToolExecutionContext.ToolOutcome(

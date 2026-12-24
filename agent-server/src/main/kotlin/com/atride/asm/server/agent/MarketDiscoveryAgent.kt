@@ -103,11 +103,20 @@ class MarketDiscoveryAgent(
         val heldSymbols = openPositions.filter { it.quantity > 0 }.map { it.symbol }.toSet()
         val slotsRemaining = (portfolio.riskConfig.maxHoldingCount - heldSymbols.size).coerceAtLeast(0)
 
+        val expCfg = portfolio.experimentConfig
+        val disableSelfReview = expCfg?.disableSelfReviewInjection == true
+        val objectiveMarketOnly = expCfg?.objectiveMarketToolsOnly == true
+
         val traces = CopyOnWriteArrayList<DiscoveryTraceRecord>()
         val seq = AtomicInteger(0)
         val observedPool = ConcurrentHashMap<String, MarketCandidateStock>()
-        val portfolioSeed = ("${portfolio.id}|$tradeDate|${portfolio.promptProfileId.name}".hashCode().toLong() * 31L) +
-            tradeDate.hashCode().toLong()
+        val portfolioSeed = if (!portfolio.experimentGroupId.isNullOrBlank()) {
+            ("exp:${portfolio.experimentGroupId}|$tradeDate".hashCode().toLong() * 31L) +
+                tradeDate.hashCode().toLong()
+        } else {
+            ("${portfolio.id}|$tradeDate|${portfolio.promptProfileId.name}".hashCode().toLong() * 31L) +
+                tradeDate.hashCode().toLong()
+        }
         var sessionUniverseCache: List<MarketCandidateStock>? = null
 
         suspend fun loadActiveUniverse(): List<MarketCandidateStock> {
@@ -166,12 +175,16 @@ class MarketDiscoveryAgent(
             tool(object : SimpleTool<EmptyNoteArgs>(
                 argsType = typeToken<EmptyNoteArgs>(),
                 name = "get_portfolio_state",
-                description = "查询当前模拟账户总资产、可用现金、已持仓股、组合健康度体检（风险预警与超配提示）、剩余开仓名额以及单笔风控下买得起100股的最高股价上限。"
+                description = if (objectiveMarketOnly) {
+                    "查询当前模拟账户总资产、可用现金、冻结资金、已持仓股、剩余开仓名额以及单笔资金边界下买得起100股的最高股价上限（纯客观账户账本数据）。"
+                } else {
+                    "查询当前模拟账户总资产、可用现金、已持仓股、组合健康度体检（风险预警与超配提示）、剩余开仓名额以及单笔风控下买得起100股的最高股价上限。"
+                }
             ) {
                 override suspend fun execute(args: EmptyNoteArgs): String = traced("get_portfolio_state", "{}") {
                     val maxMainPrice = AShareTradingRules.round2((singleOrderBudget / 100.0) * 0.98).coerceAtLeast(0.0)
                     val maxStarPrice = AShareTradingRules.round2((singleOrderBudget / 200.0) * 0.98).coerceAtLeast(0.0)
-                    val health = portfolioReadPort?.getPortfolioHealth(portfolio.id)
+                    val health = if (objectiveMarketOnly) null else portfolioReadPort?.getPortfolioHealth(portfolio.id)
                     val payloadObj = PortfolioStateToolPayload(
                         totalAsset = totalAsset,
                         cashBalance = portfolio.cashBalance,
@@ -197,7 +210,11 @@ class MarketDiscoveryAgent(
             tool(object : SimpleTool<EmptyNoteArgs>(
                 argsType = typeToken<EmptyNoteArgs>(),
                 name = "get_market_regime",
-                description = "获取沪深300/上证指数/创业板指三大指数截至决策日的趋势评分、20日波动率、风格偏向、市场环境分档及建议总仓位上限。"
+                description = if (objectiveMarketOnly) {
+                    "获取沪深300/上证指数/创业板指三大指数截至决策日的客观行情数据（最新收盘价、当日涨跌幅、5日/20日涨跌幅、MA20/MA60位置关系与20日日波动率），不含策略性仓位建议。"
+                } else {
+                    "获取沪深300/上证指数/创业板指三大指数截至决策日的趋势评分、20日波动率、风格偏向、市场环境分档及建议总仓位上限。"
+                }
             ) {
                 override suspend fun execute(args: EmptyNoteArgs): String = traced("get_market_regime", """{"benchmark":"HS300+SH+CYB"}""") {
                     val snap = if (regimeAndHealthService != null) {
@@ -211,7 +228,39 @@ class MarketDiscoveryAgent(
                     }
                     val primary = snap.indices.firstOrNull { it.secId == "1.000300" } ?: snap.indices.firstOrNull()
                     if (primary == null) {
-                        """{"ok":false,"regime":"UNKNOWN","message":"三大指数基准数据暂不可用，请保守控制仓位"}""" to "基准缺失"
+                        if (objectiveMarketOnly) {
+                            """{"ok":false,"message":"三大指数基准行情暂不可用"}""" to "基准缺失"
+                        } else {
+                            """{"ok":false,"regime":"UNKNOWN","message":"三大指数基准数据暂不可用，请保守控制仓位"}""" to "基准缺失"
+                        }
+                    } else if (objectiveMarketOnly) {
+                        val objPayload = ObjectiveMarketRegimePayload(
+                            tradeDate = primary.tradeDate,
+                            hs300Close = primary.close,
+                            changeRatePct = primary.changeRatePct,
+                            return5dPct = primary.return5dPct,
+                            return20dPct = primary.return20dPct,
+                            ma20 = primary.ma20,
+                            ma60 = primary.ma60,
+                            volatility20dPct = snap.volatility20dPct,
+                            indices = snap.indices.map { idx ->
+                                ObjectiveIndexMetric(
+                                    secId = idx.secId,
+                                    name = idx.name,
+                                    tradeDate = idx.tradeDate,
+                                    close = idx.close,
+                                    changeRatePct = idx.changeRatePct,
+                                    return5dPct = idx.return5dPct,
+                                    return20dPct = idx.return20dPct,
+                                    ma20 = idx.ma20,
+                                    ma60 = idx.ma60,
+                                    aboveMa20 = idx.aboveMa20,
+                                    aboveMa60 = idx.aboveMa60,
+                                    ma20AboveMa60 = idx.ma20AboveMa60
+                                )
+                            }
+                        )
+                        json.encodeToString(objPayload) to "客观指数快照：沪深300=${primary.close}(5日${primary.return5dPct ?: 0.0}%, 20日${primary.return20dPct ?: 0.0}%, 波动${snap.volatility20dPct ?: 0.0}%)"
                     } else {
                         val payloadObj = MarketRegimePayload(
                             tradeDate = primary.tradeDate,
@@ -388,7 +437,12 @@ class MarketDiscoveryAgent(
             ) {
                 override suspend fun execute(args: EmptyNoteArgs): String =
                     traced("get_performance_feedback", """{"portfolioId":"${portfolio.id}"}""") {
-                        val fb = portfolioReadPort?.getPerformanceFeedback(portfolio.id)
+                        val rawFb = portfolioReadPort?.getPerformanceFeedback(portfolio.id)
+                        val fb = if (rawFb != null && disableSelfReview) {
+                            rawFb.copy(recentSelfReviews = emptyList())
+                        } else {
+                            rawFb
+                        }
                         if (fb == null) {
                             """{"ok":true,"message":"当前账户尚无历史成交与复盘反馈，可自由提出首条策略假设并开始探索。"}""" to "初始探索期(0笔平仓)"
                         } else {
@@ -451,7 +505,7 @@ class MarketDiscoveryAgent(
             .maxIterations(30)
             .build()
 
-        val latestReview = portfolioReadPort?.getLatestSelfReview(portfolio.id)
+        val latestReview = if (disableSelfReview) null else portfolioReadPort?.getLatestSelfReview(portfolio.id)
         val goal = buildString {
             appendLine("【AI 全市场自主研究与选股任务】")
             appendLine("- 实验账户：${portfolio.name} (${portfolio.id})")
@@ -459,7 +513,11 @@ class MarketDiscoveryAgent(
             appendLine("- 决策交易日：$tradeDate")
             appendLine("- 本轮最多挑选新候选股数量：$safeMaxCandidates 只（缺乏把握或无剩余名额时可选 0 只）")
             appendLine("- 账户当前持仓数：${heldSymbols.size} / ${portfolio.riskConfig.maxHoldingCount}（剩余名额 $slotsRemaining）")
-            val activeRules = latestReview?.nextSessionRules?.filter { it.isNotBlank() }?.take(3).orEmpty()
+            val activeRules = if (disableSelfReview) {
+                emptyList()
+            } else {
+                latestReview?.nextSessionRules?.filter { it.isNotBlank() }?.take(3).orEmpty()
+            }
             if (activeRules.isNotEmpty()) {
                 appendLine()
                 appendLine("【你上一次复盘（${latestReview!!.tradeDate}）留给自己的交易纪律（软约束）】")
@@ -744,6 +802,35 @@ class MarketDiscoveryAgent(
         val suggestedMaxPositionPct: Int = 50,
         val styleBias: String = "",
         val actionGuidance: String = ""
+    )
+
+    @Serializable
+    private data class ObjectiveIndexMetric(
+        val secId: String,
+        val name: String,
+        val tradeDate: String,
+        val close: Double,
+        val changeRatePct: Double? = null,
+        val return5dPct: Double? = null,
+        val return20dPct: Double? = null,
+        val ma20: Double? = null,
+        val ma60: Double? = null,
+        val aboveMa20: Boolean? = null,
+        val aboveMa60: Boolean? = null,
+        val ma20AboveMa60: Boolean? = null
+    )
+
+    @Serializable
+    private data class ObjectiveMarketRegimePayload(
+        val tradeDate: String,
+        val hs300Close: Double,
+        val changeRatePct: Double?,
+        val return5dPct: Double?,
+        val return20dPct: Double?,
+        val ma20: Double?,
+        val ma60: Double?,
+        val volatility20dPct: Double? = null,
+        val indices: List<ObjectiveIndexMetric> = emptyList()
     )
 
     @Serializable

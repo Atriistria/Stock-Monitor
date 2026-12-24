@@ -4,6 +4,8 @@ import com.atride.asm.server.domain.AShareTradingCalendar
 import com.atride.asm.server.domain.AnnouncementRiskLevel
 import com.atride.asm.server.domain.DataQualityStatus
 import com.atride.asm.server.domain.DecisionAction
+import com.atride.asm.server.domain.ExperimentExecutionPolicy
+import com.atride.asm.server.domain.OrderCancelReason
 import com.atride.asm.server.domain.OrderSide
 import com.atride.asm.server.domain.OrderType
 import com.atride.asm.server.domain.PaperFillRecord
@@ -112,13 +114,22 @@ class PaperTradingEngine(
             // AI 改主意自动撤单闭环（确定性执行，AI 零写权限）：
             // - WATCH / SELL / REDUCE -> 自动撤销该标的历史未成交 BUY 挂单并立即释放冻结资金；
             // - HOLD / BUY -> 自动撤销该标的历史未成交 SELL 挂单；
-            // - 新交易日对同方向未成交（0股）限价挂单改价或切换市价 -> 自动撤旧挂单避免重复下单。
-            portfolio = autoCancelConflictingOrdersInTx(
+            // - 在 C1a/C1b 实验臂下，同一 BUY 意图保留原在途限价挂单（仅在条件失效、切换市价或价位变动达到替换阈值时撤销并记录结构化撤单原因）；
+            // - 在 LEGACY_CLEAN / 生产默认路径下，维持原行为并打标 SAME_INTENT_REDUNDANT_LEGACY 供对照分析。
+            val cancelOutcome = autoCancelConflictingOrdersInTx(
                 tx = tx,
                 portfolio = portfolio,
                 decision = decision,
-                now = now
+                now = now,
+                livePriceOverride = livePriceOverride,
+                fatalAnnouncementReason = effectiveFatalReason
             )
+            portfolio = cancelOutcome.portfolio
+
+            if (decision.action == DecisionAction.BUY && cancelOutcome.preservedActiveBuyOrder != null) {
+                tx.markDecisionEnteredSimulation(decision.id, portfolio.id)
+                return@runAtomicTransaction cancelOutcome.preservedActiveBuyOrder
+            }
 
             val sideHint = when (decision.action) {
                 DecisionAction.BUY -> OrderSide.BUY
@@ -175,13 +186,14 @@ class PaperTradingEngine(
                         OrderType.LIMIT -> "严格限价模拟委托（限价 ¥${AShareTradingRules.formatPrice(ord.limitPrice ?: ord.expectedPrice)}，生效 ${ord.effectiveTradeDate}）"
                         OrderType.NEXT_SESSION_OPEN -> "下一开盘（${ord.effectiveTradeDate} 09:30）模拟委托"
                     }
+                    val adjustSuffix = ord.limitAdjustmentNote?.takeIf { it.isNotBlank() }?.let { "；$it" }.orEmpty()
                     tx.appendOrderEvent(
                         PaperOrderEventRecord(
                             id = "oe_${UUID.randomUUID().toString().take(10)}",
                             orderId = ord.id,
                             fromStatus = PaperOrderStatus.CREATED,
                             toStatus = PaperOrderStatus.PENDING,
-                            reason = "通过风控校验，创建$modeLabel（数量 ${ord.requestedQuantity} 股，预计价 ¥${AShareTradingRules.formatPrice(ord.expectedPrice)}）",
+                            reason = "通过风控校验，创建$modeLabel（数量 ${ord.requestedQuantity} 股，预计价 ¥${AShareTradingRules.formatPrice(ord.expectedPrice)}）$adjustSuffix",
                             createdAt = now
                         )
                     )
@@ -269,35 +281,52 @@ class PaperTradingEngine(
     private fun isActiveOrder(status: PaperOrderStatus): Boolean =
         status == PaperOrderStatus.PENDING || status == PaperOrderStatus.PARTIALLY_FILLED
 
+    private data class AutoCancelOutcome(
+        val portfolio: PaperPortfolioRecord,
+        val preservedActiveBuyOrder: PaperOrderRecord? = null
+    )
+
     private fun autoCancelConflictingOrdersInTx(
         tx: PaperTradingRepository.TxContext,
         portfolio: PaperPortfolioRecord,
         decision: StockDecisionRecord,
-        now: String
-    ): PaperPortfolioRecord {
-        if (portfolio.status != com.atride.asm.server.domain.PortfolioStatus.ACTIVE) return portfolio
-        if (portfolio.mode != com.atride.asm.server.domain.PortfolioMode.AUTO_SIMULATION) return portfolio
-        if (decision.validationStatus != com.atride.asm.server.domain.DecisionValidationStatus.VALID) return portfolio
-        if (decision.action == com.atride.asm.server.domain.DecisionAction.INSUFFICIENT_DATA) return portfolio
+        now: String,
+        livePriceOverride: Double? = null,
+        fatalAnnouncementReason: String? = null
+    ): AutoCancelOutcome {
+        if (portfolio.status != com.atride.asm.server.domain.PortfolioStatus.ACTIVE) return AutoCancelOutcome(portfolio)
+        if (portfolio.mode != com.atride.asm.server.domain.PortfolioMode.AUTO_SIMULATION) return AutoCancelOutcome(portfolio)
+        if (decision.validationStatus != com.atride.asm.server.domain.DecisionValidationStatus.VALID) return AutoCancelOutcome(portfolio)
+        if (decision.action == com.atride.asm.server.domain.DecisionAction.INSUFFICIENT_DATA) return AutoCancelOutcome(portfolio)
 
         val activeForSymbol = tx.listOrders(portfolio.id, limit = 200).filter { ord ->
             ord.symbol == decision.symbol &&
                 isActiveOrder(ord.status) &&
                 ord.decisionId != decision.id
         }
-        if (activeForSymbol.isEmpty()) return portfolio
+        if (activeForSymbol.isEmpty()) return AutoCancelOutcome(portfolio)
 
         var currentPortfolio = portfolio
+        var preservedActiveBuyOrder: PaperOrderRecord? = null
         val newLimit = decision.entryPlan.limitPrice?.takeIf { it > 0.0 }?.let { AShareTradingRules.round2(it) }
         val isNewLimit = decision.entryPlan.type == com.atride.asm.server.domain.EntryPlanType.CONDITIONAL_LIMIT && newLimit != null
+        val expCfg = portfolio.experimentConfig
+        val execPolicy = expCfg?.executionPolicy ?: ExperimentExecutionPolicy.LEGACY_CLEAN
+        val isC1Lifecycle = execPolicy == ExperimentExecutionPolicy.C1_LIFECYCLE ||
+            execPolicy == ExperimentExecutionPolicy.C1_LIFECYCLE_GUARDRAIL
+        val pricingRef = livePriceOverride?.takeIf { it > 0.0 } ?: decision.referencePrice
+        val resolvedBuyPlan = if (decision.action == DecisionAction.BUY) {
+            PaperRiskManager.resolveBuyLimitPlan(portfolio, decision, pricingRef)
+        } else {
+            null
+        }
 
         for (ord in activeForSymbol) {
-            val cancelReason: String? = when (decision.action) {
-                com.atride.asm.server.domain.DecisionAction.WATCH,
-                com.atride.asm.server.domain.DecisionAction.SELL,
-                com.atride.asm.server.domain.DecisionAction.REDUCE -> {
+            val cancelPair: Pair<OrderCancelReason, String>? = when (decision.action) {
+                com.atride.asm.server.domain.DecisionAction.WATCH -> {
                     if (ord.side == OrderSide.BUY) {
-                        "AI 最新决策（${decision.decisionDate}）转为 ${decision.action.name}，自动撤销未成交买单"
+                        OrderCancelReason.VIEW_FLIPPED_WATCH to
+                            "AI 最新决策（${decision.decisionDate}）转为 WATCH，自动撤销未成交买单"
                     } else if (
                         ord.side == OrderSide.SELL &&
                         ord.orderType == OrderType.LIMIT &&
@@ -305,7 +334,27 @@ class PaperTradingEngine(
                         ord.decisionDate < decision.decisionDate &&
                         (!isNewLimit || ord.limitPrice != newLimit)
                     ) {
-                        "AI 新交易日（${decision.decisionDate}）调整卖出方案，自动撤销旧未成交限价卖单"
+                        OrderCancelReason.EXPLICIT_PRICE_REPLACE to
+                            "AI 新交易日（${decision.decisionDate}）调整卖出方案，自动撤销旧未成交限价卖单"
+                    } else {
+                        null
+                    }
+                }
+
+                com.atride.asm.server.domain.DecisionAction.SELL,
+                com.atride.asm.server.domain.DecisionAction.REDUCE -> {
+                    if (ord.side == OrderSide.BUY) {
+                        OrderCancelReason.VIEW_FLIPPED_SELL_REDUCE to
+                            "AI 最新决策（${decision.decisionDate}）转为 ${decision.action.name}，自动撤销未成交买单"
+                    } else if (
+                        ord.side == OrderSide.SELL &&
+                        ord.orderType == OrderType.LIMIT &&
+                        ord.filledQuantity == 0 &&
+                        ord.decisionDate < decision.decisionDate &&
+                        (!isNewLimit || ord.limitPrice != newLimit)
+                    ) {
+                        OrderCancelReason.EXPLICIT_PRICE_REPLACE to
+                            "AI 新交易日（${decision.decisionDate}）调整卖出方案，自动撤销旧未成交限价卖单"
                     } else {
                         null
                     }
@@ -313,7 +362,8 @@ class PaperTradingEngine(
 
                 com.atride.asm.server.domain.DecisionAction.HOLD -> {
                     if (ord.side == OrderSide.SELL) {
-                        "AI 最新决策（${decision.decisionDate}）转为 HOLD，自动撤销未成交卖单"
+                        OrderCancelReason.VIEW_FLIPPED_WATCH to
+                            "AI 最新决策（${decision.decisionDate}）转为 HOLD，自动撤销未成交卖单"
                     } else {
                         null
                     }
@@ -321,7 +371,52 @@ class PaperTradingEngine(
 
                 com.atride.asm.server.domain.DecisionAction.BUY -> {
                     if (ord.side == OrderSide.SELL) {
-                        "AI 最新决策（${decision.decisionDate}）转为 BUY，自动撤销未成交卖单"
+                        OrderCancelReason.EXPLICIT_PRICE_REPLACE to
+                            "AI 最新决策（${decision.decisionDate}）转为 BUY，自动撤销未成交卖单"
+                    } else if (ord.side == OrderSide.BUY && !fatalAnnouncementReason.isNullOrBlank()) {
+                        OrderCancelReason.CONDITION_INVALIDATED to
+                            "交易条件失效（$fatalAnnouncementReason），自动撤销在途买单"
+                    } else if (ord.side == OrderSide.BUY && isC1Lifecycle) {
+                        if (ord.orderType == OrderType.LIMIT && ord.limitPrice != null && ord.limitPrice > 0.0) {
+                            val targetIsLimit = resolvedBuyPlan?.isLimitOrder == true
+                            val targetLimit = resolvedBuyPlan?.effectiveLimitPrice
+                            if (!targetIsLimit) {
+                                if (ord.filledQuantity == 0) {
+                                    OrderCancelReason.EXPLICIT_PRICE_REPLACE to
+                                        "C1执行策略：AI 明确切换为市价委托，撤销旧未成交限价买单"
+                                } else {
+                                    preservedActiveBuyOrder = ord
+                                    null
+                                }
+                            } else if (targetLimit != null) {
+                                val pctDiff = kotlin.math.abs(targetLimit - ord.limitPrice) / ord.limitPrice * 100.0
+                                val threshold = (expCfg?.limitReplaceThresholdPct ?: 1.5).coerceIn(0.2, 10.0)
+                                if (ord.filledQuantity == 0 && pctDiff >= threshold) {
+                                    OrderCancelReason.EXPLICIT_PRICE_REPLACE to
+                                        "C1执行策略：新目标限价 ¥${AShareTradingRules.formatPrice(targetLimit)} 较旧限价 ¥${AShareTradingRules.formatPrice(ord.limitPrice)} 变动 ${AShareTradingRules.round2(pctDiff)}% ≥ ${threshold}%，明确替换旧挂单"
+                                } else {
+                                    preservedActiveBuyOrder = ord
+                                    tx.appendOrderEvent(
+                                        PaperOrderEventRecord(
+                                            id = "oe_${UUID.randomUUID().toString().take(10)}",
+                                            orderId = ord.id,
+                                            fromStatus = ord.status,
+                                            toStatus = ord.status,
+                                            reason = "C1同意图挂单保护：新 BUY 决策（${decision.decisionDate}，目标限价 ¥${AShareTradingRules.formatPrice(targetLimit)}）与在途挂单限价 ¥${AShareTradingRules.formatPrice(ord.limitPrice)} 变动 ${AShareTradingRules.round2(pctDiff)}% < ${threshold}%，保留原挂单继续等待成交",
+                                            createdAt = now
+                                        )
+                                    )
+                                    null
+                                }
+                            } else {
+                                preservedActiveBuyOrder = ord
+                                null
+                            }
+                        } else {
+                            // 已有在途非限价买单时，同一 BUY 意图不重复下单
+                            preservedActiveBuyOrder = ord
+                            null
+                        }
                     } else if (
                         ord.side == OrderSide.BUY &&
                         ord.orderType == OrderType.LIMIT &&
@@ -329,7 +424,8 @@ class PaperTradingEngine(
                         ord.decisionDate < decision.decisionDate &&
                         (!isNewLimit || ord.limitPrice != newLimit)
                     ) {
-                        "AI 新交易日（${decision.decisionDate}）调整买入方案，自动撤销旧未成交限价买单"
+                        OrderCancelReason.SAME_INTENT_REDUNDANT_LEGACY to
+                            "AI 新交易日（${decision.decisionDate}）调整买入方案，自动撤销旧未成交限价买单"
                     } else {
                         null
                     }
@@ -338,7 +434,8 @@ class PaperTradingEngine(
                 com.atride.asm.server.domain.DecisionAction.INSUFFICIENT_DATA -> null
             }
 
-            if (cancelReason == null) continue
+            if (cancelPair == null) continue
+            val (reasonCode, cancelReason) = cancelPair
 
             val release = ord.frozenCashAmount
             val fullReason = if (ord.status == PaperOrderStatus.PARTIALLY_FILLED) {
@@ -354,6 +451,7 @@ class PaperTradingEngine(
                     status = PaperOrderStatus.CANCELLED,
                     remainingQuantity = 0,
                     rejectReason = fullReason,
+                    cancelReasonCode = reasonCode,
                     frozenCashAmount = 0.0,
                     updatedAt = now
                 )
@@ -381,7 +479,10 @@ class PaperTradingEngine(
                 tx.savePortfolio(currentPortfolio)
             }
         }
-        return currentPortfolio
+        return AutoCancelOutcome(
+            portfolio = currentPortfolio,
+            preservedActiveBuyOrder = preservedActiveBuyOrder
+        )
     }
 
     /**
@@ -413,6 +514,7 @@ class PaperTradingEngine(
             status = PaperOrderStatus.CANCELLED,
             remainingQuantity = 0,
             rejectReason = cancelNote,
+            cancelReasonCode = OrderCancelReason.USER_MANUAL,
             frozenCashAmount = 0.0,
             updatedAt = now
         )
@@ -693,13 +795,16 @@ class PaperTradingEngine(
         val createdDateStr = createdSh?.toLocalDate()?.toString()
         val createdAtOrAfterOpen = createdSh != null && !createdSh.toLocalTime().isBefore(AShareTradingCalendar.MARKET_OPEN_AM)
 
-        // 1. 盘中实时委托（LIVE_INTRADAY）或当日实时限价单（LIMIT）在交易时段内：严守只用此刻实时现价，绝不穿越早盘高低点/开盘价
-        val isLiveDayWindow = asOfStr == order.effectiveTradeDate &&
-            (order.orderType == OrderType.LIVE_INTRADAY ||
-                (order.orderType == OrderType.LIMIT && asOfStr == todayStr &&
-                    (AShareTradingCalendar.isLiveTradingSession(nowSh) ||
-                        AShareTradingCalendar.currentSession(nowSh) == AShareTradingCalendar.MarketSession.LUNCH_BREAK ||
-                        AShareTradingCalendar.currentSession(nowSh) == AShareTradingCalendar.MarketSession.PRE_MARKET)))
+        // 1. 盘中实时委托（LIVE_INTRADAY）或有效期内当日实时限价单（LIMIT）在交易时段内：
+        // 严守只用此刻实时现价，绝不穿越早盘高低点/开盘价，同时确保多日限价单在有效期内（含到期日）盘中都能正常盯单成交。
+        val isLiveDayWindow = (asOfStr == order.effectiveTradeDate && order.orderType == OrderType.LIVE_INTRADAY) ||
+            (order.orderType == OrderType.LIMIT &&
+                asOfStr == todayStr &&
+                asOfStr >= order.effectiveTradeDate &&
+                asOfStr <= order.expireDate &&
+                (AShareTradingCalendar.isLiveTradingSession(nowSh) ||
+                    AShareTradingCalendar.currentSession(nowSh) == AShareTradingCalendar.MarketSession.LUNCH_BREAK ||
+                    AShareTradingCalendar.currentSession(nowSh) == AShareTradingCalendar.MarketSession.PRE_MARKET))
 
         if (isLiveDayWindow) {
             if (asOfStr == todayStr) {
@@ -899,9 +1004,16 @@ class PaperTradingEngine(
             }
         }
 
+        // 到期日完整交易日保护（Clean Baseline 修复）：
+        // 仅当结算日严格晚于 expireDate，或（结算日 == expireDate 且该日已收盘/历史回放）才允许判定过期，
+        // 严禁在 expireDate 当日 09:31 盘中提前把跨日限价单判为过期。
+        val expireDateClosedOrPassed = asOfStr > currentOrder.expireDate ||
+            (asOfStr == currentOrder.expireDate &&
+                (asOfStr < todayStr || !nowSh.toLocalTime().isBefore(AShareTradingCalendar.POST_CLOSE_CONFIRM_TIME)))
+
         // 若本轮发生了部分成交但仍有剩余股数：检查是否已达有效期，未过期则保持 PARTIALLY_FILLED 等待后续交易日
         if (totalFilledThisCall > 0) {
-            if (asOfStr >= currentOrder.expireDate && currentOrder.remainingQuantity > 0) {
+            if (expireDateClosedOrPassed && currentOrder.remainingQuantity > 0) {
                 val expMsg = "累计成交 ${currentOrder.filledQuantity} 股，剩余 ${currentOrder.remainingQuantity} 股已达有效期（${currentOrder.expireDate}）自动过期并释放剩余冻结资金"
                 expireOrderInTx(tx, currentPortfolio, currentOrder, expMsg, now)
                 return@runAtomicTransaction SingleSettlementOutcome(
@@ -918,7 +1030,7 @@ class PaperTradingEngine(
         }
 
         // 所有候选交易日均未触发成交（未触价 / 触价未击穿 / 一字涨跌停 / 停牌 / 流动性不足）
-        if (asOfStr >= currentOrder.expireDate) {
+        if (expireDateClosedOrPassed) {
             val expMsg = if (currentOrder.filledQuantity > 0) {
                 "累计成交 ${currentOrder.filledQuantity} 股，剩余 ${currentOrder.remainingQuantity} 股因「$lastBlockReason」且达有效期（${currentOrder.expireDate}）自动过期"
             } else {

@@ -23,6 +23,7 @@ import com.atride.asm.server.market.MarketDataGateway
 import com.atride.asm.server.market.RunScopedMarketCache
 import com.atride.asm.server.market.hithink.HithinkEnrichmentService
 import com.atride.asm.server.storage.AgentRepository
+import com.atride.asm.server.storage.MarketBarCacheStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -94,6 +95,7 @@ class StockResearchAgentRunner(
     private val portfolioReadPort: PaperPortfolioReadPort? = null,
     private val announcementService: AnnouncementRadarService? = null,
     private val hithinkService: HithinkEnrichmentService? = null,
+    private val barCacheStore: MarketBarCacheStore? = null,
     private val onValidatedDecision: (suspend (com.atride.asm.server.domain.StockDecisionRecord, String?) -> Unit)? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -113,11 +115,18 @@ class StockResearchAgentRunner(
         val tradeDate = request.tradeDate?.trim()?.takeIf { it.isNotBlank() }
             ?: AShareTradingCalendar.latestClosedTradingDate(now).toString()
 
-        val resolvedProfile = resolveProfileForPortfolio(request.portfolioId)
+        val targetPortfolio = resolvePortfolio(request.portfolioId)
+        val resolvedProfile = targetPortfolio?.let { PromptProfileRegistry.resolve(it.promptProfileId, it.customStrategyDirective) }
         val effectivePromptVersion = resolvedProfile?.promptVersion ?: promptVersion
         val effectiveStrategyVersion = resolvedProfile?.strategyVersion ?: strategyVersion
 
         val effectiveModel = override.modelId?.trim()?.takeIf { it.isNotBlank() } ?: config.deepSeekModel
+        val effectiveThinking = override.enableThinking ?: config.deepSeekThinking
+        val effectiveReasoningEffort = if (effectiveThinking) {
+            DeepSeekKoogLLMClient.normalizeReasoningEffort(override.reasoningEffort ?: config.deepSeekReasoningEffort)
+        } else {
+            "none"
+        }
         val idempotencyKey = buildIdempotencyKey(
             portfolioId = request.portfolioId,
             symbol = symbol,
@@ -151,7 +160,11 @@ class StockResearchAgentRunner(
             strategyVersion = effectiveStrategyVersion,
             startedAt = now.withZoneSameInstant(AShareTradingCalendar.ZONE_SHANGHAI).format(isoFmt),
             idempotencyKey = idempotencyKey,
-            rerunReason = request.rerunReason?.trim()?.takeIf { it.isNotBlank() }
+            rerunReason = request.rerunReason?.trim()?.takeIf { it.isNotBlank() },
+            enableThinking = effectiveThinking,
+            reasoningEffort = effectiveReasoningEffort,
+            experimentGroupId = targetPortfolio?.experimentGroupId,
+            experimentArm = targetPortfolio?.experimentConfig?.armType?.shortCode
         )
         repository.saveRun(initialRun)
 
@@ -177,10 +190,17 @@ class StockResearchAgentRunner(
         val symbol = request.symbol.trim()
         val tradeDate = request.tradeDate?.trim()?.takeIf { it.isNotBlank() }
             ?: AShareTradingCalendar.latestClosedTradingDate(now).toString()
-        val resolvedProfile = resolveProfileForPortfolio(request.portfolioId)
+        val targetPortfolio = resolvePortfolio(request.portfolioId)
+        val resolvedProfile = targetPortfolio?.let { PromptProfileRegistry.resolve(it.promptProfileId, it.customStrategyDirective) }
         val effectivePromptVersion = resolvedProfile?.promptVersion ?: promptVersion
         val effectiveStrategyVersion = resolvedProfile?.strategyVersion ?: strategyVersion
         val effectiveModel = override.modelId?.trim()?.takeIf { it.isNotBlank() } ?: config.deepSeekModel
+        val effectiveThinking = override.enableThinking ?: config.deepSeekThinking
+        val effectiveReasoningEffort = if (effectiveThinking) {
+            DeepSeekKoogLLMClient.normalizeReasoningEffort(override.reasoningEffort ?: config.deepSeekReasoningEffort)
+        } else {
+            "none"
+        }
         val idempotencyKey = buildIdempotencyKey(
             portfolioId = request.portfolioId,
             symbol = symbol,
@@ -214,7 +234,11 @@ class StockResearchAgentRunner(
             strategyVersion = effectiveStrategyVersion,
             startedAt = now.withZoneSameInstant(AShareTradingCalendar.ZONE_SHANGHAI).format(isoFmt),
             idempotencyKey = idempotencyKey,
-            rerunReason = request.rerunReason?.trim()?.takeIf { it.isNotBlank() }
+            rerunReason = request.rerunReason?.trim()?.takeIf { it.isNotBlank() },
+            enableThinking = effectiveThinking,
+            reasoningEffort = effectiveReasoningEffort,
+            experimentGroupId = targetPortfolio?.experimentGroupId,
+            experimentArm = targetPortfolio?.experimentConfig?.armType?.shortCode
         )
         repository.saveRun(initialRun)
         executeRunInternal(initialRun, request.secId.trim(), override)
@@ -307,12 +331,19 @@ class StockResearchAgentRunner(
             config.deepSeekBaseUrl
         }
         val effectiveModel = run.modelId
-        val effectiveThinking = override.enableThinking ?: config.deepSeekThinking
+        val effectiveThinking = override.enableThinking ?: run.enableThinking ?: config.deepSeekThinking
         val effectiveReasoningEffort = DeepSeekKoogLLMClient.normalizeReasoningEffort(
-            override.reasoningEffort ?: config.deepSeekReasoningEffort
+            override.reasoningEffort ?: run.reasoningEffort?.takeUnless { it == "none" } ?: config.deepSeekReasoningEffort
         )
+        val persistedReasoningEffort = if (effectiveThinking) effectiveReasoningEffort else "none"
 
-        val cachedGateway = RunScopedMarketCache(marketGateway)
+        val targetPortfolio = resolvePortfolio(run.portfolioId)
+        val expCfg = targetPortfolio?.experimentConfig
+        val cachedGateway = RunScopedMarketCache(
+            delegate = marketGateway,
+            barCacheStore = barCacheStore,
+            closedTargetDate = run.tradeDate
+        )
         val toolCtx = ToolExecutionContext(
             runId = run.id,
             targetSymbol = run.symbol,
@@ -323,10 +354,13 @@ class StockResearchAgentRunner(
             toolTimeoutMs = config.toolTimeoutMs,
             repository = repository,
             targetPortfolioId = run.portfolioId,
-            clockProvider = clockProvider
+            clockProvider = clockProvider,
+            objectiveMarketToolsOnly = expCfg?.objectiveMarketToolsOnly == true,
+            disableSelfReviewInjection = expCfg?.disableSelfReviewInjection == true,
+            isExperimentShadow = targetPortfolio?.isExperimentShadow == true
         )
 
-        val resolvedProfile = resolveProfileForPortfolio(run.portfolioId)
+        val resolvedProfile = targetPortfolio?.let { PromptProfileRegistry.resolve(it.promptProfileId, it.customStrategyDirective) }
         val activeSystemPrompt = resolvedProfile?.researchSystemPrompt?.takeIf { it.isNotBlank() } ?: AGENT_SYSTEM_PROMPT
 
         val toolRegistry = StockResearchToolFactory.createToolRegistry(
@@ -342,6 +376,7 @@ class StockResearchAgentRunner(
         val inTokens = AtomicInteger(0)
         val outTokens = AtomicInteger(0)
         val totalTokens = AtomicInteger(0)
+        val resolvedModelRef = java.util.concurrent.atomic.AtomicReference<String?>(null)
 
         val (llmClient, llModel) = llmClientFactory.create(
             apiKey = effectiveApiKey,
@@ -373,6 +408,7 @@ class StockResearchAgentRunner(
                     llmCalls.incrementAndGet()
                     val meta = event.response?.metaInfo
                     if (meta != null) {
+                        meta.modelId?.trim()?.takeIf { it.isNotBlank() }?.let { resolvedModelRef.set(it) }
                         inTokens.addAndGet(meta.inputTokensCount ?: 0)
                         outTokens.addAndGet(meta.outputTokensCount ?: 0)
                         val t = meta.totalTokensCount ?: ((meta.inputTokensCount ?: 0) + (meta.outputTokensCount ?: 0))
@@ -382,7 +418,10 @@ class StockResearchAgentRunner(
             }
             .build()
 
-        val initialGoal = buildInitialAgentPrompt(run)
+        val initialGoal = buildInitialAgentPrompt(
+            run = run,
+            disableSelfReviewInjection = expCfg?.disableSelfReviewInjection == true
+        )
 
         try {
             val rawFinalOutput = withTimeout(config.runTimeoutMs) {
@@ -416,8 +455,10 @@ class StockResearchAgentRunner(
             val obsIndicators = toolCtx.observedIndicators
             val obsBenchmark = toolCtx.observedBenchmark
             val obsAnnouncements = toolCtx.observedAnnouncements
+            val obsFundamentals = toolCtx.observedHithinkFundamentals
+            val actualResolvedModel = resolvedModelRef.get() ?: effectiveModel
             val unavailable = buildList {
-                add("fundamentals")
+                if (!obsFundamentals) add("fundamentals")
                 if (obsAnnouncements == null) add("announcements")
                 add("news")
                 if (obsBenchmark == null) add("benchmark")
@@ -436,7 +477,7 @@ class StockResearchAgentRunner(
                 benchmarkSnapshotJson = obsBenchmark?.let { json.encodeToString(it) },
                 dataSourcesUsed = toolCtx.dataSourcesUsed,
                 unavailableSources = unavailable,
-                dataQualityJson = """{"marketQuality":"${obsMarket?.dataQuality ?: "MISSING"}","toolCallCount":${toolCtx.toolCallCount},"announcementsChecked":${obsAnnouncements != null}}""",
+                dataQualityJson = """{"marketQuality":"${obsMarket?.dataQuality ?: "MISSING"}","toolCallCount":${toolCtx.toolCallCount},"announcementsChecked":${obsAnnouncements != null},"fundamentalsChecked":$obsFundamentals}""",
                 createdAt = doneStr
             )
             repository.saveInputSnapshot(frozenSnapshot)
@@ -461,8 +502,14 @@ class StockResearchAgentRunner(
                 triggerType = run.triggerType,
                 rerunReason = run.rerunReason,
                 now = nowDone,
-                observedAnnouncements = obsAnnouncements
-            )
+                observedAnnouncements = obsAnnouncements,
+                observedHithinkFundamentals = obsFundamentals,
+                enableThinking = effectiveThinking,
+                reasoningEffort = persistedReasoningEffort,
+                resolvedModelId = actualResolvedModel,
+                experimentGroupId = targetPortfolio?.experimentGroupId,
+                experimentArm = targetPortfolio?.experimentConfig?.armType?.shortCode
+            ).copy(portfolioId = run.portfolioId)
             repository.saveDecisionAsLatestForDate(decision)
 
             // 6. 若决策通过确定性校验，外层业务服务自动触发模拟交易风控与委托流程（Agent 绝不直接改账户）
@@ -492,7 +539,12 @@ class StockResearchAgentRunner(
                     costEstimateUsd = cost.usd,
                     resultDecisionId = decision.id,
                     errorCode = if (decision.errorMessage != null) decision.validationStatus.name else null,
-                    errorMessage = decision.errorMessage
+                    errorMessage = decision.errorMessage,
+                    enableThinking = effectiveThinking,
+                    reasoningEffort = persistedReasoningEffort,
+                    resolvedModelId = actualResolvedModel,
+                    experimentGroupId = targetPortfolio?.experimentGroupId,
+                    experimentArm = targetPortfolio?.experimentConfig?.armType?.shortCode
                 )
             )
         } catch (e: ToolBudgetExceededException) {
@@ -552,10 +604,13 @@ class StockResearchAgentRunner(
         }
     }
 
-    private fun resolveProfileForPortfolio(portfolioId: String?): ResolvedPromptProfile? {
+    private fun resolvePortfolio(portfolioId: String?): com.atride.asm.server.domain.PaperPortfolioRecord? {
         val port = portfolioReadPort ?: return null
-        val pf = if (!portfolioId.isNullOrBlank()) port.getPortfolioById(portfolioId) else port.getActivePortfolio()
-        return pf?.let { PromptProfileRegistry.resolve(it.promptProfileId, it.customStrategyDirective) }
+        return if (!portfolioId.isNullOrBlank()) port.getPortfolioById(portfolioId) else port.getActivePortfolio()
+    }
+
+    private fun resolveProfileForPortfolio(portfolioId: String?): ResolvedPromptProfile? {
+        return resolvePortfolio(portfolioId)?.let { PromptProfileRegistry.resolve(it.promptProfileId, it.customStrategyDirective) }
     }
 
     private fun resolveLatestReviewForPortfolio(portfolioId: String?): SelfReviewMemoryItem? {
@@ -597,7 +652,10 @@ class StockResearchAgentRunner(
         return "${portfolioId.orEmpty()}:$symbol:$tradeDate:$sessionSlot:$effectivePromptVersion:$effectiveModelId:${AgentVersions.TOOL_SCHEMA_VERSION}:${triggerType.name}"
     }
 
-    private fun buildInitialAgentPrompt(run: AnalysisRunRecord): String = buildString {
+    private fun buildInitialAgentPrompt(
+        run: AnalysisRunRecord,
+        disableSelfReviewInjection: Boolean = false
+    ): String = buildString {
         appendLine("【研究任务元数据】")
         appendLine("- analysisRunId: ${run.id}")
         appendLine("- symbol: ${run.symbol}")
@@ -614,7 +672,7 @@ class StockResearchAgentRunner(
                 "- analysisScope: 技术面 + 公司公告排雷（可调用 `get_announcements`；仍无完整财报财务细节与实时新闻）"
             }
         )
-        val latestReview = resolveLatestReviewForPortfolio(run.portfolioId)
+        val latestReview = if (disableSelfReviewInjection) null else resolveLatestReviewForPortfolio(run.portfolioId)
         val activeRules = latestReview?.nextSessionRules?.filter { it.isNotBlank() }?.take(3).orEmpty()
         if (activeRules.isNotEmpty()) {
             appendLine()

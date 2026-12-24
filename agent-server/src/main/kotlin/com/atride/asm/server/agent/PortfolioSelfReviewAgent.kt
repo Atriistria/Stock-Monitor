@@ -116,8 +116,10 @@ class PortfolioSelfReviewAgent(
         val positions = paperRepo.listPositions(portfolio.id, includeZero = false)
         val orders = paperRepo.listOrders(portfolio.id, limit = 60)
         val fills = paperRepo.listFills(portfolio.id, limit = 60)
-        val recentDecisions = agentRepo.listRecentDecisions(limit = 120)
-            .filter { it.portfolioId == portfolio.id || it.portfolioId == null }
+        val recentDecisions = agentRepo.listDecisionsForPortfolio(portfolio.id, limit = 120)
+            .ifEmpty {
+                agentRepo.listRecentDecisions(limit = 120).filter { it.portfolioId == portfolio.id }
+            }
 
         if (positions.isEmpty() && orders.isEmpty() && fills.isEmpty() && recentDecisions.isEmpty()) {
             if (throwOnError) throw IllegalArgumentException("该模拟账户尚无持仓、委托、成交或历史决策记录，暂无需复盘")
@@ -141,7 +143,7 @@ class PortfolioSelfReviewAgent(
 
         return try {
             val snapshots = paperRepo.listDailySnapshots(portfolio.id)
-            val evaluations = paperRepo.listDecisionEvaluations(limit = 120)
+            val evaluations = paperRepo.listDecisionEvaluationsForPortfolio(portfolio.id, limit = 120)
             val hypotheses = paperRepo.listStrategyHypotheses(portfolio.id, limit = 8)
             val previousReviews = paperRepo.listSelfReviews(portfolio.id, limit = 2)
             val perfReview = analyticsService.buildPerformanceReview(

@@ -1,6 +1,7 @@
 package com.atride.asm.server.market
 
 import com.atride.asm.server.domain.DailyBar
+import com.atride.asm.server.storage.MarketBarCacheStore
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
@@ -132,10 +133,14 @@ interface MarketDataGateway {
 }
 
 /**
- * 单次 AnalysisRun 内的短期数据缓存，避免 Agent 同一轮内重复拉取同一只股票的相同数据。
+ * 单次 AnalysisRun 内的两级行情缓存（内存 RunScoped + 可选持久化 H2 MarketBarCacheStore）：
+ * - 同一轮内重复调用直接 0ms 命中内存；
+ * - 跨策略 / 次日复查持仓 / 历史回放时复用本地 H2 已收盘日线表，避免重复走网络拉取。
  */
 class RunScopedMarketCache(
-    private val delegate: MarketDataGateway
+    private val delegate: MarketDataGateway,
+    private val barCacheStore: MarketBarCacheStore? = null,
+    private val closedTargetDate: String? = null
 ) : MarketDataGateway {
 
     private val quoteCache = ConcurrentHashMap<String, StockQuoteDetail>()
@@ -160,7 +165,18 @@ class RunScopedMarketCache(
         barsCache[key]?.let { cached ->
             if (cached.size >= limit) return cached.takeLast(limit)
         }
-        val fetched = delegate.getDailyBars(symbol, maxOf(limit, 260), fqt, secIdHint)
+        val fetched = if (barCacheStore != null && !closedTargetDate.isNullOrBlank()) {
+            barCacheStore.getClosedDailyBars(
+                symbol = symbol,
+                targetClosedDate = closedTargetDate,
+                limit = limit,
+                fqt = fqt,
+                secIdHint = secIdHint,
+                gateway = delegate
+            ).bars
+        } else {
+            delegate.getDailyBars(symbol, maxOf(limit, 260), fqt, secIdHint)
+        }
         if (fetched.isNotEmpty()) {
             barsCache[key] = fetched
         }

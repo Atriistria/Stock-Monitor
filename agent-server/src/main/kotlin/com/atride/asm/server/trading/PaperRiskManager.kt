@@ -4,6 +4,7 @@ import com.atride.asm.server.domain.AShareTradingCalendar
 import com.atride.asm.server.domain.DecisionAction
 import com.atride.asm.server.domain.DecisionValidationStatus
 import com.atride.asm.server.domain.EntryPlanType
+import com.atride.asm.server.domain.ExperimentExecutionPolicy
 import com.atride.asm.server.domain.OrderSide
 import com.atride.asm.server.domain.OrderType
 import com.atride.asm.server.domain.PaperOrderRecord
@@ -50,6 +51,81 @@ object PaperRiskManager {
             .recoverCatching { ZonedDateTime.parse(nowIso) }
             .getOrElse { AShareTradingCalendar.nowShanghai() }
 
+    data class ResolvedBuyLimitPlan(
+        val isLimitOrder: Boolean,
+        val aiRequestedLimitPrice: Double?,
+        val effectiveLimitPrice: Double?,
+        val limitAdjustmentNote: String? = null
+    )
+
+    /**
+     * 供 PaperRiskManager 与 PaperTradingEngine(C1 同意图挂单保护) 共享的纯函数：
+     * 严格保留 aiRequestedLimitPrice 审计字段，仅按当前实验臂的执行策略决定实际委托限价或市价路由。
+     */
+    fun resolveBuyLimitPlan(
+        portfolio: PaperPortfolioRecord,
+        decision: StockDecisionRecord,
+        pricingReferencePrice: Double
+    ): ResolvedBuyLimitPlan {
+        val requestedLimitPrice = decision.entryPlan.limitPrice
+            ?.takeIf { !it.isNaN() && !it.isInfinite() && it > 0.0 }
+            ?.let { AShareTradingRules.round2(it) }
+        val rawIsLimit = decision.entryPlan.type == EntryPlanType.CONDITIONAL_LIMIT && requestedLimitPrice != null
+        val expCfg = portfolio.experimentConfig
+        val execPolicy = expCfg?.executionPolicy ?: ExperimentExecutionPolicy.LEGACY_CLEAN
+
+        return when (execPolicy) {
+            ExperimentExecutionPolicy.C2_MARKET -> ResolvedBuyLimitPlan(
+                isLimitOrder = false,
+                aiRequestedLimitPrice = requestedLimitPrice,
+                effectiveLimitPrice = null,
+                limitAdjustmentNote = if (rawIsLimit) {
+                    "C2市价实验臂：将AI原限价¥${AShareTradingRules.formatPrice(requestedLimitPrice)}路由为市价委托（同滑点/流动性/涨跌停/费率）"
+                } else {
+                    "C2市价实验臂：按市价委托执行（同滑点/流动性/涨跌停/费率）"
+                }
+            )
+
+            ExperimentExecutionPolicy.C1_LIFECYCLE_GUARDRAIL -> {
+                val maxDiscountPct = expCfg?.maxBuyLimitDiscountPct?.takeIf { it > 0.0 }
+                if (rawIsLimit && maxDiscountPct != null && pricingReferencePrice > 0.0) {
+                    val reqLim = requestedLimitPrice
+                    val floorLimit = AShareTradingRules.round2(pricingReferencePrice * (1.0 - maxDiscountPct / 100.0))
+                    if (reqLim < floorLimit) {
+                        val rawDevPct = AShareTradingRules.round2(
+                            (reqLim - pricingReferencePrice) / pricingReferencePrice * 100.0
+                        )
+                        ResolvedBuyLimitPlan(
+                            isLimitOrder = true,
+                            aiRequestedLimitPrice = reqLim,
+                            effectiveLimitPrice = floorLimit,
+                            limitAdjustmentNote = "C1b折价护栏生效：AI原限价¥${AShareTradingRules.formatPrice(reqLim)}(偏离${rawDevPct}%)低于-${maxDiscountPct}%护栏，委托限价调整为¥${AShareTradingRules.formatPrice(floorLimit)}"
+                        )
+                    } else {
+                        ResolvedBuyLimitPlan(
+                            isLimitOrder = true,
+                            aiRequestedLimitPrice = reqLim,
+                            effectiveLimitPrice = reqLim
+                        )
+                    }
+                } else {
+                    ResolvedBuyLimitPlan(
+                        isLimitOrder = rawIsLimit,
+                        aiRequestedLimitPrice = requestedLimitPrice,
+                        effectiveLimitPrice = if (rawIsLimit) requestedLimitPrice else null
+                    )
+                }
+            }
+
+            ExperimentExecutionPolicy.LEGACY_CLEAN,
+            ExperimentExecutionPolicy.C1_LIFECYCLE -> ResolvedBuyLimitPlan(
+                isLimitOrder = rawIsLimit,
+                aiRequestedLimitPrice = requestedLimitPrice,
+                effectiveLimitPrice = if (rawIsLimit) requestedLimitPrice else null
+            )
+        }
+    }
+
     fun evaluateDecision(
         portfolio: PaperPortfolioRecord,
         decision: StockDecisionRecord,
@@ -93,11 +169,22 @@ object PaperRiskManager {
                 session == AShareTradingCalendar.MarketSession.CONTINUOUS_PM)
 
         // 支持 AI 自主决定限价单（CONDITIONAL_LIMIT + 合法 limitPrice）：
-        // 成交引擎绝不会为迎合 AI 放宽限价或手数条件。
+        // 仅在独立实验臂（C1b 可配置折价护栏 / C2 市价对照组）按明确实验配置处理，始终完整保留 aiRequestedLimitPrice 供审计。
+        val pricingReferencePrice = livePriceOverride?.takeIf { it > 0.0 } ?: decision.referencePrice
         val requestedLimitPrice = decision.entryPlan.limitPrice
             ?.takeIf { !it.isNaN() && !it.isInfinite() && it > 0.0 }
             ?.let { AShareTradingRules.round2(it) }
-        val isLimitOrder = decision.entryPlan.type == EntryPlanType.CONDITIONAL_LIMIT && requestedLimitPrice != null
+        val resolvedPlan = if (action == DecisionAction.BUY) {
+            resolveBuyLimitPlan(portfolio, decision, pricingReferencePrice)
+        } else {
+            val rawIsLimit = decision.entryPlan.type == EntryPlanType.CONDITIONAL_LIMIT && requestedLimitPrice != null
+            ResolvedBuyLimitPlan(
+                isLimitOrder = rawIsLimit,
+                aiRequestedLimitPrice = requestedLimitPrice,
+                effectiveLimitPrice = if (rawIsLimit) requestedLimitPrice else null
+            )
+        }
+        val isLimitOrder = resolvedPlan.isLimitOrder
 
         val orderType: OrderType
         val effectiveTradeDate: String
@@ -121,9 +208,7 @@ object PaperRiskManager {
                 (validDays - 1).coerceAtLeast(0)
             ).toString()
         }
-        val effectiveLimitPrice = if (orderType == OrderType.LIMIT) requestedLimitPrice else null
-
-        val pricingReferencePrice = livePriceOverride?.takeIf { it > 0.0 } ?: decision.referencePrice
+        val effectiveLimitPrice = if (orderType == OrderType.LIMIT) resolvedPlan.effectiveLimitPrice else null
 
         if (!AShareTradingRules.isSupportedAShare(decision.symbol) || pricingReferencePrice <= 0.0) {
             val side = if (action == DecisionAction.BUY) OrderSide.BUY else OrderSide.SELL
@@ -139,6 +224,8 @@ object PaperRiskManager {
                     referencePrice = pricingReferencePrice,
                     expectedPrice = effectiveLimitPrice ?: pricingReferencePrice,
                     limitPrice = effectiveLimitPrice,
+                    aiRequestedLimitPrice = resolvedPlan.aiRequestedLimitPrice,
+                    limitAdjustmentNote = resolvedPlan.limitAdjustmentNote,
                     freezeAmount = 0.0,
                     status = PaperOrderStatus.REJECTED_DATA,
                     rejectReason = "标的代码不受支持或参考价异常（$pricingReferencePrice）",
@@ -156,6 +243,8 @@ object PaperRiskManager {
                 decision = decision,
                 orderType = orderType,
                 limitPrice = effectiveLimitPrice,
+                aiRequestedLimitPrice = resolvedPlan.aiRequestedLimitPrice,
+                limitAdjustmentNote = resolvedPlan.limitAdjustmentNote,
                 pricingReferencePrice = pricingReferencePrice,
                 activePositions = activePositions,
                 currentPosition = currentPosition,
@@ -170,6 +259,8 @@ object PaperRiskManager {
                 decision = decision,
                 orderType = orderType,
                 limitPrice = effectiveLimitPrice,
+                aiRequestedLimitPrice = resolvedPlan.aiRequestedLimitPrice,
+                limitAdjustmentNote = resolvedPlan.limitAdjustmentNote,
                 pricingReferencePrice = pricingReferencePrice,
                 currentPosition = currentPosition,
                 pendingOrders = pendingOrders,
@@ -190,6 +281,8 @@ object PaperRiskManager {
         decision: StockDecisionRecord,
         orderType: OrderType,
         limitPrice: Double?,
+        aiRequestedLimitPrice: Double?,
+        limitAdjustmentNote: String?,
         pricingReferencePrice: Double,
         activePositions: List<PaperPositionRecord>,
         currentPosition: PaperPositionRecord?,
@@ -223,6 +316,8 @@ object PaperRiskManager {
                 referencePrice = pricingReferencePrice,
                 expectedPrice = expectedPrice,
                 limitPrice = limitPrice,
+                aiRequestedLimitPrice = aiRequestedLimitPrice,
+                limitAdjustmentNote = limitAdjustmentNote,
                 freezeAmount = 0.0,
                 status = PaperOrderStatus.REJECTED_RISK,
                 rejectReason = reason,
@@ -344,6 +439,8 @@ object PaperRiskManager {
             referencePrice = pricingReferencePrice,
             expectedPrice = expectedPrice,
             limitPrice = limitPrice,
+            aiRequestedLimitPrice = aiRequestedLimitPrice,
+            limitAdjustmentNote = limitAdjustmentNote,
             freezeAmount = freezeAmount,
             status = PaperOrderStatus.PENDING,
             rejectReason = null,
@@ -357,6 +454,8 @@ object PaperRiskManager {
         decision: StockDecisionRecord,
         orderType: OrderType,
         limitPrice: Double?,
+        aiRequestedLimitPrice: Double?,
+        limitAdjustmentNote: String?,
         pricingReferencePrice: Double,
         currentPosition: PaperPositionRecord?,
         pendingOrders: List<PaperOrderRecord>,
@@ -406,6 +505,8 @@ object PaperRiskManager {
                     referencePrice = pricingReferencePrice,
                     expectedPrice = expectedPrice,
                     limitPrice = limitPrice,
+                    aiRequestedLimitPrice = aiRequestedLimitPrice,
+                    limitAdjustmentNote = limitAdjustmentNote,
                     freezeAmount = 0.0,
                     status = PaperOrderStatus.REJECTED_RISK,
                     rejectReason = "可卖数量不足（总持仓 ${currentPosition.quantity} 股，T+1 可卖 $t1AvailableAtEffectiveDate 股，在途卖单占用 $pendingSellQty 股）",
@@ -444,6 +545,8 @@ object PaperRiskManager {
             referencePrice = pricingReferencePrice,
             expectedPrice = expectedPrice,
             limitPrice = limitPrice,
+            aiRequestedLimitPrice = aiRequestedLimitPrice,
+            limitAdjustmentNote = limitAdjustmentNote,
             freezeAmount = 0.0,
             status = PaperOrderStatus.PENDING,
             rejectReason = null,
@@ -463,6 +566,8 @@ object PaperRiskManager {
         referencePrice: Double,
         expectedPrice: Double,
         limitPrice: Double?,
+        aiRequestedLimitPrice: Double? = limitPrice,
+        limitAdjustmentNote: String? = null,
         freezeAmount: Double,
         status: PaperOrderStatus,
         rejectReason: String?,
@@ -486,6 +591,8 @@ object PaperRiskManager {
         referencePrice = referencePrice,
         expectedPrice = expectedPrice,
         limitPrice = limitPrice,
+        aiRequestedLimitPrice = aiRequestedLimitPrice,
+        limitAdjustmentNote = limitAdjustmentNote,
         frozenCashAmount = freezeAmount,
         status = status,
         rejectReason = rejectReason,

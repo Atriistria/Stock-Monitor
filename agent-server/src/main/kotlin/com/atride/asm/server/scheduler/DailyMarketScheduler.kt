@@ -234,7 +234,7 @@ class DailyMarketScheduler(
             return
         }
 
-        val activePortfolios = paperRepo.listActivePortfolios().ifEmpty {
+        val activePortfolios = paperRepo.listActivePortfolios(includeExperiments = true).ifEmpty {
             listOf(paperTradingEngine.getOrCreateActivePortfolio())
         }
 
@@ -295,7 +295,8 @@ class DailyMarketScheduler(
                         holdingsOnly = true
                     ),
                     override = unattendedOverride ?: LlmRuntimeOverride(),
-                    triggerType = AnalysisTriggerType.DAILY_AUTO
+                    triggerType = AnalysisTriggerType.DAILY_AUTO,
+                    includeExperiments = true
                 )
                 lastMorningPatrolDate = todayStr
                 markRanToday(KV_SCHED_MORNING_PATROL, todayStr)
@@ -325,7 +326,8 @@ class DailyMarketScheduler(
                         holdingsOnly = false
                     ),
                     override = unattendedOverride ?: LlmRuntimeOverride(),
-                    triggerType = AnalysisTriggerType.DAILY_AUTO
+                    triggerType = AnalysisTriggerType.DAILY_AUTO,
+                    includeExperiments = true
                 )
                 lastAfternoonPatrolDate = todayStr
                 markRanToday(KV_SCHED_AFTERNOON_PATROL, todayStr)
@@ -371,7 +373,7 @@ class DailyMarketScheduler(
                 if (hasEffectiveApiKey() && selfReviewAgent != null) {
                     var reviewedCount = 0
                     for (pf in activePortfolios) {
-                        if (pf.promptProfileId.isQuantRuleBased) continue
+                        if (pf.promptProfileId.isQuantRuleBased || pf.experimentConfig?.isCashBenchmark == true) continue
                         val pfOverride = llmProfileResolver.resolveOverrideForPortfolio(
                             portfolio = pf,
                             fallbackOverride = unattendedOverride ?: LlmRuntimeOverride()
@@ -414,7 +416,8 @@ class DailyMarketScheduler(
                             holdingsOnly = false
                         ),
                         override = unattendedOverride ?: LlmRuntimeOverride(),
-                        triggerType = AnalysisTriggerType.DAILY_AUTO
+                        triggerType = AnalysisTriggerType.DAILY_AUTO,
+                        includeExperiments = true
                     )
                     lastPostCloseBatchDate = todayStr
                     markRanToday(KV_SCHED_POST_CLOSE_BATCH, todayStr)

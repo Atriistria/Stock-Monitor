@@ -1,6 +1,9 @@
 package com.atride.asm.server
 
 import com.atride.asm.server.domain.DailyBar
+import com.atride.asm.server.market.MarketDataGateway
+import com.atride.asm.server.market.RunScopedMarketCache
+import com.atride.asm.server.market.StockQuoteDetail
 import com.atride.asm.server.storage.MarketBarCacheStore
 import com.atride.asm.server.storage.SqliteAgentRepository
 import kotlinx.coroutines.runBlocking
@@ -124,5 +127,36 @@ class MarketBarCacheStoreTest {
         assertTrue(requestedLimits[1] >= MarketBarCacheStore.DEFAULT_FULL_FETCH_LIMIT)
         assertTrue(refreshed.fullRefreshed)
         assertEquals(afterDiv.first().close, store.readBars("000001", 1).first().close, 1e-6)
+    }
+
+    @Test
+    fun `RunScopedMarketCache shares local H2 daily bars across independent AI research runs`() = runBlocking {
+        val store = createTempStore()
+        val start = LocalDate.of(2026, 3, 1)
+        val bars = makeBars(start, count = 160, basePrice = 50.0)
+        val closedDate = bars.last().date
+
+        var networkCalls = 0
+        val countingGateway = object : MarketDataGateway {
+            override suspend fun getStockQuote(symbol: String, secIdHint: String): StockQuoteDetail? = null
+            override suspend fun getDailyBars(symbol: String, limit: Int, fqt: Int, secIdHint: String): List<DailyBar> {
+                networkCalls++
+                return bars.takeLast(limit)
+            }
+            override suspend fun getBenchmarkBars(secId: String, limit: Int): List<DailyBar> = emptyList()
+        }
+
+        // First AI strategy run fetches from network and populates H2
+        val run1Cache = RunScopedMarketCache(countingGateway, barCacheStore = store, closedTargetDate = closedDate)
+        val firstRes = run1Cache.getDailyBars("600519", limit = 60, fqt = 1)
+        assertEquals(60, firstRes.size)
+        assertEquals(1, networkCalls)
+
+        // Second independent AI strategy run (new RunScopedMarketCache instance) hits H2 with 0 network calls
+        val run2Cache = RunScopedMarketCache(countingGateway, barCacheStore = store, closedTargetDate = closedDate)
+        val secondRes = run2Cache.getDailyBars("600519", limit = 90, fqt = 1)
+        assertEquals(90, secondRes.size)
+        assertEquals(closedDate, secondRes.last().date)
+        assertEquals(1, networkCalls)
     }
 }

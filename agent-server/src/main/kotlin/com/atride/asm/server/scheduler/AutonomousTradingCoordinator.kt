@@ -6,9 +6,12 @@ import com.atride.asm.server.agent.MarketDiscoveryAgent
 import com.atride.asm.server.agent.PortfolioSelfReviewAgent
 import com.atride.asm.server.agent.PromptProfileRegistry
 import com.atride.asm.server.agent.StockResearchAgentRunner
+import com.atride.asm.server.analytics.ExperimentMetricsService
 import com.atride.asm.server.analytics.PortfolioAnalyticsService
 import com.atride.asm.server.config.ServerConfig
 import com.atride.asm.server.domain.AShareTradingCalendar
+import com.atride.asm.server.domain.AbHistoricalReplayRequest
+import com.atride.asm.server.domain.AbHistoricalReplayResponse
 import com.atride.asm.server.domain.AnalysisRunStatus
 import com.atride.asm.server.domain.AnalysisTriggerType
 import com.atride.asm.server.domain.ArenaRunAllRequest
@@ -17,11 +20,19 @@ import com.atride.asm.server.domain.AutonomousCycleRecord
 import com.atride.asm.server.domain.AutonomousCycleStatus
 import com.atride.asm.server.domain.CreateAnalysisRunRequest
 import com.atride.asm.server.domain.CreateAutonomousCycleRequest
+import com.atride.asm.server.domain.CreateExperimentCohortRequest
 import com.atride.asm.server.domain.DefensiveStance
+import com.atride.asm.server.domain.ExperimentArmPortfolioRef
+import com.atride.asm.server.domain.ExperimentArmType
+import com.atride.asm.server.domain.ExperimentCohortSummary
+import com.atride.asm.server.domain.ExperimentExecutionPolicy
 import com.atride.asm.server.domain.HistoricalReplayPortfolioSummary
 import com.atride.asm.server.domain.HistoricalReplayRequest
 import com.atride.asm.server.domain.HistoricalReplayResponse
 import com.atride.asm.server.domain.PaperOrderStatus
+import com.atride.asm.server.domain.PortfolioStatus
+import com.atride.asm.server.domain.RunExperimentCohortRequest
+import com.atride.asm.server.domain.RunExperimentCohortResponse
 import com.atride.asm.server.domain.StrategyHypothesisRecord
 import com.atride.asm.server.quant.QuantMultiFactorEngine
 import com.atride.asm.server.quant.QuantPortfolioRunner
@@ -83,6 +94,27 @@ class AutonomousTradingCoordinator(
         }
         val cycleId = "auto_${portfolio.id.takeLast(6)}_${tradeDate}_${UUID.randomUUID().toString().take(6)}"
 
+        if (portfolio.experimentConfig?.isCashBenchmark == true) {
+            val doneNow = now.format(isoFmt)
+            val cashDone = AutonomousCycleRecord(
+                id = cycleId,
+                portfolioId = portfolio.id,
+                tradeDate = tradeDate,
+                triggerType = request.triggerType,
+                status = AutonomousCycleStatus.COMPLETED,
+                defensiveStance = DefensiveStance.DEFENSIVE_CASH,
+                marketRegimeSummary = "纯现金基准（0 委托、0 成交、0 费用，用于衡量空仓机会成本）",
+                modelId = "cash-benchmark",
+                promptVersion = resolvedProfile.promptVersion,
+                strategyVersion = resolvedProfile.strategyVersion,
+                startedAt = doneNow,
+                completedAt = doneNow,
+                summaryMessage = "【纯现金基准 · 0 Token】保持 100% 现金空仓，不产生任何委托或交易费用。"
+            )
+            paperRepo.saveAutonomousCycle(cashDone)
+            return cashDone
+        }
+
         val initial = AutonomousCycleRecord(
             id = cycleId,
             portfolioId = portfolio.id,
@@ -119,16 +151,19 @@ class AutonomousTradingCoordinator(
 
     /**
      * 多策略并行对照运行：为全部（或指定）活跃实验账户在同一交易日同时启动独立自主选股与交易周期。
+     * - 手动 Arena 调用默认 includeExperiments=false，仅运行生产策略账户；
+     * - DailyMarketScheduler 自动巡检传入 includeExperiments=true，使在线影子实验组与生产账户共享同一 10 分钟行情快照并行运行。
      */
     fun runArenaAllPortfoliosAsync(
         request: ArenaRunAllRequest = ArenaRunAllRequest(),
         override: LlmRuntimeOverride = LlmRuntimeOverride(),
-        triggerType: AnalysisTriggerType = AnalysisTriggerType.USER_MANUAL
+        triggerType: AnalysisTriggerType = AnalysisTriggerType.USER_MANUAL,
+        includeExperiments: Boolean = false
     ): ArenaRunAllResponse {
         val now = clockProvider().withZoneSameInstant(AShareTradingCalendar.ZONE_SHANGHAI)
         val tradeDate = request.tradeDate?.trim()?.takeIf { it.isNotBlank() }
             ?: AShareTradingCalendar.latestClosedTradingDate(now).toString()
-        val allActive = paperRepo.listActivePortfolios().ifEmpty {
+        val allActive = paperRepo.listActivePortfolios(includeExperiments = includeExperiments).ifEmpty {
             listOf(paperTradingEngine.getOrCreateActivePortfolio())
         }
         val targets = if (request.portfolioIds.isNotEmpty()) {
@@ -136,7 +171,7 @@ class AutonomousTradingCoordinator(
             allActive.filter { it.id in wanted }
         } else {
             allActive
-        }
+        }.filter { it.experimentConfig?.isCashBenchmark != true }
         val started = targets.map { pf ->
             submitCycleAsync(
                 request = CreateAutonomousCycleRequest(
@@ -150,6 +185,215 @@ class AutonomousTradingCoordinator(
             )
         }
         return ArenaRunAllResponse(tradeDate = tradeDate, startedCycles = started)
+    }
+
+    /**
+     * 创建正交 A/B/C 在线独立影子实验组（默认包含 A_CLEAN / B1 / B2 / B3 / C1a / C1b / C2 / CASH_BENCHMARK 全部 8 臂）。
+     * 同组共用完全一致的初始资金、PaperRiskConfig、FeeAndSlippageConfig、基线 PromptProfile 与 LLM 配置，
+     * 绝不修改现有生产账户或生产 System Prompt。
+     */
+    fun createExperimentCohort(request: CreateExperimentCohortRequest): ExperimentCohortSummary {
+        val nowStr = nowIso()
+        val groupId = "expgrp_${UUID.randomUUID().toString().take(8)}"
+        val cleanGroupName = request.groupName.trim().ifBlank { "A/B/C 信号与执行对照实验" }
+        val arms = request.arms.distinct().ifEmpty { ExperimentArmType.DEFAULT_COHORT_ARMS }
+
+        val createdRefs = mutableListOf<ExperimentArmPortfolioRef>()
+        for (arm in arms) {
+            val armCfg = arm.toArmConfig(
+                maxBuyLimitDiscountPct = if (arm == ExperimentArmType.C1_GUARDRAIL) request.c1bMaxBuyLimitDiscountPct else null,
+                limitReplaceThresholdPct = request.c1LimitReplaceThresholdPct
+            )
+            val pf = paperRepo.createPortfolio(
+                name = "[${arm.shortCode}] $cleanGroupName",
+                initialCash = request.initialCash,
+                promptProfileId = request.basePromptProfileId,
+                llmProfileId = if (armCfg.isCashBenchmark) null else request.llmProfileId,
+                riskConfig = request.riskConfig,
+                feeConfig = request.feeConfig,
+                isExperimentShadow = true,
+                experimentGroupId = groupId,
+                experimentConfig = armCfg,
+                nowIso = nowStr
+            )
+            createdRefs += ExperimentArmPortfolioRef(
+                portfolioId = pf.id,
+                name = pf.name,
+                armType = arm,
+                executionPolicy = armCfg.executionPolicy,
+                maxBuyLimitDiscountPct = armCfg.maxBuyLimitDiscountPct
+            )
+        }
+
+        return ExperimentCohortSummary(
+            groupId = groupId,
+            groupName = cleanGroupName,
+            basePromptProfileId = request.basePromptProfileId,
+            createdAt = nowStr,
+            initialCash = AShareTradingRules.round2(request.initialCash.coerceIn(1_000.0, 10_000_000.0)),
+            riskConfig = request.riskConfig,
+            feeConfig = request.feeConfig,
+            arms = createdRefs
+        )
+    }
+
+    /**
+     * 手动触发指定影子实验组的并行巡检与选股（所有非现金臂使用完全相同的交易日、候选上限与组级随机种子）。
+     */
+    suspend fun runExperimentCohortAsync(
+        groupId: String,
+        request: RunExperimentCohortRequest = RunExperimentCohortRequest(),
+        analyticsService: PortfolioAnalyticsService,
+        override: LlmRuntimeOverride = LlmRuntimeOverride(),
+        triggerType: AnalysisTriggerType = AnalysisTriggerType.USER_MANUAL
+    ): RunExperimentCohortResponse {
+        val members = paperRepo.listExperimentPortfolios(groupId = groupId, activeOnly = true)
+        require(members.isNotEmpty()) { "未找到活跃影子实验组 $groupId" }
+        val now = clockProvider().withZoneSameInstant(AShareTradingCalendar.ZONE_SHANGHAI)
+        val tradeDate = request.tradeDate?.trim()?.takeIf { it.isNotBlank() }
+            ?: AShareTradingCalendar.latestClosedTradingDate(now).toString()
+        val parsedDate = runCatching { LocalDate.parse(tradeDate) }.getOrNull()
+
+        val started = mutableListOf<AutonomousCycleRecord>()
+        val cashRefreshed = mutableListOf<String>()
+        for (pf in members) {
+            if (pf.experimentConfig?.isCashBenchmark == true) {
+                analyticsService.refreshValuationAndSnapshot(pf.id, parsedDate)
+                cashRefreshed += pf.id
+            } else {
+                started += submitCycleAsync(
+                    request = CreateAutonomousCycleRequest(
+                        portfolioId = pf.id,
+                        maxCandidates = if (request.holdingsOnly) 0 else request.maxCandidates.coerceIn(1, 5),
+                        tradeDate = tradeDate,
+                        triggerType = triggerType,
+                        holdingsOnly = request.holdingsOnly
+                    ),
+                    override = override
+                )
+            }
+        }
+        return RunExperimentCohortResponse(
+            groupId = groupId,
+            tradeDate = tradeDate,
+            startedCycles = started,
+            cashBenchmarkRefreshedIds = cashRefreshed
+        )
+    }
+
+    /**
+     * 离线固定股票池多臂历史回放（A_CLEAN / B1 / B2 / B3 / C1a / C1b / C2 / CASH_BENCHMARK）：
+     * - 自动创建完全隔离的离线影子回放组，结束后自动归档为 PAUSED（不参与线上实盘自动巡检）；
+     * - 严格按时间正序零未来泄漏回放，并明确附带 replayScopeDisclaimer 说明日K回放无法复现历史10:00/14:30盘中选股环境。
+     */
+    suspend fun runAbHistoricalReplay(
+        request: AbHistoricalReplayRequest,
+        analyticsService: PortfolioAnalyticsService,
+        metricsService: ExperimentMetricsService,
+        override: LlmRuntimeOverride = LlmRuntimeOverride()
+    ): AbHistoricalReplayResponse {
+        val validSymbols = request.symbols.map { it.trim() }
+            .filter { AShareTradingRules.isSupportedAShare(it) }
+            .distinct()
+            .take(12)
+        val orderedDates = request.tradeDates
+            .mapNotNull { runCatching { LocalDate.parse(it.trim()) }.getOrNull() }
+            .filter { AShareTradingCalendar.isTradingDay(it) }
+            .distinct()
+            .sorted()
+            .take(30)
+
+        require(validSymbols.isNotEmpty()) { "至少需要提供 1 只合法沪深 A 股代码" }
+        require(orderedDates.isNotEmpty()) { "至少需要提供 1 个有效历史交易日" }
+
+        val cohort = createExperimentCohort(
+            CreateExperimentCohortRequest(
+                groupName = "[离线回放] ${request.groupName.trim().ifBlank { "A/B/C 历史回放" }}",
+                basePromptProfileId = request.basePromptProfileId,
+                arms = request.arms,
+                initialCash = request.initialCash,
+                llmProfileId = request.llmProfileId,
+                riskConfig = request.riskConfig,
+                feeConfig = request.feeConfig,
+                c1bMaxBuyLimitDiscountPct = request.c1bMaxBuyLimitDiscountPct,
+                c1LimitReplaceThresholdPct = request.c1LimitReplaceThresholdPct
+            )
+        )
+        val members = paperRepo.listExperimentPortfolios(groupId = cohort.groupId, activeOnly = true)
+        val today = clockProvider().withZoneSameInstant(AShareTradingCalendar.ZONE_SHANGHAI).toLocalDate()
+        val settleAfter = AShareTradingCalendar.nextTradingDay(orderedDates.last())
+        val finalEvalDate = if (!settleAfter.isAfter(today)) settleAfter else orderedDates.last()
+
+        for (pf in members) {
+            val isCash = pf.experimentConfig?.isCashBenchmark == true
+            val effectiveOverride = llmProfileResolver.resolveOverrideForPortfolio(pf, override)
+            val armCode = pf.experimentConfig?.armType?.shortCode ?: "EXP"
+
+            if (isCash) {
+                for (date in orderedDates) {
+                    analyticsService.refreshValuationAndSnapshot(pf.id, date)
+                }
+                if (!settleAfter.isAfter(today)) {
+                    analyticsService.refreshValuationAndSnapshot(pf.id, settleAfter)
+                }
+            } else {
+                for (date in orderedDates) {
+                    paperTradingEngine.settlePendingOrders(pf.id, date)
+                    for (sym in validSymbols) {
+                        researchRunner.executeSyncForTest(
+                            request = CreateAnalysisRunRequest(
+                                symbol = sym,
+                                stockName = sym,
+                                tradeDate = date.toString(),
+                                triggerType = AnalysisTriggerType.USER_MANUAL,
+                                rerunReason = "A/B/C离线固定池回放($armCode)",
+                                portfolioId = pf.id
+                            ),
+                            override = effectiveOverride
+                        )
+                    }
+                    analyticsService.refreshValuationAndSnapshot(pf.id, date)
+                    val reviewAgent = selfReviewAgent
+                    if (reviewAgent != null && pf.experimentConfig?.disableSelfReviewInjection != true) {
+                        runCatching {
+                            reviewAgent.generateAutoReviewIfNeeded(
+                                portfolioId = pf.id,
+                                tradeDate = date.toString(),
+                                triggerSource = "REPLAY_AUTO",
+                                override = effectiveOverride
+                            )
+                        }
+                    }
+                }
+                if (!settleAfter.isAfter(today)) {
+                    paperTradingEngine.settlePendingOrders(pf.id, settleAfter)
+                    analyticsService.refreshValuationAndSnapshot(pf.id, settleAfter)
+                }
+            }
+
+            // 离线回放结束后将影子回放账户标记为 PAUSED，避免日常实盘定时调度器误跑离线回放账户
+            val latestPf = paperRepo.getPortfolio(pf.id) ?: pf
+            paperRepo.savePortfolio(
+                latestPf.copy(
+                    status = PortfolioStatus.PAUSED,
+                    updatedAt = nowIso()
+                )
+            )
+        }
+
+        val report = metricsService.buildCohortReport(
+            groupId = cohort.groupId,
+            includePaused = true,
+            includeARawReference = true,
+            asOfDate = finalEvalDate,
+            scopeNoteOverride = "离线固定股票池历史日 K 回放（仅用于验证决策信号隔离与订单执行链路，不代表历史盘中 10:00/14:30 完整选股环境）。"
+        )
+        return AbHistoricalReplayResponse(
+            groupId = cohort.groupId,
+            symbols = validSymbols,
+            tradeDates = orderedDates.map { it.toString() },
+            report = report
+        )
     }
 
     /**
@@ -274,6 +518,27 @@ class AutonomousTradingCoordinator(
         val effectiveModel = effectiveOverride.modelId?.trim()?.takeIf { it.isNotBlank() } ?: config.deepSeekModel
         val cycleId = "auto_${portfolio.id.takeLast(6)}_${tradeDate}_${UUID.randomUUID().toString().take(6)}"
 
+        if (portfolio.experimentConfig?.isCashBenchmark == true) {
+            val doneNow = now.format(isoFmt)
+            val cashDone = AutonomousCycleRecord(
+                id = cycleId,
+                portfolioId = portfolio.id,
+                tradeDate = tradeDate,
+                triggerType = request.triggerType,
+                status = AutonomousCycleStatus.COMPLETED,
+                defensiveStance = DefensiveStance.DEFENSIVE_CASH,
+                marketRegimeSummary = "纯现金基准（0 委托、0 成交、0 费用，用于衡量空仓机会成本）",
+                modelId = "cash-benchmark",
+                promptVersion = resolvedProfile.promptVersion,
+                strategyVersion = resolvedProfile.strategyVersion,
+                startedAt = doneNow,
+                completedAt = doneNow,
+                summaryMessage = "【纯现金基准 · 0 Token】保持 100% 现金空仓，不产生任何委托或交易费用。"
+            )
+            paperRepo.saveAutonomousCycle(cashDone)
+            return cashDone
+        }
+
         val initial = AutonomousCycleRecord(
             id = cycleId,
             portfolioId = portfolio.id,
@@ -311,6 +576,19 @@ class AutonomousTradingCoordinator(
     ) {
         val portfolio = paperRepo.getPortfolio(initialCycle.portfolioId)
             ?: paperTradingEngine.getOrCreateActivePortfolio()
+
+        if (portfolio.experimentConfig?.isCashBenchmark == true) {
+            paperRepo.saveAutonomousCycle(
+                initialCycle.copy(
+                    status = AutonomousCycleStatus.COMPLETED,
+                    defensiveStance = DefensiveStance.DEFENSIVE_CASH,
+                    marketRegimeSummary = "纯现金基准（0 委托、0 成交、0 费用）",
+                    completedAt = nowIso(),
+                    summaryMessage = "【纯现金基准 · 0 Token】保持 100% 现金空仓。"
+                )
+            )
+            return
+        }
 
         // 纯规则量化多因子账户直接分流至 0 Token 确定性量化引擎，不调用任何大模型
         if (portfolio.promptProfileId.isQuantRuleBased) {

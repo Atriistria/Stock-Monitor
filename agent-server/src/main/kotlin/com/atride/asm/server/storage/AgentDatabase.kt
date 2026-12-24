@@ -31,6 +31,8 @@ interface AgentRepository {
     fun saveDecisionAsLatestForDate(decision: StockDecisionRecord)
     fun getDecision(decisionId: String): StockDecisionRecord?
     fun listDecisionsForSymbol(symbol: String, limit: Int = 20): List<StockDecisionRecord>
+    fun listDecisionsForPortfolio(portfolioId: String, limit: Int = 500): List<StockDecisionRecord> = emptyList()
+    fun listRunsForPortfolio(portfolioId: String, limit: Int = 500): List<AnalysisRunRecord> = emptyList()
     fun listLatestDecisionsBySymbol(): Map<String, StockDecisionRecord>
     fun listRecentDecisions(limit: Int = 200): List<StockDecisionRecord>
     fun markDecisionEnteredSimulation(decisionId: String, portfolioId: String)
@@ -119,8 +121,14 @@ class SqliteAgentRepository(dbPath: String) : AgentRepository {
                 """.trimIndent()
             )
             st.execute("ALTER TABLE analysis_runs ADD COLUMN IF NOT EXISTS cost_estimate_usd DOUBLE PRECISION NOT NULL DEFAULT 0.0;")
+            st.execute("ALTER TABLE analysis_runs ADD COLUMN IF NOT EXISTS enable_thinking INTEGER;")
+            st.execute("ALTER TABLE analysis_runs ADD COLUMN IF NOT EXISTS reasoning_effort VARCHAR(32);")
+            st.execute("ALTER TABLE analysis_runs ADD COLUMN IF NOT EXISTS resolved_model_id VARCHAR(128);")
+            st.execute("ALTER TABLE analysis_runs ADD COLUMN IF NOT EXISTS experiment_group_id VARCHAR(128);")
+            st.execute("ALTER TABLE analysis_runs ADD COLUMN IF NOT EXISTS experiment_arm VARCHAR(64);")
             st.execute("CREATE INDEX IF NOT EXISTS idx_runs_idempotency ON analysis_runs (idempotency_key, status);")
             st.execute("CREATE INDEX IF NOT EXISTS idx_runs_symbol_date ON analysis_runs (symbol, trade_date);")
+            st.execute("CREATE INDEX IF NOT EXISTS idx_runs_portfolio ON analysis_runs (portfolio_id, started_at);")
 
             st.execute(
                 """
@@ -215,8 +223,14 @@ class SqliteAgentRepository(dbPath: String) : AgentRepository {
                 );
                 """.trimIndent()
             )
+            st.execute("ALTER TABLE stock_decisions ADD COLUMN IF NOT EXISTS enable_thinking INTEGER;")
+            st.execute("ALTER TABLE stock_decisions ADD COLUMN IF NOT EXISTS reasoning_effort VARCHAR(32);")
+            st.execute("ALTER TABLE stock_decisions ADD COLUMN IF NOT EXISTS resolved_model_id VARCHAR(128);")
+            st.execute("ALTER TABLE stock_decisions ADD COLUMN IF NOT EXISTS experiment_group_id VARCHAR(128);")
+            st.execute("ALTER TABLE stock_decisions ADD COLUMN IF NOT EXISTS experiment_arm VARCHAR(64);")
             st.execute("CREATE INDEX IF NOT EXISTS idx_decisions_symbol_date ON stock_decisions (symbol, decision_date, generated_epoch_ms);")
             st.execute("CREATE INDEX IF NOT EXISTS idx_decisions_latest ON stock_decisions (is_latest_for_date, decision_date, generated_epoch_ms);")
+            st.execute("CREATE INDEX IF NOT EXISTS idx_decisions_portfolio ON stock_decisions (portfolio_id, decision_date, generated_epoch_ms);")
         }
     }
 
@@ -228,8 +242,9 @@ class SqliteAgentRepository(dbPath: String) : AgentRepository {
                 agent_id, model_id, prompt_version, tool_schema_version, strategy_version,
                 started_at, completed_at, duration_ms, iteration_count, tool_call_count,
                 input_tokens, output_tokens, total_tokens, cost_estimate_cny, cost_estimate_usd,
-                result_decision_id, error_code, error_message, idempotency_key, rerun_reason
-            ) KEY (id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                result_decision_id, error_code, error_message, idempotency_key, rerun_reason,
+                enable_thinking, reasoning_effort, resolved_model_id, experiment_group_id, experiment_arm
+            ) KEY (id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent()
         ).use { ps ->
             ps.setString(1, run.id)
@@ -259,6 +274,11 @@ class SqliteAgentRepository(dbPath: String) : AgentRepository {
             ps.setString(25, run.errorMessage)
             ps.setString(26, run.idempotencyKey)
             ps.setString(27, run.rerunReason)
+            if (run.enableThinking != null) ps.setInt(28, if (run.enableThinking) 1 else 0) else ps.setNull(28, java.sql.Types.INTEGER)
+            ps.setString(29, run.reasoningEffort)
+            ps.setString(30, run.resolvedModelId)
+            ps.setString(31, run.experimentGroupId)
+            ps.setString(32, run.experimentArm)
             ps.executeUpdate()
         }
         Unit
@@ -358,10 +378,16 @@ class SqliteAgentRepository(dbPath: String) : AgentRepository {
     override fun saveDecisionAsLatestForDate(decision: StockDecisionRecord) = withConnection { conn ->
         conn.autoCommit = false
         try {
-            conn.prepareStatement("UPDATE stock_decisions SET is_latest_for_date = 0 WHERE symbol = ? AND decision_date = ?").use { ps ->
-                ps.setString(1, decision.symbol)
-                ps.setString(2, decision.decisionDate)
-                ps.executeUpdate()
+            val isShadowExperiment = !decision.experimentGroupId.isNullOrBlank()
+            // 影子实验决策绝不覆盖生产自选股的 is_latest_for_date，保证与生产界面 100% 隔离
+            if (!isShadowExperiment) {
+                conn.prepareStatement(
+                    "UPDATE stock_decisions SET is_latest_for_date = 0 WHERE symbol = ? AND decision_date = ? AND (experiment_group_id IS NULL OR experiment_group_id = '')"
+                ).use { ps ->
+                    ps.setString(1, decision.symbol)
+                    ps.setString(2, decision.decisionDate)
+                    ps.executeUpdate()
+                }
             }
             conn.prepareStatement(
                 """
@@ -375,8 +401,9 @@ class SqliteAgentRepository(dbPath: String) : AgentRepository {
                     indicator_version, tool_schema_version, strategy_version, trading_rule_version,
                     input_snapshot_id, raw_output_json, validation_status, error_message, trigger_type,
                     is_latest_for_date, rerun_reason, entered_simulation_flow, tool_trace_ids_json,
-                    data_sources_used_json, unavailable_sources_json, analysis_scope, completion_status
-                ) KEY (id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    data_sources_used_json, unavailable_sources_json, analysis_scope, completion_status,
+                    enable_thinking, reasoning_effort, resolved_model_id, experiment_group_id, experiment_arm
+                ) KEY (id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """.trimIndent()
             ).use { ps ->
                 ps.setString(1, decision.id)
@@ -416,7 +443,7 @@ class SqliteAgentRepository(dbPath: String) : AgentRepository {
                 ps.setString(35, decision.validationStatus.name)
                 ps.setString(36, decision.errorMessage)
                 ps.setString(37, decision.triggerType.name)
-                ps.setInt(38, 1)
+                ps.setInt(38, if (isShadowExperiment) 0 else 1)
                 ps.setString(39, decision.rerunReason)
                 ps.setInt(40, if (decision.enteredSimulationFlow) 1 else 0)
                 ps.setString(41, json.encodeToString(decision.toolTraceIds))
@@ -424,6 +451,11 @@ class SqliteAgentRepository(dbPath: String) : AgentRepository {
                 ps.setString(43, json.encodeToString(decision.unavailableSources))
                 ps.setString(44, decision.analysisScope)
                 ps.setString(45, decision.completionStatus)
+                if (decision.enableThinking != null) ps.setInt(46, if (decision.enableThinking) 1 else 0) else ps.setNull(46, java.sql.Types.INTEGER)
+                ps.setString(47, decision.reasoningEffort)
+                ps.setString(48, decision.resolvedModelId)
+                ps.setString(49, decision.experimentGroupId)
+                ps.setString(50, decision.experimentArm)
                 ps.executeUpdate()
             }
             conn.commit()
@@ -445,7 +477,7 @@ class SqliteAgentRepository(dbPath: String) : AgentRepository {
     override fun listDecisionsForSymbol(symbol: String, limit: Int): List<StockDecisionRecord> = withConnection { conn ->
         val list = mutableListOf<StockDecisionRecord>()
         conn.prepareStatement(
-            "SELECT * FROM stock_decisions WHERE symbol = ? ORDER BY decision_date DESC, generated_epoch_ms DESC LIMIT ?"
+            "SELECT * FROM stock_decisions WHERE symbol = ? AND (experiment_group_id IS NULL OR experiment_group_id = '') ORDER BY decision_date DESC, generated_epoch_ms DESC LIMIT ?"
         ).use { ps ->
             ps.setString(1, symbol)
             ps.setInt(2, limit.coerceIn(1, 100))
@@ -456,10 +488,38 @@ class SqliteAgentRepository(dbPath: String) : AgentRepository {
         list
     }
 
+    override fun listDecisionsForPortfolio(portfolioId: String, limit: Int): List<StockDecisionRecord> = withConnection { conn ->
+        val list = mutableListOf<StockDecisionRecord>()
+        conn.prepareStatement(
+            "SELECT * FROM stock_decisions WHERE portfolio_id = ? ORDER BY decision_date DESC, generated_epoch_ms DESC LIMIT ?"
+        ).use { ps ->
+            ps.setString(1, portfolioId)
+            ps.setInt(2, limit.coerceIn(1, 1000))
+            ps.executeQuery().use { rs ->
+                while (rs.next()) list += rs.toDecision()
+            }
+        }
+        list
+    }
+
+    override fun listRunsForPortfolio(portfolioId: String, limit: Int): List<AnalysisRunRecord> = withConnection { conn ->
+        val list = mutableListOf<AnalysisRunRecord>()
+        conn.prepareStatement(
+            "SELECT * FROM analysis_runs WHERE portfolio_id = ? ORDER BY started_at DESC LIMIT ?"
+        ).use { ps ->
+            ps.setString(1, portfolioId)
+            ps.setInt(2, limit.coerceIn(1, 1000))
+            ps.executeQuery().use { rs ->
+                while (rs.next()) list += rs.toRun()
+            }
+        }
+        list
+    }
+
     override fun listLatestDecisionsBySymbol(): Map<String, StockDecisionRecord> = withConnection { conn ->
         val map = LinkedHashMap<String, StockDecisionRecord>()
         conn.prepareStatement(
-            "SELECT * FROM stock_decisions WHERE is_latest_for_date = 1 ORDER BY decision_date DESC, generated_epoch_ms DESC"
+            "SELECT * FROM stock_decisions WHERE is_latest_for_date = 1 AND (experiment_group_id IS NULL OR experiment_group_id = '') ORDER BY decision_date DESC, generated_epoch_ms DESC"
         ).use { ps ->
             ps.executeQuery().use { rs ->
                 while (rs.next()) {
@@ -524,7 +584,12 @@ class SqliteAgentRepository(dbPath: String) : AgentRepository {
         errorCode = getString("error_code"),
         errorMessage = getString("error_message"),
         idempotencyKey = getString("idempotency_key"),
-        rerunReason = getString("rerun_reason")
+        rerunReason = getString("rerun_reason"),
+        enableThinking = runCatching { getObject("enable_thinking")?.let { (it as Number).toInt() == 1 } }.getOrNull(),
+        reasoningEffort = runCatching { getString("reasoning_effort") }.getOrNull(),
+        resolvedModelId = runCatching { getString("resolved_model_id") }.getOrNull(),
+        experimentGroupId = runCatching { getString("experiment_group_id") }.getOrNull(),
+        experimentArm = runCatching { getString("experiment_arm") }.getOrNull()
     )
 
     private fun ResultSet.toTrace(): AgentToolTraceRecord = AgentToolTraceRecord(
@@ -611,7 +676,12 @@ class SqliteAgentRepository(dbPath: String) : AgentRepository {
         dataSourcesUsed = decodeList(getString("data_sources_used_json")),
         unavailableSources = decodeList(getString("unavailable_sources_json")),
         analysisScope = getString("analysis_scope"),
-        completionStatus = getString("completion_status")
+        completionStatus = getString("completion_status"),
+        enableThinking = runCatching { getObject("enable_thinking")?.let { (it as Number).toInt() == 1 } }.getOrNull(),
+        reasoningEffort = runCatching { getString("reasoning_effort") }.getOrNull(),
+        resolvedModelId = runCatching { getString("resolved_model_id") }.getOrNull(),
+        experimentGroupId = runCatching { getString("experiment_group_id") }.getOrNull(),
+        experimentArm = runCatching { getString("experiment_arm") }.getOrNull()
     )
 
     private fun decodeList(raw: String?): List<String> = if (raw.isNullOrBlank()) {

@@ -108,7 +108,13 @@ object AgentDecisionValidator {
         triggerType: AnalysisTriggerType,
         rerunReason: String?,
         now: ZonedDateTime = AShareTradingCalendar.nowShanghai(),
-        observedAnnouncements: StockAnnouncementDigest? = null
+        observedAnnouncements: StockAnnouncementDigest? = null,
+        observedHithinkFundamentals: Boolean = false,
+        enableThinking: Boolean? = null,
+        reasoningEffort: String? = null,
+        resolvedModelId: String? = null,
+        experimentGroupId: String? = null,
+        experimentArm: String? = null
     ): StockDecisionRecord {
         val decisionId = "dec_${symbol}_${tradeDate}_${UUID.randomUUID().toString().take(8)}"
         val generatedAt = now.withZoneSameInstant(AShareTradingCalendar.ZONE_SHANGHAI).format(ISO_OFFSET_FMT)
@@ -117,13 +123,14 @@ object AgentDecisionValidator {
         val dataAsOf = observedMarket?.dataAsOf ?: "$tradeDate 15:00:00+08:00"
         val indicatorVersion = observedIndicators?.indicatorVersion ?: TechnicalIndicatorCalculator.INDICATOR_VERSION
         val hasAnnouncements = observedAnnouncements != null
-        val effectiveScope = if (hasAnnouncements) {
-            AgentVersions.PHASE2_ANALYSIS_SCOPE_WITH_ANNOUNCEMENTS
-        } else {
-            AgentVersions.PHASE1_ANALYSIS_SCOPE
+        val effectiveScope = when {
+            hasAnnouncements && observedHithinkFundamentals -> AgentVersions.PHASE2_ANALYSIS_SCOPE_FULL
+            observedHithinkFundamentals -> AgentVersions.PHASE2_ANALYSIS_SCOPE_WITH_FUNDAMENTALS
+            hasAnnouncements -> AgentVersions.PHASE2_ANALYSIS_SCOPE_WITH_ANNOUNCEMENTS
+            else -> AgentVersions.PHASE1_ANALYSIS_SCOPE
         }
         val unavailableSources = buildList {
-            add("fundamentals")
+            if (!observedHithinkFundamentals) add("fundamentals")
             if (!hasAnnouncements) add("announcements")
             add("news")
             if (observedBenchmark == null) add("benchmark")
@@ -170,7 +177,12 @@ object AgentDecisionValidator {
             dataSourcesUsed = dataSourcesUsed,
             unavailableSources = unavailableSources,
             analysisScope = effectiveScope,
-            completionStatus = "VALIDATION_REJECTED"
+            completionStatus = "VALIDATION_REJECTED",
+            enableThinking = enableThinking,
+            reasoningEffort = reasoningEffort,
+            resolvedModelId = resolvedModelId,
+            experimentGroupId = experimentGroupId,
+            experimentArm = experimentArm
         )
 
         val cleaned = extractJsonObject(rawOutput)
@@ -272,11 +284,17 @@ object AgentDecisionValidator {
             (observedIndicators?.barCount ?: 0) < 60 -> DataSufficiency.LOW
             else -> DataSufficiency.MEDIUM
         }
-        // Phase 1 为 TECHNICAL_ONLY，无基本面/公告数据，充分度最高封顶 MEDIUM
-        val cappedSufficiency = if (rawSufficiency == DataSufficiency.HIGH) DataSufficiency.MEDIUM else rawSufficiency
+        // 无基本面数据时充分度最高封顶 MEDIUM；已获取真实基本面且核查公告时允许保留 HIGH
+        val cappedSufficiency = if (rawSufficiency == DataSufficiency.HIGH && !(observedHithinkFundamentals && hasAnnouncements)) {
+            DataSufficiency.MEDIUM
+        } else {
+            rawSufficiency
+        }
 
         val mandatoryMissing = buildList {
-            add("财务基本面数据（fundamentals，未接入）")
+            if (!observedHithinkFundamentals) {
+                add("财务基本面数据（fundamentals，未接入或本次未拉取）")
+            }
             if (!hasAnnouncements) {
                 add("公司公告数据（announcements，本次未拉取或暂不可用）")
             }
@@ -285,12 +303,18 @@ object AgentDecisionValidator {
         val missingData = (parsed.dataAssessment?.missingData.orEmpty().map { it.trim() } + mandatoryMissing)
             .filter { it.isNotBlank() }
             .filterNot { hasAnnouncements && (it.contains("公告") && it.contains("未接入")) }
+            .filterNot { observedHithinkFundamentals && (it.contains("基本面") || it.contains("财报")) && it.contains("未接入") }
             .distinct()
 
-        val scopeLimitation = if (hasAnnouncements) {
-            "分析范围标记为 TECH_AND_ANNOUNCEMENTS：已结合行情技术面与近30日公司公告，仍未覆盖完整财报财务细节与实时新闻，不构成收益承诺。"
-        } else {
-            "分析范围标记为 TECHNICAL_ONLY：仅基于行情与技术指标，不得视为综合投资结论或收益承诺。"
+        val scopeLimitation = when {
+            hasAnnouncements && observedHithinkFundamentals ->
+                "分析范围标记为 TECH_ANNOUNCEMENTS_AND_FUNDAMENTALS：已结合行情技术面、近30日公司公告及同花顺估值/季报指标，仍未覆盖实时新闻与盘口资金流，不构成收益承诺。"
+            observedHithinkFundamentals ->
+                "分析范围标记为 TECH_AND_FUNDAMENTALS：已结合行情技术面及同花顺估值/季报指标，仍未覆盖公司公告与实时新闻，不构成收益承诺。"
+            hasAnnouncements ->
+                "分析范围标记为 TECH_AND_ANNOUNCEMENTS：已结合行情技术面与近30日公司公告，仍未覆盖完整财报财务细节与实时新闻，不构成收益承诺。"
+            else ->
+                "分析范围标记为 TECHNICAL_ONLY：仅基于行情与技术指标，不得视为综合投资结论或收益承诺。"
         }
         val limitations = (parsed.dataAssessment?.limitations.orEmpty().map { sanitize(it.trim()) } + scopeLimitation)
             .filter { it.isNotBlank() }
@@ -353,7 +377,12 @@ object AgentDecisionValidator {
             dataSourcesUsed = dataSourcesUsed.distinct(),
             unavailableSources = unavailableSources,
             analysisScope = effectiveScope,
-            completionStatus = "COMPLETED"
+            completionStatus = "COMPLETED",
+            enableThinking = enableThinking,
+            reasoningEffort = reasoningEffort,
+            resolvedModelId = resolvedModelId,
+            experimentGroupId = experimentGroupId,
+            experimentArm = experimentArm
         )
     }
 

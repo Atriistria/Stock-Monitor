@@ -17,6 +17,7 @@ import com.atride.asm.server.domain.StockDecisionRecord
 import com.atride.asm.server.domain.VersionPerformanceGroup
 import com.atride.asm.server.market.MarketDataGateway
 import com.atride.asm.server.storage.AgentRepository
+import com.atride.asm.server.storage.MarketBarCacheStore
 import com.atride.asm.server.storage.PaperTradingRepository
 import com.atride.asm.server.trading.AShareTradingRules
 import kotlinx.coroutines.async
@@ -41,6 +42,7 @@ class PortfolioAnalyticsService(
     private val agentRepo: AgentRepository,
     private val paperRepo: PaperTradingRepository,
     private val marketGateway: MarketDataGateway,
+    private val barCacheStore: MarketBarCacheStore? = null,
     private val clockProvider: () -> ZonedDateTime = { AShareTradingCalendar.nowShanghai() }
 ) {
     private val isoFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ssXXX")
@@ -105,8 +107,25 @@ class PortfolioAnalyticsService(
                                 return@withPermit Triple(pos.symbol, liveQuote.currentPrice to tradeDateStr, null as String?)
                             }
                         }
+                        val cacheStore = barCacheStore
                         val bars = withTimeoutOrNull(6_000L) {
-                            runCatching { marketGateway.getDailyBars(pos.symbol, limit = 10, fqt = 0, secIdHint = pos.secId) }
+                            runCatching {
+                                if (!isLiveIntradayMark &&
+                                    cacheStore != null &&
+                                    AShareTradingCalendar.isDailyDataClosed(resolvedDate, nowSh)
+                                ) {
+                                    cacheStore.getClosedDailyBars(
+                                        symbol = pos.symbol,
+                                        targetClosedDate = tradeDateStr,
+                                        limit = 10,
+                                        fqt = 0,
+                                        secIdHint = pos.secId,
+                                        gateway = marketGateway
+                                    ).bars
+                                } else {
+                                    marketGateway.getDailyBars(pos.symbol, limit = 10, fqt = 0, secIdHint = pos.secId)
+                                }
+                            }
                                 .getOrDefault(emptyList())
                                 .filter { it.date <= tradeDateStr }
                         }.orEmpty()
@@ -257,7 +276,7 @@ class PortfolioAnalyticsService(
         } else {
             resolvedDate
         }
-        val updatedEvals = refreshDecisionEvaluations(evalAsOfDate)
+        val updatedEvals = refreshDecisionEvaluations(evalAsOfDate, portfolioId = portfolioId)
 
         return RefreshValuationResponse(
             portfolioId = portfolioId,
@@ -271,11 +290,27 @@ class PortfolioAnalyticsService(
      * 评估近期已通过校验的 AI 决策在后续 1 / 5 / 10 / 20 个交易日的真实行情表现（严格仅使用决策日之后行情）。
      */
     suspend fun refreshDecisionEvaluations(
-        asOfDate: LocalDate = AShareTradingCalendar.latestClosedTradingDate(clockProvider())
+        asOfDate: LocalDate = AShareTradingCalendar.latestClosedTradingDate(clockProvider()),
+        portfolioId: String? = null
     ): Int {
         val asOfStr = asOfDate.toString()
         val now = nowIso()
-        val decisions = agentRepo.listRecentDecisions(limit = 100)
+        val sourceDecisions = if (!portfolioId.isNullOrBlank()) {
+            val pfOwned = agentRepo.listDecisionsForPortfolio(portfolioId, limit = 300)
+            val isShadow = paperRepo.getPortfolio(portfolioId)?.isExperimentShadow == true
+            if (isShadow) {
+                pfOwned
+            } else {
+                // 非影子生产刷新时同时兼容历史/自选单股独立决策（portfolioId == null 且非实验影子），
+                // 评估记录仍严格保留各自 dec.portfolioId，绝不串写到其他账户。
+                val standaloneNullPf = agentRepo.listRecentDecisions(limit = 300)
+                    .filter { it.portfolioId == null && it.experimentGroupId == null }
+                (pfOwned + standaloneNullPf).distinctBy { it.id }
+            }
+        } else {
+            agentRepo.listRecentDecisions(limit = 300)
+        }
+        val decisions = sourceDecisions
             .filter {
                 it.validationStatus == DecisionValidationStatus.VALID &&
                     it.referencePrice > 0.0 &&
@@ -302,13 +337,27 @@ class PortfolioAnalyticsService(
             }
         }.keys
 
+        val evalNow = clockProvider()
+        val evalCacheStore = barCacheStore
         val barsBySymbol = coroutineScope {
             val sem = Semaphore(6)
             symbolsNeedingBars.map { sym ->
                 async {
                     sem.withPermit {
                         val bars = withTimeoutOrNull(6_000L) {
-                            runCatching { marketGateway.getDailyBars(sym, limit = 120, fqt = 0) }
+                            runCatching {
+                                if (evalCacheStore != null && AShareTradingCalendar.isDailyDataClosed(asOfDate, evalNow)) {
+                                    evalCacheStore.getClosedDailyBars(
+                                        symbol = sym,
+                                        targetClosedDate = asOfStr,
+                                        limit = 120,
+                                        fqt = 0,
+                                        gateway = marketGateway
+                                    ).bars
+                                } else {
+                                    marketGateway.getDailyBars(sym, limit = 120, fqt = 0)
+                                }
+                            }
                                 .getOrDefault(emptyList())
                                 .filter { it.date <= asOfStr }
                                 .sortedBy { it.date }
@@ -346,6 +395,7 @@ class PortfolioAnalyticsService(
                             DecisionEvaluationRecord(
                                 id = evalId,
                                 decisionId = dec.id,
+                                portfolioId = dec.portfolioId,
                                 symbol = dec.symbol,
                                 stockName = dec.stockName,
                                 decisionDate = dec.decisionDate,
@@ -390,6 +440,7 @@ class PortfolioAnalyticsService(
                         DecisionEvaluationRecord(
                             id = evalId,
                             decisionId = dec.id,
+                            portfolioId = dec.portfolioId,
                             symbol = dec.symbol,
                             stockName = dec.stockName,
                             decisionDate = dec.decisionDate,

@@ -211,7 +211,10 @@ data class PaperPortfolioRecord(
     val tradingRuleVersion: String = AgentVersions.TRADING_RULE_VERSION,
     val createdAt: String,
     val updatedAt: String,
-    val resetAt: String? = null
+    val resetAt: String? = null,
+    val isExperimentShadow: Boolean = false,
+    val experimentGroupId: String? = null,
+    val experimentConfig: ExperimentArmConfig? = null
 )
 
 @Serializable
@@ -297,11 +300,14 @@ data class PaperOrderRecord(
     val referencePrice: Double,
     val expectedPrice: Double,
     val limitPrice: Double? = null,
+    val aiRequestedLimitPrice: Double? = null,
+    val limitAdjustmentNote: String? = null,
     val executedPrice: Double? = null,
     val frozenCashAmount: Double = 0.0,
     val lastFillTradeDate: String? = null,
     val status: PaperOrderStatus,
     val rejectReason: String? = null,
+    val cancelReasonCode: OrderCancelReason? = null,
     val idempotencyKey: String,
     val createdAt: String,
     val updatedAt: String,
@@ -380,6 +386,7 @@ enum class DecisionEvaluationStatus {
 data class DecisionEvaluationRecord(
     val id: String,
     val decisionId: String,
+    val portfolioId: String? = null,
     val symbol: String,
     val stockName: String,
     val decisionDate: String,
