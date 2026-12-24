@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.atride.asm.core.format.MarketFormatters
 import com.atride.asm.core.model.CandleBar
+import com.atride.asm.core.model.CandleTradeMarker
+import com.atride.asm.core.model.TradeMarkerSide
 import com.atride.asm.ui.i18n.tr
 import com.atride.asm.ui.ComponentThemePreviews
 import com.atride.asm.ui.PreviewFixtures
@@ -205,6 +207,7 @@ fun KlineChart(
     supportPrice: Double? = null,
     resistancePrice: Double? = null,
     showStructureOverlay: Boolean = false,
+    tradeMarkers: Map<Int, CandleTradeMarker> = emptyMap(),
     onScrubCandleChange: (CandleBar?) -> Unit = {}
 ) {
     val colors = FintechTheme.colors
@@ -224,6 +227,9 @@ fun KlineChart(
 
     val indicators = remember(candles) { computeKlineIndicators(candles) }
     var activeIndicator by rememberSaveable { mutableStateOf(KlineSubIndicator.VOL) }
+    var showTradeMarkers by rememberSaveable { mutableStateOf(true) }
+    val hasAnyTradeMarkers = tradeMarkers.isNotEmpty()
+    val drawTradeMarkers = hasAnyTradeMarkers && showTradeMarkers
 
     val minVisibleF = minOf(14, candles.size).toFloat().coerceAtLeast(1f)
     val maxVisibleF = minOf(180, candles.size).toFloat().coerceAtLeast(minVisibleF)
@@ -277,8 +283,12 @@ fun KlineChart(
     val pillLabelStyle = remember {
         BadgeTextStyle.copy(fontSize = 9.sp, color = Color.White)
     }
+    val tradeBadgeLetterStyle = remember {
+        BadgeTextStyle.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+    }
 
     val linePath = remember { Path() }
+    val markerPointerPath = remember { Path() }
 
     // 扫描可见区最高/最低（含 MA 均线）
     var rawMax = Double.NEGATIVE_INFINITY
@@ -323,9 +333,16 @@ fun KlineChart(
     if (validResistancePrice != null && validResistancePrice in (rawMin * 0.85)..(rawMax * 1.15)) {
         if (validResistancePrice > rawMax) rawMax = validResistancePrice
     }
+    val visibleHasTopMarker = drawTradeMarkers && (startIdx until endExclusive).any { gi ->
+        val kind = tradeMarkers[gi]?.kind
+        kind == TradeMarkerSide.SELL || kind == TradeMarkerSide.BOTH
+    }
+    val visibleHasBottomMarker = drawTradeMarkers && (startIdx until endExclusive).any { gi ->
+        tradeMarkers[gi]?.kind == TradeMarkerSide.BUY
+    }
     val rawRange = (rawMax - rawMin).coerceAtLeast(rawMax * 0.006).coerceAtLeast(0.01)
-    val maxPrice = rawMax + rawRange * 0.09
-    val minPrice = rawMin - rawRange * 0.09
+    val maxPrice = rawMax + rawRange * (if (visibleHasTopMarker) 0.17 else 0.09)
+    val minPrice = rawMin - rawRange * (if (visibleHasBottomMarker) 0.17 else 0.09)
     val priceRange = (maxPrice - minPrice).coerceAtLeast(0.01)
 
     val isZoomedOrPanned = abs(visibleCountF - defaultVisibleF) > 1.5f || endExclusive < candles.size
@@ -561,17 +578,21 @@ fun KlineChart(
                 drawMainCurve(ma20Color) { it.ma20 }
                 drawMainCurve(ma60Color) { it.ma60 }
 
-                // --- D. 可视区最高 / 最低价箭头标注（同花顺 / 富途经典视觉） ---
+                // --- D. 可视区最高 / 最低价箭头标注（自动避让同根蜡烛上的 B / S / T 标记） ---
                 fun drawExtremeCallout(localIdx: Int, price: Double, isPeak: Boolean) {
                     val cx = (localIdx + 0.5f) * slotWidth
                     val cy = priceToY(price)
+                    val sameBarKind = if (drawTradeMarkers) tradeMarkers[startIdx + localIdx]?.kind else null
+                    val collidesWithMarker = (isPeak && (sameBarKind == TradeMarkerSide.SELL || sameBarKind == TradeMarkerSide.BOTH)) ||
+                        (!isPeak && sameBarKind == TradeMarkerSide.BUY)
                     val pointLeft = cx > width * 0.55f
                     val text = if (pointLeft) "${fmtP(price)} →" else "← ${fmtP(price)}"
                     val layout = textMeasurer.measure(text, calloutStyle)
+                    val extraHoriz = if (collidesWithMarker) 9.dp.toPx() else 3.dp.toPx()
                     val tx = if (pointLeft) {
-                        (cx - layout.size.width - 3.dp.toPx()).coerceAtLeast(4.dp.toPx())
+                        (cx - layout.size.width - extraHoriz).coerceAtLeast(4.dp.toPx())
                     } else {
-                        (cx + 3.dp.toPx()).coerceAtMost(width - layout.size.width - 4.dp.toPx())
+                        (cx + extraHoriz).coerceAtMost(width - layout.size.width - 4.dp.toPx())
                     }
                     val ty = if (isPeak) {
                         (cy - layout.size.height - 1.dp.toPx()).coerceAtLeast(mainTop + 1.dp.toPx())
@@ -650,6 +671,83 @@ fun KlineChart(
                 if (showStructureOverlay) {
                     drawStructureGuideLine(validSupportPrice, supportPrefix, MarketTagSz)
                     drawStructureGuideLine(validResistancePrice, resistancePrefix, AiAccent)
+                }
+
+                // --- D4. 买卖点 B / S / T 打点标注 + 精确成交价圆点（对标富途 / 同花顺 / 东财规范） ---
+                if (drawTradeMarkers) {
+                    val badgeSize = 14.dp.toPx()
+                    val badgeCorner = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                    val triH = 3.5.dp.toPx()
+                    val triHalfW = 3.dp.toPx()
+                    val gapPx = 2.5.dp.toPx()
+                    val dotOuterR = 3.2.dp.toPx()
+                    val dotInnerR = 2.1.dp.toPx()
+                    val buyColor = upColor
+                    val sellColor = downColor
+                    val bothColor = AiAccent
+
+                    visibleCandles.forEachIndexed { localIdx, candle ->
+                        val marker = tradeMarkers[startIdx + localIdx] ?: return@forEachIndexed
+                        val cx = (localIdx + 0.5f) * slotWidth
+
+                        // 1. K 线柱上的精确成交均价小圆点
+                        marker.buyAvgPrice?.takeIf { it in minPrice..maxPrice }?.let { bp ->
+                            val py = priceToY(bp).coerceIn(mainTop + dotOuterR, mainBottom - dotOuterR)
+                            drawCircle(color = canvasBg, radius = dotOuterR, center = Offset(cx, py))
+                            drawCircle(color = buyColor, radius = dotInnerR, center = Offset(cx, py))
+                        }
+                        marker.sellAvgPrice?.takeIf { it in minPrice..maxPrice }?.let { sp ->
+                            val py = priceToY(sp).coerceIn(mainTop + dotOuterR, mainBottom - dotOuterR)
+                            drawCircle(color = canvasBg, radius = dotOuterR, center = Offset(cx, py))
+                            drawCircle(color = sellColor, radius = dotInnerR, center = Offset(cx, py))
+                        }
+
+                        // 2. 尖角箭头 + 大写 B / S / T 徽标（B 在蜡烛下方指上，S / T 在蜡烛上方指下）
+                        val badgeColor = when (marker.kind) {
+                            TradeMarkerSide.BUY -> buyColor
+                            TradeMarkerSide.SELL -> sellColor
+                            TradeMarkerSide.BOTH -> bothColor
+                        }
+                        val boxLeft = (cx - badgeSize / 2f).coerceIn(2.dp.toPx(), width - badgeSize - 2.dp.toPx())
+                        val arrowCx = cx.coerceIn(boxLeft + triHalfW + 1f, boxLeft + badgeSize - triHalfW - 1f)
+                        val boxTop: Float
+
+                        markerPointerPath.reset()
+                        if (marker.kind == TradeMarkerSide.BUY) {
+                            val lowY = priceToY(candle.low)
+                            val tipY = (lowY + gapPx).coerceIn(mainTop + 2.dp.toPx(), mainBottom - badgeSize - triH - 1.dp.toPx())
+                            boxTop = tipY + triH
+                            markerPointerPath.moveTo(arrowCx, tipY)
+                            markerPointerPath.lineTo(arrowCx - triHalfW, boxTop + 0.6f)
+                            markerPointerPath.lineTo(arrowCx + triHalfW, boxTop + 0.6f)
+                            markerPointerPath.close()
+                        } else {
+                            val highY = priceToY(candle.high)
+                            val tipY = (highY - gapPx).coerceIn(mainTop + badgeSize + triH + 1.dp.toPx(), mainBottom - 2.dp.toPx())
+                            val boxBottom = tipY - triH
+                            boxTop = boxBottom - badgeSize
+                            markerPointerPath.moveTo(arrowCx, tipY)
+                            markerPointerPath.lineTo(arrowCx - triHalfW, boxBottom - 0.6f)
+                            markerPointerPath.lineTo(arrowCx + triHalfW, boxBottom - 0.6f)
+                            markerPointerPath.close()
+                        }
+
+                        drawPath(path = markerPointerPath, color = badgeColor)
+                        drawRoundRect(
+                            color = badgeColor,
+                            topLeft = Offset(boxLeft, boxTop),
+                            size = Size(badgeSize, badgeSize),
+                            cornerRadius = badgeCorner
+                        )
+                        val letterLayout = textMeasurer.measure(marker.kind.badgeLetter, tradeBadgeLetterStyle)
+                        drawText(
+                            textLayoutResult = letterLayout,
+                            topLeft = Offset(
+                                boxLeft + (badgeSize - letterLayout.size.width) / 2f,
+                                boxTop + (badgeSize - letterLayout.size.height) / 2f
+                            )
+                        )
+                    }
                 }
 
                 // --- E. 最新收盘虚线与右侧价签（仅在最新 K 线可见且未拖查价时显示） ---
@@ -879,7 +977,7 @@ fun KlineChart(
                 }
             }
 
-            // 自动避让手指的悬浮 OHLCV 详情浮窗（查价激活时显示）
+            // 自动避让手指的悬浮 OHLCV + 买卖成交详情浮窗（查价激活时显示）
             scrubbedCandle?.let { bar ->
                 val localIdx = (activeGlobalIdx - startIdx).coerceIn(0, visibleCandles.lastIndex)
                 val alignRight = localIdx < visibleCandles.size / 2
@@ -888,6 +986,7 @@ fun KlineChart(
                     prevClose = prevCandleClose,
                     upColor = upColor,
                     downColor = downColor,
+                    tradeMarker = if (drawTradeMarkers) tradeMarkers[activeGlobalIdx] else null,
                     modifier = Modifier
                         .align(if (alignRight) Alignment.TopEnd else Alignment.TopStart)
                         .padding(horizontal = 10.dp, vertical = 8.dp)
@@ -939,6 +1038,31 @@ fun KlineChart(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (hasAnyTradeMarkers) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .height(24.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (showTradeMarkers) BrandPrimary.copy(alpha = 0.14f) else colors.bgSurface)
+                            .border(
+                                width = 0.5.dp,
+                                color = if (showTradeMarkers) BrandPrimary.copy(alpha = 0.7f) else colors.hairline,
+                                shape = RoundedCornerShape(4.dp)
+                            )
+                            .clickable { showTradeMarkers = !showTradeMarkers }
+                            .padding(horizontal = 7.dp)
+                    ) {
+                        Text(
+                            text = "B/S",
+                            style = BadgeTextStyle.copy(
+                                fontSize = 10.sp,
+                                fontWeight = if (showTradeMarkers) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (showTradeMarkers) BrandPrimary else colors.textMuted
+                        )
+                    }
+                }
                 if (isZoomedOrPanned) {
                     ZoomMicroButton(
                         label = tr("最新", "Latest"),
@@ -1005,6 +1129,7 @@ private fun KlineCrosshairTooltip(
     prevClose: Double,
     upColor: Color,
     downColor: Color,
+    tradeMarker: CandleTradeMarker? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = FintechTheme.colors
@@ -1024,7 +1149,7 @@ private fun KlineCrosshairTooltip(
 
     Column(
         modifier = modifier
-            .width(136.dp)
+            .width(if (tradeMarker != null) 156.dp else 136.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(colors.bgSurface.copy(alpha = 0.94f))
             .border(0.5.dp, colors.hairline, RoundedCornerShape(6.dp))
@@ -1050,6 +1175,31 @@ private fun KlineCrosshairTooltip(
             TooltipMetricRow(tr("振幅", "Amp"), String.format(Locale.US, "%.2f%%", candle.amplitude), colors.textSecondary)
         }
         TooltipMetricRow(tr("成交", "Vol"), fmtVol(candle.volume), colors.textSecondary)
+        if (tradeMarker != null) {
+            FintechHairline()
+            if (tradeMarker.buyQuantity > 0 && tradeMarker.buyAvgPrice != null) {
+                TooltipMetricRow(
+                    label = tr("B 买入", "B Buy"),
+                    value = "${tradeMarker.buyQuantity}${tr("股", "")} @${fmtP(tradeMarker.buyAvgPrice)}",
+                    valueColor = upColor
+                )
+            }
+            if (tradeMarker.sellQuantity > 0 && tradeMarker.sellAvgPrice != null) {
+                TooltipMetricRow(
+                    label = tr("S 卖出", "S Sell"),
+                    value = "${tradeMarker.sellQuantity}${tr("股", "")} @${fmtP(tradeMarker.sellAvgPrice)}",
+                    valueColor = downColor
+                )
+            }
+            if (tradeMarker.sellQuantity > 0 && abs(tradeMarker.realizedPnl) >= 0.01) {
+                val pnlColor = if (tradeMarker.realizedPnl >= 0.0) upColor else downColor
+                TooltipMetricRow(
+                    label = tr("已实现", "P&L"),
+                    value = String.format(Locale.US, "%+.2f", tradeMarker.realizedPnl),
+                    valueColor = pnlColor
+                )
+            }
+        }
     }
 }
 

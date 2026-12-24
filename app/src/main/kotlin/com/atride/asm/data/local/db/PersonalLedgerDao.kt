@@ -58,6 +58,9 @@ interface PersonalLedgerDao {
     @Query("SELECT * FROM personal_trades WHERE accountId = :accountId ORDER BY createdAtEpochMs DESC LIMIT :limit")
     fun observeRecentTrades(accountId: String, limit: Int = 100): Flow<List<PersonalTradeEntity>>
 
+    @Query("SELECT * FROM personal_trades WHERE symbol = :symbol AND side IN ('BUY', 'SELL') ORDER BY tradeDate ASC, createdAtEpochMs ASC")
+    suspend fun findTradesBySymbol(symbol: String): List<PersonalTradeEntity>
+
     @Query("SELECT COALESCE(SUM(realizedPnl), 0.0) FROM personal_trades WHERE accountId = :accountId")
     fun observeTotalRealizedPnl(accountId: String): Flow<Double>
 

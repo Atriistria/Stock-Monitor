@@ -10,7 +10,9 @@ import com.atride.asm.core.model.StockAnnouncementDigest
 import com.atride.asm.core.model.StockAnnouncementItem
 import com.atride.asm.core.model.StockDecision
 import com.atride.asm.core.model.StockHoldingOverlay
+import com.atride.asm.core.model.StockTradeMark
 import com.atride.asm.core.model.TrendSeries
+import com.atride.asm.core.model.selectDefaultTradeAccountId
 import com.atride.asm.core.model.toHoldingOverlay
 import com.atride.asm.core.mvi.UiState
 
@@ -36,6 +38,7 @@ data class StockDetailUiState(
     val isWatched: Boolean = false,
     val heldPosition: PaperPosition? = null,
     val holdingOverlays: List<StockHoldingOverlay> = emptyList(),
+    val tradeMarks: List<StockTradeMark> = emptyList(),
     val selectedHoldingAccountId: String? = null,
     val selectedPeriod: ChartPeriod = ChartPeriod.DAILY,
     val selectedBottomSection: DetailBottomSection = DetailBottomSection.AI_DECISION,
@@ -66,4 +69,17 @@ data class StockDetailUiState(
             ?: holdingOverlays.firstOrNull()
             ?: heldPosition?.takeIf { it.quantity > 0 && it.averageCost > 0.0 }
                 ?.toHoldingOverlay(accountId = "default", accountName = "")
+
+    /** 当前 K 线画布要展示 B/S/T 买卖点标记的归属账户 ID（跟随当前持仓账户，清仓票则自动选默认交易账户） */
+    val activeTradeAccountId: String?
+        get() = activeHolding?.accountId
+            ?: selectedHoldingAccountId?.takeIf { id -> tradeMarks.any { it.accountId == id } }
+            ?: selectDefaultTradeAccountId(tradeMarks, preferredAccountId = selectedHoldingAccountId)
+
+    /** 过滤出当前激活账户的历史买卖记录 */
+    val activeTradeMarks: List<StockTradeMark>
+        get() {
+            val accId = activeTradeAccountId ?: return emptyList()
+            return tradeMarks.filter { it.accountId == accId }
+        }
 }

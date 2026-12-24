@@ -5,8 +5,11 @@ import com.atride.asm.core.model.AgentRunStatus
 import com.atride.asm.core.model.AnalysisTriggerType
 import com.atride.asm.core.model.DecisionValidationStatus
 import com.atride.asm.core.model.StockHoldingOverlay
+import com.atride.asm.core.model.StockTradeMark
 import com.atride.asm.core.model.orderHoldingOverlays
+import com.atride.asm.core.model.selectDefaultTradeAccountId
 import com.atride.asm.core.model.toHoldingOverlay
+import com.atride.asm.core.model.toStockTradeMark
 import com.atride.asm.core.mvi.BaseViewModel
 import com.atride.asm.core.network.ApiResult
 import com.atride.asm.data.repository.AgentRunExecutionResult
@@ -51,7 +54,9 @@ class StockDetailViewModel(
         when (intent) {
             is StockDetailUiIntent.Load -> bind(intent.symbol, intent.preferredPortfolioId)
             is StockDetailUiIntent.SelectHoldingAccount -> {
-                if (currentState.holdingOverlays.any { it.accountId == intent.accountId }) {
+                val hasAccount = currentState.holdingOverlays.any { it.accountId == intent.accountId } ||
+                    currentState.tradeMarks.any { it.accountId == intent.accountId }
+                if (hasAccount) {
                     setState { copy(selectedHoldingAccountId = intent.accountId) }
                 }
             }
@@ -255,6 +260,7 @@ class StockDetailViewModel(
                 error = null,
                 heldPosition = null,
                 holdingOverlays = emptyList(),
+                tradeMarks = emptyList(),
                 selectedHoldingAccountId = null,
                 selectedBottomSection = com.atride.asm.feature.detail.model.DetailBottomSection.AI_DECISION,
                 trendSeries = null,
@@ -337,12 +343,18 @@ class StockDetailViewModel(
         heldPositionJob?.cancel()
         heldPositionJob = viewModelScope.launch {
             val collected = mutableListOf<StockHoldingOverlay>()
+            val collectedTrades = mutableListOf<StockTradeMark>()
 
-            // 1. 个人实盘持仓（预留接口，零延迟本地读取）
+            // 1. 个人实盘持仓与历史买卖记录（零延迟本地 Room 读取）
             val personalHoldings = runCatching {
                 personalPositionProvider.getHoldingsForSymbol(symbol)
             }.getOrDefault(emptyList())
             collected += personalHoldings
+
+            val personalTrades = runCatching {
+                personalPositionProvider.getTradesForSymbol(symbol)
+            }.getOrDefault(emptyList())
+            collectedTrades += personalTrades
 
             fun publishIfCurrent(primaryPaperPos: com.atride.asm.core.model.PaperPosition? = currentState.heldPosition) {
                 if (currentState.symbol != symbol) return
@@ -363,23 +375,29 @@ class StockDetailViewModel(
                     collected
                 }
                 val ordered = orderHoldingOverlays(synced, preferredAccountId = preferredPortfolioId)
+                val distinctTrades = collectedTrades
+                    .distinctBy { "${it.accountType.name}:${it.accountId}:${it.id}" }
+                    .sortedBy { it.tradeDate }
                 val keepSelected = currentState.selectedHoldingAccountId?.takeIf { sel ->
-                    ordered.any { it.accountId == sel }
+                    ordered.any { it.accountId == sel } || distinctTrades.any { it.accountId == sel }
                 }
+                val fallbackSelected = ordered.firstOrNull()?.accountId
+                    ?: selectDefaultTradeAccountId(distinctTrades, preferredAccountId = preferredPortfolioId)
                 setState {
                     copy(
                         heldPosition = primaryPaperPos,
                         holdingOverlays = ordered,
-                        selectedHoldingAccountId = keepSelected ?: ordered.firstOrNull()?.accountId
+                        tradeMarks = distinctTrades,
+                        selectedHoldingAccountId = keepSelected ?: fallbackSelected
                     )
                 }
             }
 
-            if (collected.isNotEmpty()) {
+            if (collected.isNotEmpty() || collectedTrades.isNotEmpty()) {
                 publishIfCurrent()
             }
 
-            // 2. 模拟盘多策略账户查询（先查指定/默认账户快速首屏展示，再并发补全其余活跃账户）
+            // 2. 模拟盘多策略账户查询（同时拉取持仓成本与历史买卖成交记录，支持清仓复盘打点）
             val repo = paperTradingRepository ?: return@launch
             val firstRes = runCatching { repo.loadDashboard(preferredPortfolioId) }.getOrNull()
             if (firstRes !is ApiResult.Success) return@launch
@@ -393,6 +411,17 @@ class StockDetailViewModel(
                     accountId = firstDashboard.portfolio.id,
                     accountName = firstDashboard.portfolio.name
                 )
+            }
+            val firstTrades = firstDashboard.fills
+                .filter { it.symbol.equals(symbol, ignoreCase = true) }
+                .mapNotNull { fill ->
+                    fill.toStockTradeMark(
+                        accountId = firstDashboard.portfolio.id,
+                        accountName = firstDashboard.portfolio.name
+                    )
+                }
+            collectedTrades += firstTrades
+            if (primaryPaperPos != null || firstTrades.isNotEmpty()) {
                 publishIfCurrent(primaryPaperPos)
             }
 
@@ -406,11 +435,20 @@ class StockDetailViewModel(
                         val res = runCatching { repo.loadDashboard(pf.id) }.getOrNull()
                         if (res is ApiResult.Success) {
                             val pos = res.data.positions.firstOrNull { it.symbol == symbol && it.quantity > 0 }
-                            if (pos != null) {
-                                pos to pos.toHoldingOverlay(
-                                    accountId = res.data.portfolio.id,
-                                    accountName = res.data.portfolio.name
-                                )
+                            val overlay = pos?.toHoldingOverlay(
+                                accountId = res.data.portfolio.id,
+                                accountName = res.data.portfolio.name
+                            )
+                            val fills = res.data.fills
+                                .filter { it.symbol.equals(symbol, ignoreCase = true) }
+                                .mapNotNull { fill ->
+                                    fill.toStockTradeMark(
+                                        accountId = res.data.portfolio.id,
+                                        accountName = res.data.portfolio.name
+                                    )
+                                }
+                            if (pos != null || fills.isNotEmpty()) {
+                                Triple(pos, overlay, fills)
                             } else {
                                 null
                             }
@@ -423,9 +461,10 @@ class StockDetailViewModel(
 
             if (otherMatches.isNotEmpty()) {
                 if (primaryPaperPos == null) {
-                    primaryPaperPos = otherMatches.first().first
+                    primaryPaperPos = otherMatches.firstNotNullOfOrNull { it.first }
                 }
-                collected += otherMatches.map { it.second }
+                collected += otherMatches.mapNotNull { it.second }
+                collectedTrades += otherMatches.flatMap { it.third }
                 publishIfCurrent(primaryPaperPos)
             }
         }

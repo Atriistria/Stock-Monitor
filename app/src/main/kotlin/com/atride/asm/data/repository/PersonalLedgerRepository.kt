@@ -1,6 +1,7 @@
 package com.atride.asm.data.repository
 
 import com.atride.asm.core.model.DEFAULT_PERSONAL_ACCOUNT_ID
+import com.atride.asm.core.model.HoldingAccountType
 import com.atride.asm.core.model.LedgerImportMode
 import com.atride.asm.core.model.MarketType
 import com.atride.asm.core.model.PersonalAccount
@@ -11,6 +12,8 @@ import com.atride.asm.core.model.PersonalTradeRecord
 import com.atride.asm.core.model.PersonalTradeSide
 import com.atride.asm.core.model.StockHoldingOverlay
 import com.atride.asm.core.model.StockSearchCandidate
+import com.atride.asm.core.model.StockTradeMark
+import com.atride.asm.core.model.TradeMarkerSide
 import com.atride.asm.core.model.toLiveHoldingOverlay
 import com.atride.asm.core.network.ApiResult
 import com.atride.asm.core.network.SecIdResolver
@@ -436,6 +439,40 @@ class RoomPersonalPositionProvider(
                 val unlocked = PersonalLedgerCalculator.unlockTPlusOneIfNeeded(entity.toDomain())
                 val accName = accountNames[entity.accountId]?.takeIf { it.isNotBlank() } ?: "我的实盘"
                 unlocked.toLiveHoldingOverlay(accountName = accName)
+            }
+        }
+
+    override suspend fun getTradesForSymbol(symbol: String): List<StockTradeMark> =
+        withContext(Dispatchers.IO) {
+            val clean = symbol.trim().uppercase()
+            if (clean.isBlank()) return@withContext emptyList()
+            val trades = dao.findTradesBySymbol(clean)
+            if (trades.isEmpty()) return@withContext emptyList()
+
+            val accountNames = dao.listAllAccounts().associate { it.id to it.name }
+            trades.mapNotNull { entity ->
+                val side = when (entity.side.uppercase()) {
+                    PersonalTradeSide.BUY.name -> TradeMarkerSide.BUY
+                    PersonalTradeSide.SELL.name -> TradeMarkerSide.SELL
+                    else -> null
+                } ?: return@mapNotNull null
+                val cleanDate = entity.tradeDate.trim().take(10)
+                if (cleanDate.length < 10 || entity.quantity <= 0 || !entity.price.isFinite() || entity.price <= 0.0) {
+                    return@mapNotNull null
+                }
+                val accName = accountNames[entity.accountId]?.takeIf { it.isNotBlank() } ?: "我的实盘"
+                StockTradeMark(
+                    id = entity.id,
+                    accountId = entity.accountId,
+                    accountName = accName,
+                    accountType = HoldingAccountType.PERSONAL_LIVE,
+                    symbol = entity.symbol,
+                    side = side,
+                    tradeDate = cleanDate,
+                    fillPrice = entity.price,
+                    quantity = entity.quantity,
+                    realizedPnl = entity.realizedPnl
+                )
             }
         }
 }

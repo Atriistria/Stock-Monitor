@@ -68,7 +68,10 @@ import com.atride.asm.core.model.Stock
 import com.atride.asm.core.model.StockAnnouncementDigest
 import com.atride.asm.core.model.StockAnnouncementItem
 import com.atride.asm.core.model.StockDecision
+import com.atride.asm.core.model.TradeCandleMatchMode
+import com.atride.asm.core.model.TradeMarkerSide
 import com.atride.asm.core.model.TrendPoint
+import com.atride.asm.core.model.aggregateTradeMarkersForCandles
 import com.atride.asm.feature.detail.StockDetailViewModel
 import com.atride.asm.feature.detail.analysis.KlineStructureAnalyzer
 import com.atride.asm.feature.detail.model.ChartPeriod
@@ -415,6 +418,18 @@ private fun StockDetailBody(
     }
     val drawStructureGuidesOnChart =
         state.selectedBottomSection == DetailBottomSection.KLINE_GUIDE && showStructureOverlay
+    val klineTradeMarkers = remember(state.candles, state.activeTradeMarks, state.selectedPeriod) {
+        val matchMode = when (state.selectedPeriod) {
+            ChartPeriod.WEEKLY -> TradeCandleMatchMode.WEEKLY
+            ChartPeriod.MONTHLY -> TradeCandleMatchMode.MONTHLY
+            else -> TradeCandleMatchMode.DAILY
+        }
+        aggregateTradeMarkersForCandles(
+            candles = state.candles,
+            trades = state.activeTradeMarks,
+            mode = matchMode
+        )
+    }
 
     val chartAndQuoteSection: @Composable () -> Unit = {
         // 1. Hero 报价区（Edge-to-Edge 无边框 34.sp tnum 价格 + 实时联动 HUD）
@@ -633,6 +648,85 @@ private fun StockDetailBody(
             FintechHairline()
         }
 
+        // 2C. 若当前已清仓但存在历史买卖成交记录，提供极简一行复盘切换条（支持多账户切换查看 B/S 点）
+        if (activeHolding == null && state.tradeMarks.isNotEmpty()) {
+            val tradeAccounts = remember(state.tradeMarks) {
+                state.tradeMarks.groupBy { it.accountId }.values.map { list ->
+                    val first = list.first()
+                    Triple(first.accountId, first.accountName, first.isLive)
+                }
+            }
+            val selectedTradeAccId = state.activeTradeAccountId
+            val activeMarks = state.activeTradeMarks
+            val buyCnt = activeMarks.count { it.side == TradeMarkerSide.BUY }
+            val sellCnt = activeMarks.count { it.side == TradeMarkerSide.SELL }
+            val activeAcc = tradeAccounts.firstOrNull { it.first == selectedTradeAccId } ?: tradeAccounts.firstOrNull()
+            if (activeAcc != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.bgSurface)
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = tr("历史买卖点", "Trade Marks"),
+                            style = BadgeTextStyle.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                            color = colors.textSecondary
+                        )
+                        if (tradeAccounts.size == 1) {
+                            Text(
+                                text = activeAcc.second.ifBlank {
+                                    if (activeAcc.third) tr("个人实盘", "Live") else tr("模拟账户", "Paper")
+                                },
+                                style = CodeTextStyle.copy(fontSize = 10.5.sp),
+                                color = colors.textPrimary,
+                                maxLines = 1
+                            )
+                        } else {
+                            tradeAccounts.forEach { (accId, accName, isLiveAcc) ->
+                                val selected = accId == selectedTradeAccId
+                                val chipAccent = if (isLiveAcc) BrandPrimary else WarningAmber
+                                Text(
+                                    text = accName.ifBlank { if (isLiveAcc) tr("个人实盘", "Live") else tr("模拟账户", "Paper") },
+                                    style = CodeTextStyle.copy(
+                                        fontSize = 10.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                    ),
+                                    color = if (selected) chipAccent else colors.textSecondary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(if (selected) chipAccent.copy(alpha = 0.16f) else Color.Transparent)
+                                        .border(
+                                            width = 0.5.dp,
+                                            color = if (selected) chipAccent.copy(alpha = 0.65f) else colors.hairline,
+                                            shape = RoundedCornerShape(4.dp)
+                                        )
+                                        .clickable { onIntent(StockDetailUiIntent.SelectHoldingAccount(accId)) }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = tr("${buyCnt}买 ${sellCnt}卖", "${buyCnt}B ${sellCnt}S"),
+                        style = CodeTextStyle.copy(fontSize = 10.5.sp),
+                        color = colors.textMuted
+                    )
+                }
+                FintechHairline()
+            }
+        }
+
         // 3. 36.dp 无边框周期切换条（16.dp × 2.dp 圆角下划线，绝不用 FilterChip）
         val pTimeline = stringResource(R.string.detail_period_timeline)
         val pFiveDay = stringResource(R.string.detail_period_five_day)
@@ -740,6 +834,7 @@ private fun StockDetailBody(
                             supportPrice = klineStructureReport?.supportPrice,
                             resistancePrice = klineStructureReport?.resistancePrice,
                             showStructureOverlay = drawStructureGuidesOnChart,
+                            tradeMarkers = klineTradeMarkers,
                             onScrubCandleChange = { scrubCandle = it },
                             modifier = Modifier.fillMaxSize()
                         )
