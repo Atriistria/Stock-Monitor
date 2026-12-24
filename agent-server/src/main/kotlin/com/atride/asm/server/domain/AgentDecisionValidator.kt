@@ -475,11 +475,20 @@ object AgentDecisionValidator {
             )
         }
 
+        val resolvedSummary = root["summary"].str()?.takeIf { it.isNotBlank() }
+            ?: root["conclusion"].str()?.takeIf { it.isNotBlank() }
+            ?: root["rationale"].str()?.takeIf { it.isNotBlank() }
+            ?: root["reason"].str()?.takeIf { it.isNotBlank() }
+            ?: root["thesis"].str()?.takeIf { it.isNotBlank() }
+            ?: root["overview"].str()?.takeIf { it.isNotBlank() }
+            ?: root["analysis"].str()?.takeIf { it.isNotBlank() }
+            ?: evidence?.supporting?.firstOrNull()?.takeIf { it.isNotBlank() }
+
         return RawAgentDecisionJson(
             symbol = root["symbol"].str(),
             decisionDate = root["decisionDate"].str(),
             action = root["action"].str(),
-            summary = root["summary"].str(),
+            summary = resolvedSummary,
             timeHorizonTradingDays = horizon,
             referencePrice = root["referencePrice"].dbl(),
             entryPlan = entryPlan,

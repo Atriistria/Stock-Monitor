@@ -58,8 +58,8 @@ object PromptProfileRegistry {
                 displayName = "量化多因子型（纯规则）",
                 promptVersion = "QUANT_MF_V1_2026_12",
                 strategyVersion = "STRATEGY_QUANT_MF_V1",
-                discoverySystemPrompt = "",
-                researchSystemPrompt = ""
+                discoverySystemPrompt = STRUCTURED_BALANCED_DISCOVERY_PROMPT,
+                researchSystemPrompt = STRUCTURED_BALANCED_RESEARCH_PROMPT
             )
         }
     }

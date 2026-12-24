@@ -1263,6 +1263,12 @@ class PaperTradingRepository(
     // -------------------------------------------------------------------------
 
     private fun findActivePortfolioConn(conn: Connection): PaperPortfolioRecord? {
+        // 默认活跃账户优先选择非量化主 AI 账户，避免新建纯规则量化对照账户后把单股 AI 研究误路由至量化账户
+        conn.prepareStatement(
+            "SELECT * FROM paper_portfolios WHERE status = 'ACTIVE' AND prompt_profile_id <> 'QUANT_MULTIFACTOR' ORDER BY created_at ASC LIMIT 1"
+        ).use { ps ->
+            ps.executeQuery().use { rs -> if (rs.next()) return rs.toPortfolio() }
+        }
         conn.prepareStatement(
             "SELECT * FROM paper_portfolios WHERE status = 'ACTIVE' ORDER BY created_at DESC LIMIT 1"
         ).use { ps ->

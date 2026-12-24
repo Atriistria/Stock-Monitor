@@ -327,7 +327,7 @@ class StockResearchAgentRunner(
         )
 
         val resolvedProfile = resolveProfileForPortfolio(run.portfolioId)
-        val activeSystemPrompt = resolvedProfile?.researchSystemPrompt ?: AGENT_SYSTEM_PROMPT
+        val activeSystemPrompt = resolvedProfile?.researchSystemPrompt?.takeIf { it.isNotBlank() } ?: AGENT_SYSTEM_PROMPT
 
         val toolRegistry = StockResearchToolFactory.createToolRegistry(
             context = toolCtx,
@@ -606,7 +606,14 @@ class StockResearchAgentRunner(
         appendLine("- portfolioId: ${run.portfolioId ?: "default"}")
         appendLine("- strategyVersion: ${run.strategyVersion}")
         appendLine("- promptVersion: ${run.promptVersion}")
-        appendLine("- analysisScope: 技术面 + 公司公告排雷（可调用 `get_announcements`；仍无完整财报财务细节与实时新闻）")
+        val hithinkOn = hithinkService?.isEnabled() == true
+        appendLine(
+            if (hithinkOn) {
+                "- analysisScope: 技术面 + 公司公告排雷 + 同花顺基本面/估值增强（可调用 `get_announcements` 与 `get_hithink_fundamentals`）"
+            } else {
+                "- analysisScope: 技术面 + 公司公告排雷（可调用 `get_announcements`；仍无完整财报财务细节与实时新闻）"
+            }
+        )
         val latestReview = resolveLatestReviewForPortfolio(run.portfolioId)
         val activeRules = latestReview?.nextSessionRules?.filter { it.isNotBlank() }?.take(3).orEmpty()
         if (activeRules.isNotEmpty()) {
@@ -621,7 +628,13 @@ class StockResearchAgentRunner(
         appendLine("【任务目标】")
         appendLine("请自主调用注册给你的只读工具研究该股票在 ${run.tradeDate} 收盘后的真实市场数据、近期公告风险与你所在账户的状态：")
         appendLine("1. 必须先调用 `get_market_snapshot` 核实原始未复权收盘价与交易状态；若缺失或停牌直接输出 `INSUFFICIENT_DATA`；")
-        appendLine("2. 之后完全由你自主决定分析方法与要调用的工具（`get_technical_indicators`、`get_daily_bars`、`get_benchmark_context`、`get_announcements`、`get_paper_position`、`get_portfolio_summary`、`get_decision_history`、`get_performance_feedback`、`get_strategy_config`）；准备给出 BUY 或评估持仓风控前建议调用 `get_announcements` 排查近 14 日立案/退市/减持/预亏公告及财报窗口；")
+        appendLine(
+            if (hithinkService?.isEnabled() == true) {
+                "2. 之后完全由你自主决定分析方法与要调用的工具（`get_technical_indicators`、`get_daily_bars`、`get_benchmark_context`、`get_announcements`、`get_hithink_fundamentals`、`get_paper_position`、`get_portfolio_summary`、`get_decision_history`、`get_performance_feedback`、`get_strategy_config`）；准备给出 BUY 或评估持仓风控前建议调用 `get_announcements` 排查近 14 日立案/退市/减持/预亏公告，并可按需调用 `get_hithink_fundamentals` 核查标准估值、最新季报与异动原因；"
+            } else {
+                "2. 之后完全由你自主决定分析方法与要调用的工具（`get_technical_indicators`、`get_daily_bars`、`get_benchmark_context`、`get_announcements`、`get_paper_position`、`get_portfolio_summary`、`get_decision_history`、`get_performance_feedback`、`get_strategy_config`）；准备给出 BUY 或评估持仓风控前建议调用 `get_announcements` 排查近 14 日立案/退市/减持/预亏公告及财报窗口；"
+            }
+        )
         appendLine("3. 收集足够信息后停止工具调用，直接输出严格符合 Schema 的 JSON 决策对象。")
     }
 

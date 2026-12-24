@@ -170,4 +170,33 @@ class QuantArenaIntegrationTest {
         assertTrue(runs.isNotEmpty())
         assertTrue("Quant runs must consume 0 tokens", runs.all { it.totalTokens == 0 && it.costEstimateCny == 0.0 })
     }
+
+    @Test
+    fun `creating quant portfolio does not hijack default active AI portfolio or blank system prompt`() {
+        val dir = File(System.getProperty("java.io.tmpdir"), "asm_quant_def_${UUID.randomUUID().toString().take(8)}")
+        dir.mkdirs()
+        val repo = SqliteAgentRepository(File(dir, "agent").absolutePath)
+        val paperRepo = PaperTradingRepository(repo)
+
+        val aiPf = paperRepo.createPortfolio(
+            name = "主 AI 账户",
+            initialCash = 50_000.0,
+            promptProfileId = PromptProfileId.AUTONOMOUS_FREE
+        )
+        val quantPf = paperRepo.createPortfolio(
+            name = "量化对照账户",
+            initialCash = 50_000.0,
+            promptProfileId = PromptProfileId.QUANT_MULTIFACTOR
+        )
+
+        // Default active portfolio must remain the AI portfolio, never hijacked by newer quant portfolio
+        val active = paperRepo.getOrCreateActivePortfolio()
+        assertEquals(aiPf.id, active.id)
+        assertTrue(active.id != quantPf.id)
+
+        // Even resolving QUANT_MULTIFACTOR prompt directly must never return an empty researchSystemPrompt
+        val quantResolved = com.atride.asm.server.agent.PromptProfileRegistry.resolve(PromptProfileId.QUANT_MULTIFACTOR)
+        assertTrue(quantResolved.researchSystemPrompt.isNotBlank())
+        assertTrue(quantResolved.researchSystemPrompt.contains("\"summary\""))
+    }
 }

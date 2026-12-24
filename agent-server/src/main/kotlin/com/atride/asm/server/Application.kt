@@ -236,7 +236,10 @@ fun main() {
         announcementService = announcementRadarService,
         hithinkService = hithinkService,
         onValidatedDecision = { decision, pfId ->
-            paperTradingEngine.onDecisionGeneratedAndAutoExecute(decision, pfId)
+            val targetPf = if (!pfId.isNullOrBlank()) paperRepo.getPortfolio(pfId) else paperTradingEngine.getOrCreateActivePortfolio()
+            if (targetPf != null && !targetPf.promptProfileId.isQuantRuleBased) {
+                paperTradingEngine.onDecisionGeneratedAndAutoExecute(decision, targetPf.id)
+            }
         }
     )
 
