@@ -759,9 +759,9 @@ class AutonomousTradingCoordinator(
             )
             paperRepo.saveAutonomousCycle(researching)
 
-            // 等待全部个股深度研究任务完成（最长等待 240 秒）
+            // 等待全部个股深度研究任务完成（多策略 + 8臂影子实验组在 thinking=max 下并发排队，给足 15 分钟汇总超时避免误标 FAILED）
             val allRunIds = runIdBySymbol.values.toList()
-            val deadlineMs = System.currentTimeMillis() + 240_000L
+            val deadlineMs = System.currentTimeMillis() + 900_000L
             while (System.currentTimeMillis() < deadlineMs) {
                 val activeCount = allRunIds.count { id ->
                     val st = agentRepo.getRun(id)?.status

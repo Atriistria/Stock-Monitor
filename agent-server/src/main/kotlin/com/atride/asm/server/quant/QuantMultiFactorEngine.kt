@@ -89,7 +89,8 @@ object QuantMultiFactorEngine {
         val investable = MarketUniverseScreener.filterInvestable(
             raw = universe,
             heldSymbols = heldSymbols,
-            singleOrderBudget = singleSlotBudget * 1.15,
+            // 严格与实际单票下单预算对齐（预留 2% 滑点与佣金余量，严禁 1.15 倍虚高放行导致下单时 REJECTED_RISK）
+            singleOrderBudget = (singleSlotBudget * 0.98).coerceAtLeast(0.0),
             minCommissionCny = minCommissionCny,
             excludeLimitDown = true
         )
@@ -157,11 +158,12 @@ object QuantMultiFactorEngine {
     }
 
     /**
-     * 对候选池 + 当前持仓做横截面百分位多因子打分。
+     * 对候选池 + 当前持仓做横截面百分位多因子打分（支持按大盘市场环境自适应切换防御/进攻权重）。
      */
     fun scoreCandidates(
         inputs: List<QuantFactorInput>,
-        hithinkEnabled: Boolean
+        hithinkEnabled: Boolean,
+        regime: MarketRegimeLevel = MarketRegimeLevel.RANGE_ROTATION
     ): List<QuantScoredCandidate> {
         if (inputs.isEmpty()) return emptyList()
 
@@ -261,19 +263,35 @@ object QuantMultiFactorEngine {
                 vrScore + turnScore
             }
 
-            // 5. 估值原始分（严守 null 语义：亏损/负PE/异常PE视为 null，绝不补 0）
+            // 5. 估值原始分：仅“真实缺失(null)”时保留 null 重归权；
+            //    若已明确观测到亏损(PE<=0)或超高估值(PE>80)，必须给予明确低分而非置 null 免费把权重分给动量！
             val pe = input.hithinkValuation?.peTtm ?: input.peDynamic
             val pb = input.hithinkValuation?.pbMrq ?: input.pb
             val pcf = input.hithinkValuation?.pcfTtm
             val valParts = mutableListOf<Double>()
-            if (pe != null && pe in 3.0..80.0) {
-                valParts += (1.0 / pe) * 20.0
+            if (pe != null) {
+                valParts += when {
+                    pe <= 0.0 -> -0.50
+                    pe < 3.0 -> 0.15
+                    pe <= 80.0 -> (1.0 / pe) * 20.0
+                    else -> (1.0 / pe.coerceAtMost(300.0)) * 20.0
+                }
             }
-            if (pb != null && pb in 0.3..15.0) {
-                valParts += (1.0 / pb) * 2.0
+            if (pb != null) {
+                valParts += when {
+                    pb <= 0.0 -> -0.50
+                    pb < 0.3 -> 0.15
+                    pb <= 15.0 -> (1.0 / pb) * 2.0
+                    else -> (1.0 / pb.coerceAtMost(50.0)) * 2.0
+                }
             }
-            if (pcf != null && pcf in 2.0..60.0) {
-                valParts += (1.0 / pcf) * 15.0
+            if (pcf != null) {
+                valParts += when {
+                    pcf <= 0.0 -> -0.30
+                    pcf < 2.0 -> 0.15
+                    pcf <= 60.0 -> (1.0 / pcf) * 15.0
+                    else -> (1.0 / pcf.coerceAtMost(200.0)) * 15.0
+                }
             }
             val valuationRaw = if (valParts.isNotEmpty()) valParts.average() else null
 
@@ -353,8 +371,19 @@ object QuantMultiFactorEngine {
             val sSent = sentPct[sym]
 
             val useEnhancedWeights = hithinkEnabled && (sQual != null || sSent != null || row.input.hithinkValuation != null)
-            val weighted = if (useEnhancedWeights) {
-                listOf(
+            val isDefensiveRegime = regime == MarketRegimeLevel.WEAK_DEFENSIVE ||
+                regime == MarketRegimeLevel.EXTREME_RISK_OFF
+            val weighted = when {
+                useEnhancedWeights && isDefensiveRegime -> listOf(
+                    sLowVol to 0.24,
+                    sVal to 0.22,
+                    sQual to 0.16,
+                    sTrend to 0.16,
+                    sMom to 0.10,
+                    sVp to 0.08,
+                    sSent to 0.04
+                )
+                useEnhancedWeights -> listOf(
                     sTrend to 0.22,
                     sMom to 0.18,
                     sLowVol to 0.14,
@@ -363,8 +392,14 @@ object QuantMultiFactorEngine {
                     sQual to 0.12,
                     sSent to 0.08
                 )
-            } else {
-                listOf(
+                isDefensiveRegime -> listOf(
+                    sLowVol to 0.30,
+                    sVal to 0.26,
+                    sTrend to 0.20,
+                    sMom to 0.12,
+                    sVp to 0.12
+                )
+                else -> listOf(
                     sTrend to 0.28,
                     sMom to 0.24,
                     sLowVol to 0.18,
@@ -552,10 +587,24 @@ object QuantMultiFactorEngine {
         }
 
         val heldSet = positions.map { it.symbol }.toSet()
+        val isDefensiveRegime = regimeBudget.regime == MarketRegimeLevel.WEAK_DEFENSIVE ||
+            regimeBudget.regime == MarketRegimeLevel.EXTREME_RISK_OFF
         val eligibleNewCandidates = scoredPool.filter { cand ->
+            val vol20 = cand.breakdown.vol20dPct
+            val ret5 = cand.breakdown.return5dPct
+            val lowVolScore = cand.breakdown.lowVolScore
+            val highVolOrSpikeBlocked = if (isDefensiveRegime) {
+                (vol20 != null && vol20 > 4.5) ||
+                    (lowVolScore != null && lowVolScore < 25.0) ||
+                    (ret5 != null && ret5 > 12.0)
+            } else {
+                (vol20 != null && vol20 > 6.5) ||
+                    (ret5 != null && ret5 > 18.0)
+            }
             cand.input.symbol !in heldSet &&
                 cand.input.announcementRiskLevel != AnnouncementRiskLevel.FATAL &&
-                !cand.input.isLimitBreakToday
+                !cand.input.isLimitBreakToday &&
+                !highVolOrSpikeBlocked
         }
 
         // 3. 低换手轮动替换（最多置换 1 只，需同时满足：满仓/超目标 && 持仓 >= minHoldTradingDays && 分差 >= rotationScoreGap）
@@ -618,11 +667,33 @@ object QuantMultiFactorEngine {
         val remainingExposureRoom = (regimeBudget.targetTotalExposure - currentExposure).coerceAtLeast(0.0)
 
         if (openSlots > 0 && remainingExposureRoom >= 0.08) {
+            // 按单槽实际可用预算先过滤买不起 1 个交易单位的高价股，避免占位后被风控 REJECTED_RISK 浪费名额
+            val maxSlotRatio = minOf(
+                regimeBudget.singlePositionRatio,
+                remainingExposureRoom / openSlots.coerceAtLeast(1)
+            ).coerceIn(0.10, 0.30)
+            val estSlotBudgetCny = totalAsset * maxSlotRatio * 0.995
+
+            fun isAffordableForSlot(cand: QuantScoredCandidate): Boolean {
+                if (totalAsset <= 0.0 || cand.input.rawPrice <= 0.0) return false
+                val estFill = AShareTradingRules.round2(cand.input.rawPrice * 1.001)
+                val maxShares = AShareTradingRules.computeMaxAffordableBuyShares(
+                    allowedTotalBudgetCny = estSlotBudgetCny,
+                    estimatedFillPrice = estFill,
+                    symbol = cand.input.symbol,
+                    feeConfig = com.atride.asm.server.domain.FeeAndSlippageConfig()
+                )
+                return maxShares > 0
+            }
+
             val pickedBuys = LinkedHashMap<String, QuantScoredCandidate>()
-            rotatedInCandidates.forEach { pickedBuys[it.input.symbol] = it }
+            rotatedInCandidates
+                .filter(::isAffordableForSlot)
+                .forEach { pickedBuys[it.input.symbol] = it }
             for (cand in eligibleNewCandidates) {
                 if (pickedBuys.size >= openSlots) break
                 if (cand.totalScore < MIN_BUY_SCORE) break
+                if (!isAffordableForSlot(cand)) continue
                 pickedBuys.putIfAbsent(cand.input.symbol, cand)
             }
 

@@ -121,7 +121,11 @@ class QuantPortfolioRunner(
                 val t0 = System.currentTimeMillis()
                 val universe = marketGateway.fetchActiveAShareUniverse(minTurnoverYi = 0.8)
                 val totalAsset = portfolio.totalAsset.coerceAtLeast(portfolio.initialCash)
-                val slotBudget = totalAsset * regimeBudget.singlePositionRatio.coerceAtLeast(0.15)
+                val perSlotRatio = minOf(
+                    regimeBudget.singlePositionRatio,
+                    regimeBudget.targetTotalExposure / regimeBudget.targetHoldingCount.coerceAtLeast(1)
+                ).coerceIn(0.10, 0.30)
+                val slotBudget = totalAsset * perSlotRatio
                 val picked = QuantMultiFactorEngine.preselectCandidates(
                     universe = universe,
                     heldSymbols = heldSet,
@@ -250,7 +254,11 @@ class QuantPortfolioRunner(
             )
 
             // 6. 首轮快评 -> 对持仓 + Top 15 候选补充同花顺季报（7天H2缓存）与巨潮公告排雷，再做终评
-            val preliminary = QuantMultiFactorEngine.scoreCandidates(baseInputs, hithinkEnabled = hithinkActive)
+            val preliminary = QuantMultiFactorEngine.scoreCandidates(
+                inputs = baseInputs,
+                hithinkEnabled = hithinkActive,
+                regime = regimeLevel
+            )
             val finalistSymbols = (holdingSymbols + preliminary.take(15).map { it.input.symbol }).distinct().toSet()
 
             val financialsBySymbol = if (hithinkActive && finalistSymbols.isNotEmpty()) {
@@ -289,7 +297,11 @@ class QuantPortfolioRunner(
                 )
             }
 
-            val finalScored = QuantMultiFactorEngine.scoreCandidates(enrichedInputs, hithinkEnabled = hithinkActive)
+            val finalScored = QuantMultiFactorEngine.scoreCandidates(
+                inputs = enrichedInputs,
+                hithinkEnabled = hithinkActive,
+                regime = regimeLevel
+            )
             val topPreview = finalScored.take(3).joinToString(" / ") { "${it.input.stockName}(${it.totalScore})" }
             trace("quant_multifactor_score", "pool=${finalScored.size}, enhanced=$hithinkActive", "终评完成 Top3: $topPreview")
 
@@ -439,7 +451,11 @@ class QuantPortfolioRunner(
                 barsRaw = rawBars
             )
         }
-        val scored = QuantMultiFactorEngine.scoreCandidates(inputs, hithinkEnabled = false)
+        val scored = QuantMultiFactorEngine.scoreCandidates(
+            inputs = inputs,
+            hithinkEnabled = false,
+            regime = regimeBudget.regime
+        )
         val plans = QuantMultiFactorEngine.buildCyclePlan(
             positions = positions,
             scoredPool = scored,

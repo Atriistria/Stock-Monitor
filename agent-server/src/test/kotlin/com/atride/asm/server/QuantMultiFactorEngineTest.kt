@@ -214,4 +214,56 @@ class QuantMultiFactorEngineTest {
         )
         assertTrue(plans.isEmpty())
     }
+
+    @Test
+    fun `overvalued or loss-making PE is penalized instead of getting free null reweight boost`() {
+        val bars = buildTrendBars(startPrice = 20.0, dailyStep = 0.08, noiseAmp = 0.05)
+        val scored = QuantMultiFactorEngine.scoreCandidates(
+            inputs = listOf(
+                QuantFactorInput("600111", "合理估值股", "1.600111", bars.last().close, 1.0, 3.0, 2.5, peDynamic = 18.0, pb = 2.0, marketCapYi = 150.0, barsQfq = bars),
+                QuantFactorInput("301316", "超高估值股", "0.301316", bars.last().close, 1.0, 3.0, 2.5, peDynamic = 180.0, pb = 18.0, marketCapYi = 150.0, barsQfq = bars),
+                QuantFactorInput("301317", "亏损负PE股", "0.301317", bars.last().close, 1.0, 3.0, 2.5, peDynamic = -25.0, pb = 6.0, marketCapYi = 150.0, barsQfq = bars)
+            ),
+            hithinkEnabled = false,
+            regime = MarketRegimeLevel.WEAK_DEFENSIVE
+        )
+        val bySym = scored.associateBy { it.input.symbol }
+        assertTrue((bySym["600111"]!!.breakdown.valuationScore ?: 0.0) > (bySym["301316"]!!.breakdown.valuationScore ?: 100.0))
+        assertTrue((bySym["301316"]!!.breakdown.valuationScore ?: 0.0) > (bySym["301317"]!!.breakdown.valuationScore ?: 100.0))
+        assertEquals("600111", scored.first().input.symbol)
+    }
+
+    @Test
+    fun `weak defensive regime blocks high-vol spike chase and skips unaffordable high-price stocks`() {
+        val steadyBars = buildTrendBars(startPrice = 15.0, dailyStep = 0.04, noiseAmp = 0.03)
+        // 模拟慧博云通类 20cm 高波动冲顶股：大振幅 + 近5日急涨
+        val spikeBars = buildTrendBars(startPrice = 30.0, dailyStep = 0.15, noiseAmp = 1.9).mapIndexed { i, b ->
+            if (i >= 65) b.copy(close = b.close * (1.0 + (i - 64) * 0.045)) else b
+        }
+
+        val scored = QuantMultiFactorEngine.scoreCandidates(
+            inputs = listOf(
+                QuantFactorInput("301316", "高波急涨股", "0.301316", 56.0, 4.5, 6.0, 9.0, peDynamic = 150.0, pb = 9.0, marketCapYi = 120.0, barsQfq = spikeBars),
+                QuantFactorInput("603667", "超预算高价股", "1.603667", 64.09, 1.2, 5.0, 3.0, peDynamic = 16.0, pb = 2.0, marketCapYi = 150.0, barsQfq = steadyBars),
+                QuantFactorInput("600036", "稳健可买股", "1.600036", 35.0, 0.8, 8.0, 2.0, peDynamic = 10.0, pb = 1.2, marketCapYi = 500.0, barsQfq = steadyBars)
+            ),
+            hithinkEnabled = false,
+            regime = MarketRegimeLevel.WEAK_DEFENSIVE
+        )
+
+        val plans = QuantMultiFactorEngine.buildCyclePlan(
+            positions = emptyList(),
+            scoredPool = scored,
+            regimeBudget = QuantMultiFactorEngine.resolveRegimeBudget(MarketRegimeLevel.WEAK_DEFENSIVE), // 50k * 12.5% = 6,250 -> 64.09买不起100股
+            quantConfig = QuantStrategyConfig.forPreset(QuantStrategyPreset.RESPONSIVE),
+            tradeDate = LocalDate.of(2026, 12, 25),
+            holdingsOnly = false,
+            totalAsset = 50_000.0
+        )
+
+        val buySymbols = plans.filter { it.action == DecisionAction.BUY }.map { it.symbol }
+        assertTrue("高波急涨股在弱势防守下必须被过滤", "301316" !in buySymbols)
+        assertTrue("超单槽预算高价股必须跳过不浪费名额", "603667" !in buySymbols)
+        assertEquals(listOf("600036"), buySymbols)
+    }
 }
