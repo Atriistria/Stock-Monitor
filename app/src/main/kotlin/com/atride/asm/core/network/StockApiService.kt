@@ -36,8 +36,10 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import java.io.File
+import java.nio.charset.Charset
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -98,56 +100,96 @@ class StockApiServiceImpl(
             MarketType.US_SHARE -> "100.SPX,100.NDX"
         }
         return runSafe {
-            val response = fetchEastmoneyListWithMirrorFallback(
-                urls = EASTMONEY_BATCH_URLS,
-                configure = {
-                    parameter("fltt", 2)
-                    parameter("invt", 2)
-                    parameter("fields", "f2,f3,f4,f6,f12,f13,f14,f18,f104,f105,f106,f124")
-                    parameter("secids", secIds)
+            val emResult = runCatching {
+                val response = fetchEastmoneyListWithMirrorFallback(
+                    urls = EASTMONEY_BATCH_URLS,
+                    configure = {
+                        parameter("fltt", 2)
+                        parameter("invt", 2)
+                        parameter("fields", "f2,f3,f4,f6,f12,f13,f14,f18,f104,f105,f106,f124")
+                        parameter("secids", secIds)
+                    }
+                )
+                val diff = response.data?.diff.orEmpty()
+                if (diff.isEmpty()) error("东财指数行情为空")
+                val indices = diff.map { it.toMarketIndex() }
+                val latestTime = diff.maxOfOrNull { it.f124.asLongOrZero() }?.let(::formatEpochSeconds).orEmpty()
+
+                val mainBoards = if (marketType == MarketType.A_SHARE) {
+                    diff.filter { it.f12 == "000001" || it.f12 == "399001" }
+                } else {
+                    diff
                 }
-            )
 
-            val diff = response.data?.diff.orEmpty()
-            val indices = diff.map { it.toMarketIndex() }
-            val latestTime = diff.maxOfOrNull { it.f124.asLongOrZero() }?.let(::formatEpochSeconds).orEmpty()
+                val upCount = mainBoards.sumOf { it.f104.asIntOrZero() }
+                val downCount = mainBoards.sumOf { it.f105.asIntOrZero() }
+                val flatCount = mainBoards.sumOf { it.f106.asIntOrZero() }
+                val totalTurnoverYuan = mainBoards
+                    .map { it.f6.asDoubleOrNaN() }
+                    .filterNot { it.isNaN() }
+                    .sum()
 
-            val mainBoards = if (marketType == MarketType.A_SHARE) {
-                diff.filter { it.f12 == "000001" || it.f12 == "399001" }
-            } else {
-                diff
+                val turnoverText = when {
+                    totalTurnoverYuan <= 0.0 -> "—"
+                    totalTurnoverYuan >= 1_000_000_000_000.0 ->
+                        String.format(Locale.US, "%.2f万亿", totalTurnoverYuan / 1_000_000_000_000.0)
+                    else ->
+                        String.format(Locale.US, "%.0f亿", totalTurnoverYuan / 100_000_000.0)
+                }
+
+                val (isOpen, sessionLabel) = com.atride.asm.core.calendar.AShareTradingCalendar
+                    .marketSessionStatus(marketType)
+                MarketOverview(
+                    marketType = marketType,
+                    connectionStatus = "东方财富实时行情",
+                    isMarketOpen = isOpen,
+                    sessionLabel = sessionLabel,
+                    lastUpdateTime = latestTime.ifBlank { "—" },
+                    indices = indices,
+                    upCount = upCount,
+                    downCount = downCount,
+                    flatCount = flatCount,
+                    totalTurnover = turnoverText
+                )
             }
+            emResult.getOrNull()?.let { return@runSafe it }
 
-            val upCount = mainBoards.sumOf { it.f104.asIntOrZero() }
-            val downCount = mainBoards.sumOf { it.f105.asIntOrZero() }
-            val flatCount = mainBoards.sumOf { it.f106.asIntOrZero() }
-            val totalTurnoverYuan = mainBoards
-                .map { it.f6.asDoubleOrNaN() }
-                .filterNot { it.isNaN() }
-                .sum()
-
-            val turnoverText = when {
-                totalTurnoverYuan <= 0.0 -> "—"
-                totalTurnoverYuan >= 1_000_000_000_000.0 ->
-                    String.format(Locale.US, "%.2f万亿", totalTurnoverYuan / 1_000_000_000_000.0)
-                else ->
-                    String.format(Locale.US, "%.0f亿", totalTurnoverYuan / 100_000_000.0)
+            // 东财节点异常时自动回退腾讯指数快照，避免大盘概览空白
+            val fallbackSecIds = secIds.split(",").map { it.trim() }.filter { it.isNotBlank() }
+            val tencentStocks = runCatching { fetchTencentQuotesForSecIds(fallbackSecIds) }.getOrDefault(emptyList())
+            if (tencentStocks.isNotEmpty()) {
+                val (isOpen, sessionLabel) = com.atride.asm.core.calendar.AShareTradingCalendar
+                    .marketSessionStatus(marketType)
+                val totalTurnoverYi = if (marketType == MarketType.A_SHARE) {
+                    tencentStocks.filter { it.symbol == "000001" || it.symbol == "399001" }.sumOf { it.turnover }
+                } else {
+                    tencentStocks.sumOf { it.turnover }
+                }
+                val turnoverText = when {
+                    totalTurnoverYi <= 0.0 -> "—"
+                    totalTurnoverYi >= 10_000.0 -> String.format(Locale.US, "%.2f万亿", totalTurnoverYi / 10_000.0)
+                    else -> String.format(Locale.US, "%.0f亿", totalTurnoverYi)
+                }
+                val latestTime = tencentStocks.firstNotNullOfOrNull { it.dataTime.takeIf { t -> t.isNotBlank() } } ?: "—"
+                return@runSafe MarketOverview(
+                    marketType = marketType,
+                    connectionStatus = "腾讯实时行情",
+                    isMarketOpen = isOpen,
+                    sessionLabel = sessionLabel,
+                    lastUpdateTime = latestTime,
+                    indices = tencentStocks.map {
+                        com.atride.asm.core.model.MarketIndex(
+                            name = it.name,
+                            code = it.symbol,
+                            current = it.currentPrice,
+                            changeAmount = it.changeAmount,
+                            changeRate = it.changeRate
+                        )
+                    },
+                    totalTurnover = turnoverText
+                )
             }
-
-            val (isOpen, sessionLabel) = com.atride.asm.core.calendar.AShareTradingCalendar
-                .marketSessionStatus(marketType)
-            MarketOverview(
-                marketType = marketType,
-                connectionStatus = if (indices.isNotEmpty()) "东方财富实时行情" else "暂未获取到指数数据",
-                isMarketOpen = isOpen,
-                sessionLabel = sessionLabel,
-                lastUpdateTime = latestTime.ifBlank { "—" },
-                indices = indices,
-                upCount = upCount,
-                downCount = downCount,
-                flatCount = flatCount,
-                totalTurnover = turnoverText
-            )
+            throw emResult.exceptionOrNull() ?: IllegalStateException("指数行情暂不可用")
         }
     }
 
@@ -306,33 +348,178 @@ class StockApiServiceImpl(
     override suspend fun getBatchQuotes(secIds: List<String>): ApiResult<List<Stock>> {
         if (secIds.isEmpty()) return ApiResult.Success(emptyList())
         return runSafe {
-            val response = fetchEastmoneyListWithMirrorFallback(
-                urls = EASTMONEY_BATCH_URLS,
-                configure = {
-                    parameter("fltt", 2)
-                    parameter("invt", 2)
-                    parameter("fields", "f2,f3,f4,f5,f6,f7,f8,f9,f10,f12,f13,f14,f15,f16,f17,f18,f124")
-                    parameter("secids", secIds.joinToString(","))
+            val cleaned = secIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            val merged = linkedMapOf<String, Stock>()
+
+            // 1. 优先腾讯财经批量报价（单次请求覆盖全部沪深/北交/港股，避免东财 push2 移动端 TLS 断流）
+            val tencentHits = runCatching { fetchTencentQuotesForSecIds(cleaned) }.getOrDefault(emptyList())
+            tencentHits.forEach { st ->
+                if (st.secId.isNotBlank()) merged[st.secId] = st
+            }
+
+            // 2. 仅对腾讯未覆盖的标的（如美股或个别冷门标的）回退东财三节点短连接
+            val missing = cleaned.filter { it !in merged }
+            if (missing.isNotEmpty()) {
+                val emResult = runCatching {
+                    fetchEastmoneyListWithMirrorFallback(
+                        urls = EASTMONEY_BATCH_URLS,
+                        configure = {
+                            parameter("fltt", 2)
+                            parameter("invt", 2)
+                            parameter("fields", "f2,f3,f4,f5,f6,f7,f8,f9,f10,f12,f13,f14,f15,f16,f17,f18,f124")
+                            parameter("secids", missing.joinToString(","))
+                        }
+                    ).data?.diff.orEmpty().map { it.toStock() }
                 }
-            )
-            response.data?.diff.orEmpty().map { it.toStock() }
+                emResult.getOrNull()?.forEach { st ->
+                    if (st.secId.isNotBlank() && st.secId !in merged) {
+                        merged[st.secId] = st
+                    }
+                }
+                if (merged.isEmpty()) {
+                    throw emResult.exceptionOrNull() ?: IllegalStateException("批量行情暂不可用")
+                }
+            }
+
+            cleaned.mapNotNull { merged[it] }.ifEmpty { merged.values.toList() }
         }
     }
 
+    /**
+     * 单股实时行情三源高可用拉取（彻底解决东财 push2.eastmoney.com TLS 断流导致详情页整页报错、无法加载 K 线的问题）：
+     * 1. 主源：腾讯财经 qt.gtimg.cn（支持沪深/北交/港股/美股，GB18030 解码 + 断流短连接重试）；
+     * 2. 二源：新浪财经 hq.sinajs.cn（独立 CDN，覆盖全部沪深 A 股）；
+     * 3. 备源：东方财富 stock/get 三镜像节点（push2 / 82.push2 / push2delay）短连接兜底。
+     */
     override suspend fun getStockQuote(symbol: String, secIdHint: String): ApiResult<Stock> {
         return runSafe {
-            for (candidateSecId in SecIdResolver.candidateSecIds(symbol, secIdHint)) {
-                val response: EastmoneyStockGetResponse = httpClient.get(URL_STOCK_GET) {
-                    parameter("fltt", 2)
-                    parameter("invt", 2)
-                    parameter("fields", "f43,f44,f45,f46,f47,f48,f50,f51,f52,f57,f58,f60,f86,f107,f162,f168,f169,f170,f171,f292")
-                    parameter("secid", candidateSecId)
-                }.body()
-                val parsed = response.data?.toStockFromDetail(candidateSecId)
-                if (parsed != null) return@runSafe parsed
+            val errors = mutableListOf<String>()
+            val candidateSecIds = SecIdResolver.candidateSecIds(symbol, secIdHint)
+
+            // 1. 主源：腾讯财经实时报价
+            val tencentCodes = candidateTencentCodes(symbol, secIdHint)
+            if (tencentCodes.isNotEmpty()) {
+                val secIdByCode = candidateSecIds.mapNotNull { sid ->
+                    secIdToTencentCode(sid)?.let { it.lowercase(Locale.US) to sid }
+                }.toMap()
+                for (code in tencentCodes) {
+                    repeat(2) { attempt ->
+                        try {
+                            val bytes = httpClient.get("$URL_TENCENT_QT=$code") {
+                                headers.remove(HttpHeaders.Referrer)
+                                header(HttpHeaders.Referrer, "https://gu.qq.com/")
+                                if (attempt > 0) header(HttpHeaders.Connection, "close")
+                                timeout {
+                                    requestTimeoutMillis = 8_000
+                                    socketTimeoutMillis = 8_000
+                                }
+                            }.bodyAsBytes()
+                            val text = String(bytes, GB18030)
+                            val parsed = parseTencentBatchQuotesPayload(text, secIdByCode).firstOrNull()
+                            if (parsed != null) return@runSafe parsed
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            errors += "腾讯:${e.message ?: e::class.simpleName}"
+                            if (attempt == 0) delay(150L)
+                        }
+                    }
+                }
             }
-            error("未找到 $symbol 的实时报价")
+
+            // 2. 二源：新浪财经实时盘口（独立线路，覆盖全部沪深 A 股）
+            val sinaCodes = tencentCodes.filter {
+                val l = it.lowercase(Locale.US)
+                l.startsWith("sh") || l.startsWith("sz") || l.startsWith("bj")
+            }
+            for (sCode in sinaCodes) {
+                try {
+                    val bytes = httpClient.get("$URL_SINA_QUOTE$sCode") {
+                        headers.remove(HttpHeaders.Referrer)
+                        header(HttpHeaders.Referrer, "https://finance.sina.com.cn/")
+                        header(HttpHeaders.Connection, "close")
+                        timeout {
+                            requestTimeoutMillis = 8_000
+                            socketTimeoutMillis = 8_000
+                        }
+                    }.bodyAsBytes()
+                    val text = String(bytes, GB18030)
+                    val parsed = parseSinaStockQuoteLine(text, sCode, candidateSecIds.firstOrNull())
+                    if (parsed != null) return@runSafe parsed
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    errors += "新浪:${e.message ?: e::class.simpleName}"
+                }
+            }
+
+            // 3. 备源：东方财富 stock/get 三镜像短连接兜底
+            for (candidateSecId in candidateSecIds) {
+                for (url in EASTMONEY_STOCK_GET_URLS) {
+                    try {
+                        val response: EastmoneyStockGetResponse = httpClient.get(url) {
+                            header(HttpHeaders.Connection, "close")
+                            timeout {
+                                requestTimeoutMillis = 8_000
+                                socketTimeoutMillis = 8_000
+                            }
+                            parameter("fltt", 2)
+                            parameter("invt", 2)
+                            parameter("fields", "f43,f44,f45,f46,f47,f48,f50,f51,f52,f57,f58,f60,f86,f107,f162,f168,f169,f170,f171,f292")
+                            parameter("secid", candidateSecId)
+                        }.body()
+                        val parsed = response.data?.toStockFromDetail(candidateSecId)
+                        if (parsed != null) return@runSafe parsed
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        errors += "东财:${e.message ?: e::class.simpleName}"
+                    }
+                }
+            }
+
+            error("未找到 $symbol 的实时报价（${errors.distinct().take(3).joinToString(" | ")}）")
         }
+    }
+
+    private suspend fun fetchTencentQuotesForSecIds(secIds: List<String>): List<Stock> {
+        val codeToSecId = linkedMapOf<String, String>()
+        for (sid in secIds) {
+            val code = secIdToTencentCode(sid) ?: continue
+            // 腾讯美股代码支持 usNVDA / usNVDA.OQ，优先跳过带点后缀易返空的美股让东财兜底
+            if (code.startsWith("us", ignoreCase = true) && code.contains('.')) continue
+            codeToSecId[code.lowercase(Locale.US)] = sid
+        }
+        if (codeToSecId.isEmpty()) return emptyList()
+
+        val result = mutableListOf<Stock>()
+        for (chunk in codeToSecId.keys.chunked(30)) {
+            val query = chunk.joinToString(",")
+            var parsedChunk: List<Stock> = emptyList()
+            repeat(2) { attempt ->
+                if (parsedChunk.isNotEmpty()) return@repeat
+                val fetched = runCatching {
+                    val bytes = httpClient.get("$URL_TENCENT_QT=$query") {
+                        headers.remove(HttpHeaders.Referrer)
+                        header(HttpHeaders.Referrer, "https://gu.qq.com/")
+                        if (attempt > 0) header(HttpHeaders.Connection, "close")
+                        timeout {
+                            requestTimeoutMillis = 8_000
+                            socketTimeoutMillis = 8_000
+                        }
+                    }.bodyAsBytes()
+                    val text = String(bytes, GB18030)
+                    parseTencentBatchQuotesPayload(text, codeToSecId)
+                }.getOrDefault(emptyList())
+                if (fetched.isNotEmpty()) {
+                    parsedChunk = fetched
+                } else if (attempt == 0) {
+                    delay(120L)
+                }
+            }
+            result += parsedChunk
+        }
+        return result
     }
 
     /**
@@ -561,29 +748,38 @@ class StockApiServiceImpl(
             else -> ""
         }
         val candidates = candidateTencentCodes(symbol, secIdHint)
+        val urls = listOf(URL_TENCENT_FQKLINE, URL_TENCENT_NEW_FQKLINE)
         var lastError: Exception? = null
         for (code in candidates) {
             val param = "$code,$periodKey,,,$limit,$fqPrefix"
-            repeat(2) { attempt ->
-                try {
-                    val raw = httpClient.get(URL_TENCENT_FQKLINE) {
-                        headers.remove(HttpHeaders.Referrer)
-                        header(HttpHeaders.Referrer, "https://gu.qq.com/")
-                        if (attempt > 0) header(HttpHeaders.Connection, "close")
-                        parameter("param", param)
-                    }.bodyAsText()
-                    val bars = parseTencentKlinePayload(
-                        rawJson = raw,
-                        tencentCode = code,
-                        periodKey = periodKey,
-                        fqPrefix = fqPrefix
-                    )
-                    if (bars.isNotEmpty()) return bars
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    lastError = e
-                    if (attempt == 0) delay(180L)
+            for (url in urls) {
+                repeat(2) { attempt ->
+                    try {
+                        val raw = httpClient.get(url) {
+                            headers.remove(HttpHeaders.Referrer)
+                            header(HttpHeaders.Referrer, "https://gu.qq.com/")
+                            if (attempt > 0 || url == URL_TENCENT_NEW_FQKLINE) {
+                                header(HttpHeaders.Connection, "close")
+                            }
+                            timeout {
+                                requestTimeoutMillis = 8_000
+                                socketTimeoutMillis = 8_000
+                            }
+                            parameter("param", param)
+                        }.bodyAsText()
+                        val bars = parseTencentKlinePayload(
+                            rawJson = raw,
+                            tencentCode = code,
+                            periodKey = periodKey,
+                            fqPrefix = fqPrefix
+                        )
+                        if (bars.isNotEmpty()) return bars
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        lastError = e
+                        if (attempt == 0) delay(150L)
+                    }
                 }
             }
         }
@@ -954,15 +1150,22 @@ class StockApiServiceImpl(
         val EASTMONEY_RANK_URLS = listOf(URL_MARKET_RANK, URL_MARKET_RANK_MIRROR_1, URL_MARKET_RANK_MIRROR_2)
 
         const val URL_STOCK_GET = "https://push2.eastmoney.com/api/qt/stock/get"
+        const val URL_STOCK_GET_MIRROR_1 = "https://82.push2.eastmoney.com/api/qt/stock/get"
+        const val URL_STOCK_GET_MIRROR_2 = "https://push2delay.eastmoney.com/api/qt/stock/get"
+        val EASTMONEY_STOCK_GET_URLS = listOf(URL_STOCK_GET, URL_STOCK_GET_MIRROR_1, URL_STOCK_GET_MIRROR_2)
+
         const val URL_TRENDS = "https://push2his.eastmoney.com/api/qt/stock/trends2/get"
         const val URL_KLINE = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
         const val URL_SUGGEST = "https://searchadapter.eastmoney.com/api/suggest/get"
 
+        const val URL_TENCENT_QT = "https://qt.gtimg.cn/q"
         const val URL_TENCENT_A_RANK = "https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList"
         const val URL_TENCENT_FQKLINE = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
+        const val URL_TENCENT_NEW_FQKLINE = "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get"
         const val URL_TENCENT_INDEX_KLINE = "https://web.ifzq.gtimg.cn/appstock/app/kline/kline"
         const val URL_TENCENT_MINUTE = "https://web.ifzq.gtimg.cn/appstock/app/minute/query"
         const val URL_TENCENT_FIVE_DAY = "https://web.ifzq.gtimg.cn/appstock/app/day/query"
+        const val URL_SINA_QUOTE = "https://hq.sinajs.cn/list="
         const val URL_SINA_RANK = "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeData"
         const val URL_SINA_KLINE = "https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData"
         const val URL_CNINFO_TOP_SEARCH = "https://www.cninfo.com.cn/new/information/topSearch/query"
@@ -971,6 +1174,7 @@ class StockApiServiceImpl(
         const val URL_EASTMONEY_ANN_CONTENT = "https://np-cnotice-stock.eastmoney.com/api/content/ann"
         const val MAX_PDF_BYTES = 25 * 1024 * 1024
         const val ANNOUNCEMENT_CACHE_TTL_MS = 30 * 60_000L
+        val GB18030: Charset = Charset.forName("GB18030")
         val SHANGHAI_ZONE: ZoneId = ZoneId.of("Asia/Shanghai")
         val ISO_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
     }
@@ -1489,4 +1693,205 @@ internal fun parseSinaMarketRankPayload(rawJson: String, limit: Int = 20): List<
         )
     }
     return parsed.take(limit)
+}
+
+private val TENCENT_QT_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
+private val TENCENT_HK_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm:ss")
+private val SINA_QUOTE_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+private val QUOTE_SHANGHAI_ZONE: ZoneId = ZoneId.of("Asia/Shanghai")
+
+/**
+ * 解析腾讯财经批量/单股实时行情 `qt.gtimg.cn/q=sz002193,sh600519` 响应：
+ * - 自动识别 A 股（sh/sz/bj）、港股（hk）与美股（us），精确区分 A 股成交额（万元）与港股成交额（港元）；
+ * - 避免将港股 52 周高低点误写入涨跌停字段。
+ */
+internal fun parseTencentBatchQuotesPayload(
+    rawText: String,
+    secIdByCode: Map<String, String> = emptyMap()
+): List<Stock> {
+    if (rawText.isBlank()) return emptyList()
+    return rawText.split(';')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .mapNotNull { line ->
+            val eqIdx = line.indexOf('=')
+            val varCode = if (eqIdx > 2) line.substring(0, eqIdx).removePrefix("v_").trim().lowercase(Locale.US) else ""
+            parseTencentStockQuoteLine(line, fallbackSecId = secIdByCode[varCode])
+        }
+}
+
+internal fun parseTencentStockQuoteLine(
+    line: String,
+    fallbackSecId: String? = null
+): Stock? {
+    val eqIdx = line.indexOf('=')
+    val varCode = if (eqIdx > 0) line.substring(0, eqIdx).removePrefix("v_").trim().lowercase(Locale.US) else ""
+    val startQuote = line.indexOf('"')
+    val endQuote = line.lastIndexOf('"')
+    if (startQuote < 0 || endQuote <= startQuote + 1) return null
+    val parts = line.substring(startQuote + 1, endQuote).split('~')
+    if (parts.size < 35) return null
+
+    val name = parts[1].trim()
+    val rawCode = parts[2].trim()
+    if (rawCode.isBlank()) return null
+
+    val isHk = varCode.startsWith("hk")
+    val isUs = varCode.startsWith("us")
+    val isAShare = varCode.startsWith("sh") || varCode.startsWith("sz") || varCode.startsWith("bj")
+
+    val market = when {
+        isHk -> MarketType.HK_SHARE
+        isUs -> MarketType.US_SHARE
+        isAShare -> MarketType.A_SHARE
+        else -> fallbackSecId?.substringBefore('.')?.toIntOrNull()?.let { SecIdResolver.marketFromMktNum(it, rawCode) }
+            ?: MarketType.A_SHARE
+    }
+    val symbol = if (isUs) rawCode.substringBefore('.').uppercase(Locale.US) else rawCode
+    val resolvedSecId = fallbackSecId?.takeIf { it.contains('.') } ?: when {
+        varCode.startsWith("sh") -> "1.$symbol"
+        varCode.startsWith("sz") || varCode.startsWith("bj") -> "0.$symbol"
+        isHk -> "116.${symbol.padStart(5, '0')}"
+        isUs -> SecIdResolver.resolve(symbol, MarketType.US_SHARE)
+        else -> SecIdResolver.resolve(symbol, market)
+    }
+    SecIdResolver.cache(symbol, resolvedSecId)
+
+    val preClose = parts[4].toDoubleOrNull() ?: Double.NaN
+    val rawPrice = parts[3].toDoubleOrNull()?.takeIf { it > 0.0 }
+    val currentPrice = rawPrice ?: preClose.takeIf { !it.isNaN() && it > 0.0 } ?: return null
+    val openPrice = parts[5].toDoubleOrNull()?.takeIf { it > 0.0 } ?: Double.NaN
+    val volume = parts[6].toDoubleOrNull()?.toLong() ?: 0L
+    val changeAmount = parts.getOrNull(31)?.toDoubleOrNull()
+        ?: if (!preClose.isNaN() && preClose > 0.0) currentPrice - preClose else 0.0
+    val changeRate = parts.getOrNull(32)?.toDoubleOrNull()
+        ?: if (!preClose.isNaN() && preClose > 0.0) (changeAmount / preClose) * 100.0 else 0.0
+    val highPrice = parts.getOrNull(33)?.toDoubleOrNull()?.takeIf { it > 0.0 } ?: Double.NaN
+    val lowPrice = parts.getOrNull(34)?.toDoubleOrNull()?.takeIf { it > 0.0 } ?: Double.NaN
+
+    // 成交额统一换算为「亿元」：A股 [35] 第三段为元（精确），[37] 为万元；港股 [37] 为港元
+    val turnoverYi = if (isAShare) {
+        val exactYuan = parts.getOrNull(35)?.split('/')?.getOrNull(2)?.toDoubleOrNull()
+        val wan = parts.getOrNull(37)?.toDoubleOrNull()
+        when {
+            exactYuan != null && exactYuan > 0.0 -> exactYuan / 100_000_000.0
+            wan != null && wan > 0.0 -> wan / 10_000.0
+            else -> 0.0
+        }
+    } else {
+        val yuan = parts.getOrNull(37)?.toDoubleOrNull() ?: 0.0
+        if (yuan > 0.0) yuan / 100_000_000.0 else 0.0
+    }
+
+    val turnoverRate = parts.getOrNull(38)?.toDoubleOrNull()?.takeIf { it > 0.0 || isAShare } ?: Double.NaN
+    val peRatio = parts.getOrNull(39)?.toDoubleOrNull() ?: Double.NaN
+    val amplitude = parts.getOrNull(43)?.toDoubleOrNull() ?: Double.NaN
+    val upperLimit = if (isAShare) parts.getOrNull(47)?.toDoubleOrNull()?.takeIf { it > 0.0 } ?: Double.NaN else Double.NaN
+    val lowerLimit = if (isAShare) parts.getOrNull(48)?.toDoubleOrNull()?.takeIf { it > 0.0 } ?: Double.NaN else Double.NaN
+    val volumeRatio = if (isAShare) parts.getOrNull(49)?.toDoubleOrNull()?.takeIf { it >= 0.0 } ?: Double.NaN else Double.NaN
+    val statusToken = parts.getOrNull(40)?.trim().orEmpty().uppercase(Locale.US)
+    val tradingStatusCode = if (statusToken == "S" || statusToken == "TP" || statusToken.contains("停")) 4 else 0
+
+    val rawTime = parts.getOrNull(30)?.trim().orEmpty()
+    val epochSec = when {
+        rawTime.length == 14 && rawTime.all { it.isDigit() } -> runCatching {
+            LocalDateTime.parse(rawTime, TENCENT_QT_TIME_FMT).atZone(QUOTE_SHANGHAI_ZONE).toEpochSecond()
+        }.getOrDefault(0L)
+        rawTime.length == 19 && rawTime.contains('/') -> runCatching {
+            LocalDateTime.parse(rawTime, TENCENT_HK_TIME_FMT).atZone(QUOTE_SHANGHAI_ZONE).toEpochSecond()
+        }.getOrDefault(0L)
+        else -> 0L
+    }
+    val dataTime = if (epochSec > 0L) formatEpochSeconds(epochSec) else rawTime.takeLast(8)
+
+    return Stock(
+        symbol = symbol,
+        name = name.ifBlank { symbol },
+        market = market,
+        currentPrice = currentPrice,
+        changeAmount = changeAmount,
+        changeRate = changeRate,
+        volume = volume,
+        turnover = turnoverYi,
+        dataTime = dataTime,
+        secId = resolvedSecId,
+        openPrice = openPrice,
+        highPrice = highPrice,
+        lowPrice = lowPrice,
+        preClose = preClose,
+        turnoverRate = turnoverRate,
+        amplitude = amplitude,
+        volumeRatio = volumeRatio,
+        peRatio = peRatio,
+        upperLimit = upperLimit,
+        lowerLimit = lowerLimit,
+        tradingStatusCode = tradingStatusCode,
+        quoteEpochSeconds = epochSec
+    )
+}
+
+/**
+ * 解析新浪财经实时盘口 `hq.sinajs.cn/list=sz002193` 响应。
+ */
+internal fun parseSinaStockQuoteLine(
+    rawText: String,
+    sinaCode: String,
+    fallbackSecId: String? = null
+): Stock? {
+    val startQuote = rawText.indexOf('"')
+    val endQuote = rawText.lastIndexOf('"')
+    if (startQuote < 0 || endQuote <= startQuote + 1) return null
+    val parts = rawText.substring(startQuote + 1, endQuote).split(',')
+    if (parts.size < 32) return null
+
+    val lower = sinaCode.trim().lowercase(Locale.US)
+    val symbol = lower.drop(2)
+    if (symbol.length != 6) return null
+    val secId = fallbackSecId?.takeIf { it.contains('.') } ?: if (lower.startsWith("sh")) "1.$symbol" else "0.$symbol"
+    SecIdResolver.cache(symbol, secId)
+
+    val name = parts[0].trim().ifBlank { symbol }
+    val open = parts[1].toDoubleOrNull()?.takeIf { it > 0.0 } ?: Double.NaN
+    val preClose = parts[2].toDoubleOrNull() ?: Double.NaN
+    val currentPrice = parts[3].toDoubleOrNull()?.takeIf { it > 0.0 }
+        ?: preClose.takeIf { !it.isNaN() && it > 0.0 }
+        ?: return null
+    val high = parts[4].toDoubleOrNull()?.takeIf { it > 0.0 } ?: Double.NaN
+    val low = parts[5].toDoubleOrNull()?.takeIf { it > 0.0 } ?: Double.NaN
+    val volumeLots = (parts[8].toDoubleOrNull()?.toLong() ?: 0L) / 100L
+    val turnoverYi = (parts[9].toDoubleOrNull() ?: 0.0) / 100_000_000.0
+    val changeAmount = if (!preClose.isNaN() && preClose > 0.0) currentPrice - preClose else 0.0
+    val changeRate = if (!preClose.isNaN() && preClose > 0.0) (changeAmount / preClose) * 100.0 else 0.0
+    val amplitude = if (!preClose.isNaN() && preClose > 0.0 && !high.isNaN() && !low.isNaN()) {
+        ((high - low) / preClose) * 100.0
+    } else Double.NaN
+
+    val dateStr = parts.getOrNull(30)?.trim().orEmpty()
+    val timeStr = parts.getOrNull(31)?.trim().orEmpty()
+    val epochSec = if (dateStr.length == 10 && timeStr.length == 8) {
+        runCatching {
+            LocalDateTime.parse("$dateStr $timeStr", SINA_QUOTE_TIME_FMT)
+                .atZone(QUOTE_SHANGHAI_ZONE)
+                .toEpochSecond()
+        }.getOrDefault(0L)
+    } else 0L
+
+    return Stock(
+        symbol = symbol,
+        name = name,
+        market = MarketType.A_SHARE,
+        currentPrice = currentPrice,
+        changeAmount = changeAmount,
+        changeRate = changeRate,
+        volume = volumeLots,
+        turnover = turnoverYi,
+        dataTime = if (epochSec > 0L) formatEpochSeconds(epochSec) else timeStr,
+        secId = secId,
+        openPrice = open,
+        highPrice = high,
+        lowPrice = low,
+        preClose = preClose,
+        amplitude = amplitude,
+        quoteEpochSeconds = epochSec
+    )
 }

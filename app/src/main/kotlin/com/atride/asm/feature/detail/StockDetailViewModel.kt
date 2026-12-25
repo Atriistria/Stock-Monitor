@@ -294,11 +294,12 @@ class StockDetailViewModel(
                     } else {
                         holdingOverlays
                     }
+                    val effectiveStock = stock ?: this.stock
                     copy(
-                        stock = stock,
+                        stock = effectiveStock,
                         holdingOverlays = refreshedOverlays,
                         isLoading = false,
-                        error = if (stock == null) trRuntime("未获取到 $symbol 的行情数据", "Quote unavailable for $symbol") else null
+                        error = if (effectiveStock == null) trRuntime("未获取到 $symbol 的行情数据", "Quote unavailable for $symbol") else null
                     )
                 }
             }
@@ -547,7 +548,42 @@ class StockDetailViewModel(
                 ChartPeriod.DAILY, ChartPeriod.WEEKLY, ChartPeriod.MONTHLY -> {
                     when (val result = marketRepository.getKlineSeries(symbol, period)) {
                         is ApiResult.Success -> setState {
-                            copy(isChartLoading = false, candles = result.data, chartError = null)
+                            val fallbackStock = if (stock == null && result.data.isNotEmpty()) {
+                                val last = result.data.last()
+                                val prevClose = result.data.getOrNull(result.data.lastIndex - 1)?.close ?: last.open
+                                val delta = if (!last.changeAmount.isNaN()) last.changeAmount else last.close - prevClose
+                                val pct = if (!last.changeRate.isNaN()) last.changeRate else if (prevClose > 0.0) delta / prevClose * 100.0 else 0.0
+                                val resolvedSecId = com.atride.asm.core.network.SecIdResolver.resolve(symbol)
+                                com.atride.asm.core.model.Stock(
+                                    symbol = symbol,
+                                    name = symbol,
+                                    market = com.atride.asm.core.network.SecIdResolver.marketFromMktNum(
+                                        resolvedSecId.substringBefore('.').toIntOrNull() ?: 0,
+                                        symbol
+                                    ),
+                                    currentPrice = last.close,
+                                    changeAmount = delta,
+                                    changeRate = pct,
+                                    volume = last.volume,
+                                    turnover = if (last.turnover.isNaN()) 0.0 else last.turnover,
+                                    dataTime = last.date,
+                                    secId = resolvedSecId,
+                                    openPrice = last.open,
+                                    highPrice = last.high,
+                                    lowPrice = last.low,
+                                    preClose = prevClose
+                                )
+                            } else {
+                                stock
+                            }
+                            copy(
+                                stock = fallbackStock,
+                                isLoading = if (fallbackStock != null) false else isLoading,
+                                error = if (fallbackStock != null) null else error,
+                                isChartLoading = false,
+                                candles = result.data,
+                                chartError = null
+                            )
                         }
                         is ApiResult.Error -> setState {
                             copy(isChartLoading = false, candles = emptyList(), chartError = result.message)

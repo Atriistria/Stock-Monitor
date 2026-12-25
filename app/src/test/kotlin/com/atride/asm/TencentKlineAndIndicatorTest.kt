@@ -187,4 +187,41 @@ class TencentKlineAndIndicatorTest {
         assertEquals(1000L, series.points[2].volume) // 次日首分钟累计量重置
         assertEquals(1500L, series.points[3].volume)
     }
+
+    @Test
+    fun parseTencentBatchQuotesAndSinaQuote_parseAShareAndHkFieldsAccurately() {
+        val tencentRaw = """
+            v_sz002193="51~ST如意~002193~2.83~2.57~2.83~5146~0~5146~2.83~172431~2.82~26~2.81~4~2.80~241~2.78~2~0.00~0~0.00~0~0.00~0~0.00~0~0.00~0~~20261225093106~0.26~10.12~2.83~2.83~2.83/5146/1456318~5146~146~0.20~-1.85~~2.83~2.83~0.00~7.41~7.41~5.04~2.83~2.31~7.30";
+            v_hk00700="100~腾讯控股~00700~359.000~360.600~356.800~10113183.0~0~0~359.000~0~0~0~0~0~0~0~0~0~359.200~0~0~0~0~0~0~0~0~0~0~2026/12/24 11:59:59~-1.600~-0.44~361.600~355.800~359.000/10113183/3621857086.63~0~3621857086.630~0~13.11~~0~0~1.61~0~0~0~1.48~633.700~333.000";
+        """.trimIndent()
+        val parsed = com.atride.asm.core.network.parseTencentBatchQuotesPayload(tencentRaw)
+        assertEquals(2, parsed.size)
+
+        val aStock = parsed[0]
+        assertEquals("002193", aStock.symbol)
+        assertEquals("ST如意", aStock.name)
+        assertEquals("0.002193", aStock.secId)
+        assertEquals(2.83, aStock.currentPrice, 1e-4)
+        assertEquals(2.57, aStock.preClose, 1e-4)
+        assertEquals(10.12, aStock.changeRate, 1e-4)
+        assertEquals(5146L, aStock.volume)
+        assertEquals(2.83, aStock.upperLimit, 1e-4)
+        assertEquals(2.31, aStock.lowerLimit, 1e-4)
+        assertEquals(7.30, aStock.volumeRatio, 1e-4)
+
+        val hkStock = parsed[1]
+        assertEquals("00700", hkStock.symbol)
+        assertEquals("116.00700", hkStock.secId)
+        assertEquals(359.0, hkStock.currentPrice, 1e-4)
+        assertEquals(36.2185, hkStock.turnover, 1e-3)
+        assertTrue(hkStock.upperLimit.isNaN()) // 港股不把 52 周高点误当涨停价
+
+        val sinaRaw = """var hq_str_sz002193="ST如意,2.830,2.570,2.830,2.830,2.830,2.830,0.000,514600,1456318.000,17243100,2.830,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2026-12-25,09:31:06,00";"""
+        val sinaStock = com.atride.asm.core.network.parseSinaStockQuoteLine(sinaRaw, "sz002193")
+        assertNotNull(sinaStock)
+        assertEquals("002193", sinaStock!!.symbol)
+        assertEquals("ST如意", sinaStock.name)
+        assertEquals(2.83, sinaStock.currentPrice, 1e-4)
+        assertEquals(5146L, sinaStock.volume)
+    }
 }
